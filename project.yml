@@ -1,0 +1,234 @@
+# Device Mirroring. Generate the Xcode project with:  xcodegen generate
+name: DeviceMirroring
+
+options:
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "26.0"
+  createIntermediateGroups: true
+
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+
+# Platform settings are spelled out here so the project is the same with or without xcodegen's presets.
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    CLANG_ENABLE_MODULES: YES
+    ENABLE_STRICT_OBJC_MSGSEND: YES
+    GCC_NO_COMMON_BLOCKS: YES
+    SWIFT_EMIT_LOC_STRINGS: YES
+  configs:
+    Debug:
+      DEBUG_INFORMATION_FORMAT: dwarf
+      ONLY_ACTIVE_ARCH: YES
+      ENABLE_TESTABILITY: YES
+      GCC_OPTIMIZATION_LEVEL: "0"
+      SWIFT_OPTIMIZATION_LEVEL: -Onone
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+      GCC_PREPROCESSOR_DEFINITIONS: ["DEBUG=1", "$(inherited)"]
+    Release:
+      DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+      SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_OPTIMIZATION_LEVEL: -O
+      VALIDATE_PRODUCT: YES
+
+packages:
+  MirrorKit:
+    path: MirrorKit
+
+targets:
+  MirrorPad:
+    type: application
+    platform: iOS
+    sources:
+      - Apps/MirrorPad
+      - Apps/PadShared
+    dependencies:
+      - target: MirrorPadBroadcast
+      - package: MirrorKit
+      - sdk: ReplayKit.framework
+    settings:
+      base:
+        PRODUCT_NAME: MirrorPad
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).MirrorPad
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+        SUPPORTS_MACCATALYST: NO
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_CFBundleDisplayName: Device Mirroring
+        # Hand-written entitlements, picked by ENABLE_MULTITASKING_CAMERA (Config/Signing.xcconfig). xcodegen does not
+        # write these files: MirrorPad.entitlements (default) and MirrorPad+MultitaskingCamera.entitlements.
+        CODE_SIGN_ENTITLEMENTS: Apps/MirrorPad/MirrorPad$(MULTITASKING_CAMERA_SUFFIX).entitlements
+    info:
+      path: Apps/MirrorPad/Info.plist
+      properties:
+        CFBundleDisplayName: Device Mirroring
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).devicemirroring
+        NSLocalNetworkUsageDescription: Device Mirroring finds your Mac on the local network and sends it this iPad's screen.
+        NSBonjourServices:
+          - _devmirror._tcp
+        NSCameraUsageDescription: Device Mirroring can send this camera to your Mac when you turn on Camera.
+        NSPhotoLibraryAddUsageDescription: Device Mirroring can save photos and videos your Mac sends to this iPad.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+
+  MirrorPadBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Apps/MirrorPadBroadcast
+      - Apps/PadShared
+    dependencies:
+      - package: MirrorKit
+      - sdk: ReplayKit.framework
+      - sdk: VideoToolbox.framework
+    settings:
+      base:
+        PRODUCT_NAME: MirrorPadBroadcast
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).MirrorPad.Broadcast
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+        SUPPORTS_MACCATALYST: NO
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: Apps/MirrorPadBroadcast/MirrorPadBroadcast.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(BUNDLE_ID_PREFIX).devicemirroring
+    info:
+      path: Apps/MirrorPadBroadcast/Info.plist
+      properties:
+        CFBundleDisplayName: Device Mirroring
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).devicemirroring
+        NSLocalNetworkUsageDescription: Device Mirroring sends this iPad's screen to your Mac on the local network.
+        NSBonjourServices:
+          - _devmirror._tcp
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+
+  MirrorCamera:
+    type: system-extension
+    platform: macOS
+    sources:
+      - Apps/MirrorCamera
+    dependencies:
+      - package: MirrorKit
+      - sdk: CoreMediaIO.framework
+    settings:
+      base:
+        PRODUCT_NAME: MirrorCamera
+        PRODUCT_MODULE_NAME: MirrorCamera
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).MirrorMac.Camera
+        PRODUCT_TYPE: com.apple.product-type.system-extension
+        WRAPPER_EXTENSION: systemextension
+        SDKROOT: macosx
+        SUPPORTED_PLATFORMS: macosx
+        SKIP_INSTALL: YES
+        ENABLE_HARDENED_RUNTIME: YES
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks
+    entitlements:
+      path: Apps/MirrorCamera/MirrorCamera.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups:
+          - $(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+    info:
+      path: Apps/MirrorCamera/Info.plist
+      properties:
+        CFBundleDisplayName: Device Mirroring Camera
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundlePackageType: SYSX
+        NSSystemExtensionUsageDescription: Shows your iPhone or iPad camera as a webcam named Device Mirroring Camera in any Mac app.
+        CMIOExtension:
+          CMIOExtensionMachServiceName: $(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+
+  MirrorMac:
+    type: application
+    platform: macOS
+    sources:
+      - Apps/MirrorMac
+      # The fast-touch helper and its installer, copied into the app's Resources.
+      - path: helper/devicemirroring-hid.py
+        buildPhase: resources
+      - path: scripts/install-hid-helper.sh
+        buildPhase: resources
+    dependencies:
+      - package: MirrorKit
+      - target: MirrorCamera
+        embed: true
+      - sdk: CoreMediaIO.framework
+      - sdk: SystemExtensions.framework
+    settings:
+      base:
+        PRODUCT_NAME: Device Mirroring
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        PRODUCT_MODULE_NAME: MirrorMac
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).MirrorMac
+        SDKROOT: macosx
+        SUPPORTED_PLATFORMS: macosx
+        COMBINE_HIDPI_IMAGES: YES
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks
+        ENABLE_HARDENED_RUNTIME: YES
+    entitlements:
+      path: Apps/MirrorMac/MirrorMac.entitlements
+      properties:
+        # No App Sandbox: this self-installed tool starts the fast-touch helper, talks to remotepairingd and writes to
+        # the Mac's screenshot folder, which the sandbox forbids. The Hardened Runtime stays on.
+        # The camera extension: install it, and write the device camera into it.
+        com.apple.developer.system-extension.install: true
+        com.apple.security.device.camera: true
+    info:
+      path: Apps/MirrorMac/Info.plist
+      properties:
+        CFBundleDisplayName: Device Mirroring
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSCameraUsageDescription: Device Mirroring sends your iPhone or iPad camera to the Device Mirroring Camera, the webcam other Mac apps can use.
+        NSSystemExtensionUsageDescription: Installs Device Mirroring Camera, a webcam that shows your iPhone or iPad camera.
+        NSLocalNetworkUsageDescription: Device Mirroring receives your iPad's screen and talks to the Agent Bridge on your local network.
+        NSBonjourServices:
+          - _devmirror._tcp
+
+schemes:
+  MirrorPad:
+    build:
+      targets:
+        MirrorPad: all
+        MirrorPadBroadcast: all
+  MirrorMac:
+    build:
+      targets:
+        MirrorMac: all
