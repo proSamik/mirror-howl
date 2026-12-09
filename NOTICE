@@ -1,0 +1,17 @@
+Device Mirroring
+Copyright 2026 The Device Mirroring Authors
+
+This product is licensed under the GNU Affero General Public License v3.0 (see LICENSE).
+
+Third-party software that is NOT included in this repository:
+
+  WebDriverAgent (the "Agent Bridge"), from the Appium project
+  https://github.com/appium/appium-ios/tree/main/packages/webdriveragent
+  Licensed under the BSD 3-Clause License. Copyright (c) 2015-present, Facebook, Inc.
+  and the Appium contributors. scripts/install-agent-bridge.sh downloads it from GitHub
+  and builds it on your Mac; it is not redistributed here.
+
+  pymobiledevice3 (the fast-touch helper's dependency), by doronz88 and contributors
+  https://github.com/doronz88/pymobiledevice3
+  Licensed under the GNU General Public License v3.0. scripts/install-hid-helper.sh installs it with pip into its own
+  virtual environment; helper/devicemirroring-hid.py uses it as a separate program. It is not redistributed here.
