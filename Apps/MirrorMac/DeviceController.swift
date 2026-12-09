@@ -42,7 +42,13 @@ final class DeviceController: Identifiable {
 
     // Streams
     var screenSize: CGSize = .zero
-    var screenOrientation: DeviceOrientation = .up
+    /// How the picture must be turned to look upright: the frame's own mark, corrected for iPadOS 27 (see
+    /// DeviceFrame.pictureOrientation).
+    var screenOrientation: DeviceOrientation {
+        DeviceFrame.pictureOrientation(tagged: taggedOrientation, interface: interfaceOrientation, model: info?.model ?? "")
+    }
+    /// The orientation mark on the last screen frame.
+    var taggedOrientation: DeviceOrientation = .up
     var cameraSize: CGSize = .zero
     var cameraOn = false
     var cameraPosition: CameraPosition = .front
@@ -556,8 +562,14 @@ final class DeviceController: Identifiable {
             if screenPaused { screenPaused = false }
             if bridgeImage != nil { bridgeImage = nil } // the stream is live again
             updatePoster(frame)
-            if screenSize != size { screenSize = size }
-            if screenOrientation != frame.orientation { screenOrientation = frame.orientation }
+            if screenSize != size {
+                // The picture turned between portrait and landscape: ask for the new interface orientation now
+                // (the picture's turn depends on it), not at the next status poll.
+                let turned = screenSize != .zero && (screenSize.width > screenSize.height) != (size.width > size.height)
+                screenSize = size
+                if turned { Task { await self.refreshAfterRotation() } }
+            }
+            if taggedOrientation != frame.orientation { taggedOrientation = frame.orientation }
         }
     }
 
