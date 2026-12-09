@@ -22,7 +22,7 @@ final class FrameTap: @unchecked Sendable {
 
 // MARK: Install
 
-/// Installs and removes the camera extension (MirrorCamera.systemextension inside this app) and reports its state.
+/// Installs and removes the camera extension (<bundle id>.systemextension inside this app) and reports its state.
 final class CameraExtensionInstaller: NSObject, OSSystemExtensionRequestDelegate, @unchecked Sendable {
     enum Status: Equatable {
         case unknown, notInstalled, waitingForApproval, active, needsApplicationsFolder, failed(String)
