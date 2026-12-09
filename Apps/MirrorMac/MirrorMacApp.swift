@@ -202,9 +202,16 @@ struct MainWindow: View {
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
               : AnyShapeStyle(Color.white.opacity(0.12))
     }
-    /// The rim around the screen. iPhone: a hairline (Apple uses about 2 to 4 pt). iPad: a slim black bezel like the
-    /// real one (it has no notch, the camera sits in the bezel), which makes the window read as the device.
-    static func bezel(for family: DeviceFamily?) -> CGFloat { family == .ipad ? 14 : 3 }
+    /// The rim around the screen: a slim black bezel lit from the top left, so the window reads as the device.
+    /// iPad: 14 pt (no notch; the camera sits in the bezel). iPhone: 8 pt, like its thinner real bezel. No device
+    /// (pairing, choosing): a hairline.
+    static func bezel(for family: DeviceFamily?) -> CGFloat {
+        switch family {
+        case .ipad: return 14
+        case .iphone: return 8
+        case nil: return 3
+        }
+    }
 
     var body: some View {
         let device = deviceId.flatMap { model.device($0) }
