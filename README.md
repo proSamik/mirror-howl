@@ -4,6 +4,8 @@
   <a href="https://github.com/proSamik/device-mirroring/stargazers"><img src="https://img.shields.io/github/stars/proSamik/device-mirroring?style=social&label=Star%20this%20repo" alt="Star this repo on GitHub"></a>
   &nbsp;
   <img src="https://visitor-badge.laobi.icu/badge?page_id=proSamik.device-mirroring&left_text=Page%20views" alt="Page views">
+  &nbsp;
+  <a href="https://github.com/sponsors/prosamik"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
 </p>
 
 <p align="center">
@@ -31,6 +33,12 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 ![The iPad mirrored on the Mac: a window shaped like the iPad, with its rounded screen and slim black bezel](docs/images/mac-ipad-window.png)
 
 <p align="center">
+  <img src="docs/images/mac-iphone-window.png" width="300" alt="The iPhone mirrored on the Mac: a window shaped like the iPhone, with the Dynamic Island and a slim black bezel">
+  &nbsp;&nbsp;
+  <img src="docs/images/iphone-app.png" width="300" alt="The Device Mirroring app on iPhone: paired Mac, Share Screen, camera and files">
+</p>
+
+<p align="center">
   <img src="docs/images/mac-settings-devices.png" width="400" alt="Mac Settings, Devices: paired iPad and iPhone, connection Direct (peer-to-peer), start sharing automatically">
   &nbsp;
   <img src="docs/images/mac-settings-control.png" width="400" alt="Mac Settings, Control: fast touch installed and ready for the iPad">
@@ -38,7 +46,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 
 ![The Device Mirroring app on iPad: paired Mac, Share Screen, camera and files](docs/images/ipad-app.png)
 
-<sub>Real screenshots from an iPad Pro 11-inch (M4) and a MacBook Air. Personal names are blurred.</sub>
+<sub>Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16 and a MacBook Air. Personal names are blurred.</sub>
 
 ## What it does
 
@@ -149,6 +157,8 @@ by cable once. Pick the **MirrorPad** scheme and your device, then Run. With a f
 device: Settings, General, VPN & Device Management.
 
 ### 4. Pair
+
+<p align="center"><img src="docs/images/mac-pair.png" width="460" alt="Pair New Device on the Mac: open Device Mirroring on the device, pick this Mac, enter the 6-digit code"></p>
 
 1. The Mac window shows a 6-digit code (later: Device, Pair New Device, ⇧⌘P).
 2. On the device, open Device Mirroring, allow Local Network access, pick your Mac and enter the code (or click Copy on
@@ -285,6 +295,11 @@ xcodebuild -project DeviceMirroring.xcodeproj -scheme MirrorMac -destination 'pl
 (cd MirrorKit && swift test)
 node mcp/test/proxy.test.mjs
 ```
+
+## Sponsor
+
+Device Mirroring is free and open source. If it saves you time, please consider
+[sponsoring me on GitHub](https://github.com/sponsors/prosamik). It keeps the project going.
 
 ## License
 
