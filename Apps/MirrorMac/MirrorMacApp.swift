@@ -192,13 +192,25 @@ struct MainWindow: View {
     /// The title strip: solid medium-dark grey, distinct from the black bezel (like iPhone Mirroring).
     static let stripSurface = Color(white: 0.19)
     static let surfaceNS = NSColor(white: 0.06, alpha: 1)
-    /// The hairline rim around the screen (Apple uses about 2 to 4 pt).
-    static let bezel: CGFloat = 3
+    /// The iPad bezel: near-black with light falling from the top left, so it reads as a device.
+    static let rimGradient = LinearGradient(colors: [Color(white: 0.11), Color(white: 0.04), Color(white: 0.07)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing)
+
+    /// The window's outer edge: a hairline, or for the thick iPad rim a bevel lit from the top left.
+    static func edge(thick: Bool) -> AnyShapeStyle {
+        thick ? AnyShapeStyle(LinearGradient(colors: [Color(white: 0.45), Color(white: 0.16), Color(white: 0.30)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+              : AnyShapeStyle(Color.white.opacity(0.12))
+    }
+    /// The rim around the screen. iPhone: a hairline (Apple uses about 2 to 4 pt). iPad: a slim black bezel like the
+    /// real one (it has no notch, the camera sits in the bezel), which makes the window read as the device.
+    static func bezel(for family: DeviceFamily?) -> CGFloat { family == .ipad ? 14 : 3 }
 
     var body: some View {
         let device = deviceId.flatMap { model.device($0) }
+        let bezel = Self.bezel(for: device?.isConnected == true ? device?.family : nil)
         GeometryReader { geo in
-            let inner = innerRadius(device, windowWidth: geo.size.width)
+            let inner = innerRadius(device, windowWidth: geo.size.width, bezel: bezel)
             VStack(spacing: 0) {
                 // The toolbar: grey and opaque while shown; outside the window's shape (clear) while hidden.
                 ZStack {
@@ -208,19 +220,19 @@ struct MainWindow: View {
                 .frame(height: Self.stripHeight)
                 .opacity(hovering ? 1 : 0)
                 .allowsHitTesting(hovering)
-                DeviceBezel(device: device, innerRadius: inner, chooseDevice: { deviceId = $0 })
+                DeviceBezel(device: device, bezel: bezel, innerRadius: inner, chooseDevice: { deviceId = $0 })
             }
             // One continuous shape: the device's rounded rect, reaching up over the toolbar while it shows.
             // No seams, nothing behind it shows through; outside it the window is clear.
-            .clipShape(ChromeShape(chromeShown: hovering, stripHeight: Self.stripHeight, cornerRadius: inner + Self.bezel))
-            .overlay(ChromeShape(chromeShown: hovering, stripHeight: Self.stripHeight, cornerRadius: inner + Self.bezel)
-                .stroke(Color.white.opacity(0.12), lineWidth: 0.5).allowsHitTesting(false))
+            .clipShape(ChromeShape(chromeShown: hovering, stripHeight: Self.stripHeight, cornerRadius: inner + bezel))
+            .overlay(ChromeShape(chromeShown: hovering, stripHeight: Self.stripHeight, cornerRadius: inner + bezel)
+                .stroke(Self.edge(thick: bezel > 3), lineWidth: bezel > 3 ? 1.5 : 0.5).allowsHitTesting(false))
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.2), value: hovering)
         .background(HoverTracker(hovering: $hovering))
         .background(WindowChrome(deviceSize: windowDeviceSize(device), zoom: device?.zoom ?? 1, showButtons: hovering,
-                                 stripHeight: Self.stripHeight, bezel: Self.bezel, autosaveName: deviceId.map { "DeviceMirroring.\($0)" },
+                                 stripHeight: Self.stripHeight, bezel: bezel, autosaveName: deviceId.map { "DeviceMirroring.\($0)" },
                                  onUserZoom: { z in device?.zoom = z }))
         .frame(minWidth: 300, minHeight: 240)
         .preferredColorScheme(.dark)
@@ -257,9 +269,9 @@ struct MainWindow: View {
 
     /// The screen corner radius in window points: the device's real radius (it sends it) times the window scale,
     /// else the model estimate.
-    private func innerRadius(_ device: DeviceController?, windowWidth: CGFloat) -> CGFloat {
+    private func innerRadius(_ device: DeviceController?, windowWidth: CGFloat, bezel: CGFloat) -> CGFloat {
         let points = windowDeviceSize(device)
-        let screenWidth = max(1, windowWidth - 2 * Self.bezel)
+        let screenWidth = max(1, windowWidth - 2 * bezel)
         let scale = points.width > 0 ? screenWidth / points.width : 1
         let family = device?.family ?? .ipad
         let real = device?.info?.displayCornerRadius
@@ -278,29 +290,34 @@ struct MainWindow: View {
 struct DeviceBezel: View {
     @Environment(MacModel.self) private var model
     let device: DeviceController?
+    let bezel: CGFloat
     let innerRadius: CGFloat
     let chooseDevice: (String) -> Void
 
     var body: some View {
         GeometryReader { geo in
-            let b = MainWindow.bezel
+            let b = bezel
             let screen = CGRect(x: b, y: b, width: max(0, geo.size.width - 2 * b), height: max(0, geo.size.height - 2 * b))
             let inner = innerRadius
             ZStack(alignment: .topLeading) {
                 // The rim: near-black, inside the window's one shape. Dragging it moves the window.
                 Rectangle()
-                    .fill(MainWindow.surface)
+                    .fill(b > 3 ? AnyShapeStyle(MainWindow.rimGradient) : AnyShapeStyle(MainWindow.surface))
                     .background(WindowDragArea())
                 ScreenContent(device: device, chooseDevice: chooseDevice)
                     .frame(width: screen.width, height: screen.height)
                     .clipShape(RoundedRectangle(cornerRadius: inner, style: .continuous))
+                    // The thick rim: a faint lip where the glass meets the bezel.
+                    .overlay(RoundedRectangle(cornerRadius: inner, style: .continuous)
+                        .strokeBorder(Color.white.opacity(b > 3 ? 0.07 : 0), lineWidth: 1).allowsHitTesting(false))
                     .offset(x: b, y: b)
                 if let device, let dot = cameraDot(device) {
                     // Centred on the screen's edge (half over the rim, half over the picture), above the video, sized
                     // with the window's scale like the real camera: about 7 pt at 1:1.
                     let scale = device.displayPointSize.width > 0 ? screen.width / device.displayPointSize.width : 1
                     CameraDot(streaming: device.hasCamera, alongX: dot.alongX, size: max(5, 7 * scale))
-                        .position(x: screen.minX + dot.point.x * screen.width, y: screen.minY + dot.point.y * screen.height)
+                        .position(x: screen.minX + dot.point.x * screen.width + dot.push.width,
+                                  y: screen.minY + dot.point.y * screen.height + dot.push.height)
                         .zIndex(10)
                 }
                 if let device, let model = device.info?.model, let cut = DeviceFrame.cutoutRect(model: model, interface: interface(device)) {
@@ -333,7 +350,8 @@ struct DeviceBezel: View {
 
     private func cameraDot(_ device: DeviceController) -> (point: CGPoint, push: CGSize, alongX: Bool)? {
         guard let model = device.info?.model, let p = DeviceFrame.cameraDot(model: model, interface: interface(device)) else { return nil }
-        let half = MainWindow.bezel / 2
+        // A thick rim holds the whole lens (centred in it); a hairline rim leaves it half over the picture.
+        let half = bezel > 3 ? bezel / 2 : 0
         let push = CGSize(width: p.x <= 0 ? -half : (p.x >= 1 ? half : 0), height: p.y <= 0 ? -half : (p.y >= 1 ? half : 0))
         return (p, push, p.y <= 0 || p.y >= 1)
     }
@@ -843,6 +861,8 @@ struct WindowChrome: NSViewRepresentable {
                 window.setFrameAutosaveName(name) // false if another window uses it; then this one just keeps its frame
             }
             window.invalidateShadow() // the shape changes when the toolbar shows or hides
+            // Again once the 0.2 s show/hide animation has ended, so the shadow never keeps the toolbar's outline.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { window.invalidateShadow() }
             if let applied = coordinator.applied, applied.size == me.deviceSize, abs(applied.zoom - me.zoom) < 0.001 { return }
             let firstTime = coordinator.applied == nil
             me.apply(to: window, keepCenter: !firstTime, coordinator: coordinator)
