@@ -1,0 +1,240 @@
+import Foundation
+import Network
+import Testing
+@testable import MirrorKit
+
+@Suite("Camera control")
+struct CameraControlTests {
+    let caps = CameraCapabilities(on: true, lenses: [.front, .backWide, .backUltraWide], lens: .backWide, minZoom: 0.5, maxZoom: 10, zoom: 1,
+                                  zoomSwitchOvers: [1, 2], cinematicSupported: true, cinematic: false, minAperture: 2, maxAperture: 16, aperture: 4.5,
+                                  centerStageSupported: false, focusPointSupported: true, exposurePointSupported: true, minExposureBias: -8,
+                                  maxExposureBias: 8, torchSupported: true, resolutions: [.hd720, .hd1080], resolution: .hd1080, frameRates: [30, 60],
+                                  frameRate: 30, hdrSupported: true, stabilizationModes: ["standard", "cinematic"])
+
+    @Test func roundTripsOnTheWire() throws {
+        let s = CameraSettings(lens: .backUltraWide, zoom: 2, cinematic: true, aperture: 2.8, focusPoint: .init(x: 0.4, y: 0.6), torchLevel: 0.5, resolution: .hd1080, frameRate: 60)
+        #expect(try Frame.json(.cameraSettings, s).decodeJSON(CameraSettings.self) == s)
+        #expect(try Frame.json(.cameraCapabilities, caps).decodeJSON(CameraCapabilities.self) == caps)
+        #expect(MessageType(rawValue: 0x45) == .cameraCapabilities && MessageType(rawValue: 0x46) == .cameraSettings)
+        // Unset fields are left out of the JSON.
+        #expect(!String(decoding: Frame.json(.cameraSettings, CameraSettings(zoom: 2)).payload, as: UTF8.self).contains("lens"))
+    }
+
+    @Test func filteringClampsAndDropsWhatDoesNotApply() {
+        let (s, dropped) = CameraSettings(lens: .backTelephoto, zoom: 50, centerStage: true, exposureBias: -20, resolution: .uhd4K, frameRate: 120)
+            .filtered(by: caps)
+        #expect(s.lens == nil && s.zoom == 10 && s.centerStage == nil && s.exposureBias == -8)
+        #expect(s.resolution == .hd1080 && s.frameRate == nil) // 4K falls back to the best available
+        #expect(dropped.count == 4)
+        #expect(dropped.contains("This device has no back telephoto camera."))
+        // Blur needs Cinematic on; turning it on in the same change is fine.
+        #expect(CameraSettings(aperture: 2.8).filtered(by: caps).settings.aperture == nil)
+        #expect(CameraSettings(cinematic: true, aperture: 1).filtered(by: caps).settings.aperture == 2)
+        // Switching lenses passes values through for the new camera to check.
+        #expect(CameraSettings(lens: .front, zoom: 50).filtered(by: caps).settings.zoom == 50)
+        // Turning things off is always allowed.
+        #expect(CameraSettings(centerStage: false, torchLevel: 0).filtered(by: caps).dropped.isEmpty)
+        #expect(CameraSettings().isEmpty)
+    }
+
+    @Test func bitRateGrowsWithResolution() {
+        #expect(CameraResolution.hd720.bitRate(frameRate: 30) < CameraResolution.hd1080.bitRate(frameRate: 30))
+        #expect(CameraResolution.uhd4K.bitRate(frameRate: 60) == 30_000_000)
+        #expect(CameraLens.backUltraWide.position == .back)
+    }
+}
+
+@Suite("Friendly errors")
+struct FriendlyErrorTests {
+    @Test func everyKindHasAShortPlainSentence() {
+        let kinds: [FriendlyError.Kind] = [.localNetworkBlocked, .macNotFound, .wrongCode, .pairingClosed, .notPaired, .versionMismatch, .cameraDenied,
+                                           .cameraBusy, .photosDenied, .noSpace(device: "iPhone"), .fileTooBig, .broadcastStopped, .stoppedFromMac,
+                                           .agentBridgeUnreachable, .locked(device: "iPad"), .cameraPaused,
+                                           .cameraPausedOnMac(device: "iPhone"), .unknown]
+        for k in kinds {
+            let m = FriendlyError.message(k)
+            #expect(!m.text.isEmpty && m.text.count < 110, "\(k)")
+            #expect(m.text.hasSuffix("."), "\(k)")
+            for bad in ["Error", "error", "-1", "NW", "POSIX", "OSStatus", "nil", "Optional"] { #expect(!m.text.contains(bad), "\(k): \(bad)") }
+        }
+        #expect(FriendlyError.message(.localNetworkBlocked).text == "Device Mirroring can't see your Mac. Turn on Local Network in Settings.")
+        #expect(FriendlyError.message(.localNetworkBlocked).action == .openSettings)
+        #expect(FriendlyError.message(.cameraDenied).action == .openSettings)
+        #expect(FriendlyError.message(.noSpace(device: "iPhone")).text == "Not enough space on this iPhone.")
+        #expect(FriendlyError.message(.unknown).text == "Something went wrong. Try again.")
+        #expect(FriendlyError.message(.cameraPausedOnMac(device: "iPhone")).text == "The iPhone camera pauses when Device Mirroring isn't open. Keep it open on the iPhone.")
+        #expect(!FriendlyError.message(.macNotFound).needsUser) // wait ~10 s before showing
+    }
+
+    @Test func systemErrorsAreClassified() {
+        #expect(FriendlyError.classify(NWError.posix(.ECONNREFUSED)) == .macNotFound)
+        #expect(FriendlyError.classify(NWError.dns(-65555)) == .localNetworkBlocked)
+        #expect(FriendlyError.classify(NWError.posix(.EPERM)) == .localNetworkBlocked)
+        #expect(FriendlyError.classify(CocoaError(.fileWriteOutOfSpace), device: "iPad") == .noSpace(device: "iPad"))
+        #expect(FriendlyError.classify(NSError(domain: "AVFoundationErrorDomain", code: -11852)) == .cameraDenied)
+        #expect(FriendlyError.classify(NSError(domain: "AVFoundationErrorDomain", code: -11804)) == .cameraBusy)
+        #expect(FriendlyError.classify(NSError(domain: "com.apple.ReplayKit.RPRecordingErrorDomain", code: -5803)) == .broadcastStopped)
+        #expect(FriendlyError.classify(NSError(domain: "Whatever", code: 42)) == .unknown)
+        #expect(FriendlyError.classify(FileTransferError("x.mov is larger than the 2 GB limit.")) == .fileTooBig)
+    }
+
+    @Test func macReasonsAreClassified() {
+        #expect(FriendlyError.kind(fromText: "Wrong code. Check the 6 digits shown on the Mac.") == .wrongCode)
+        #expect(FriendlyError.kind(fromText: "Pairing is not open. Click Pair new iPad on the Mac to get a code.") == .pairingClosed)
+        #expect(FriendlyError.kind(fromText: "This Mac does not know this device any more.") == .notPaired)
+        #expect(FriendlyError.kind(fromText: "Sharing was stopped from the Mac.") == .stoppedFromMac)
+        #expect(FriendlyError.text(for: HubError("Plain already.")) == "Plain already.")
+        #expect(FriendlyError.text(for: NSError(domain: NSOSStatusErrorDomain, code: -12903)) == "Something went wrong. Try again.")
+    }
+}
+
+@Suite("Rotation and camera tools")
+struct RotationTests {
+    @Test func wdaNamesRoundTrip() {
+        for o in InterfaceOrientation.allCases {
+            #expect(InterfaceOrientation(wdaValue: o.wdaValue) == o)
+            #expect(InterfaceOrientation(toolName: o.toolName) == o)
+        }
+        #expect(Rotation.toggled(.portrait) == .landscapeRight && Rotation.toggled(.landscapeLeft) == .portrait && Rotation.toggled(nil) == .landscapeRight)
+    }
+
+    @Test func outcomes() async throws {
+        let b = RecordingBridge()
+        await b.set(window: CGSizeValue(width: 1032, height: 1376), orientation: .portrait)
+        #expect(try await Rotation.rotate(to: nil, bridge: b, settle: .zero) == .rotated(.landscapeRight))
+        #expect(await b.calls == ["orientation LANDSCAPE"])
+        #expect(try await Rotation.rotate(to: .landscapeRight, bridge: b, settle: .zero) == .unchanged(.landscapeRight))
+        await b.set(rotationAllowed: false)
+        #expect(try await Rotation.rotate(to: .portrait, bridge: b, settle: .zero) == .appDoesNotRotate)
+        #expect(Rotation.Outcome.rotationLocked.message == "Turn off Rotation Lock in Control Center.")
+        #expect(Rotation.Outcome.appDoesNotRotate.message == "This app doesn't rotate.")
+    }
+
+    @Test func tools() async {
+        let b = RecordingBridge()
+        let box = AgentToolbox(hub: OneDeviceHub(bridge: b), settleDelay: .zero)
+        #expect(await box.call("get_orientation", arguments: [:]) == .text("portrait"))
+        #expect(await box.call("set_orientation", arguments: ["orientation": "sideways"]).isError)
+        let set = await box.call("set_camera", arguments: ["zoom": 2])
+        guard case .text(let t) = set.content.first else { Issue.record("text"); return }
+        #expect(!set.isError && t.contains("\"zoom\" : 2"))
+        #expect(await box.call("set_camera", arguments: [:]).isError)
+        #expect(await box.call("set_camera", arguments: ["cinematic": true]).isError)
+        let s = AgentToolbox.cameraSettings(from: ["lens": "backUltraWide", "focus_x": 0.5, "focus_y": 0.25, "resolution": "1080p", "torch": 0])
+        #expect(s.lens == .backUltraWide && s.focusPoint == .init(x: 0.5, y: 0.25) && s.exposurePoint == s.focusPoint && s.resolution == .hd1080 && s.torchLevel == 0)
+    }
+}
+
+@Suite("Camera click to point")
+struct CameraClickTests {
+    @Test func fitFillAndMirror() throws {
+        let view = CGSizeValue(width: 400, height: 400), pic = CGSizeValue(width: 1280, height: 720)
+        // Fit: letterbox bars above and below (picture is 400 x 225, from y 87.5).
+        let centre = try #require(CameraGeometry.picturePoint(viewPoint: .init(x: 200, y: 200), viewSize: view, pictureSize: pic, fill: false, mirrored: false))
+        #expect(abs(centre.x - 0.5) < 1e-9 && abs(centre.y - 0.5) < 1e-9)
+        #expect(CameraGeometry.picturePoint(viewPoint: .init(x: 200, y: 10), viewSize: view, pictureSize: pic, fill: false, mirrored: false) == nil)
+        // Fill: cropped left and right (picture is 711 x 400).
+        let left = try #require(CameraGeometry.picturePoint(viewPoint: .init(x: 0, y: 200), viewSize: view, pictureSize: pic, fill: true, mirrored: false))
+        #expect(abs(left.x - (711.111 - 400) / 2 / 711.111) < 0.001)
+        // Mirrored preview: the left of the view is the right of the picture.
+        let m = try #require(CameraGeometry.picturePoint(viewPoint: .init(x: 0, y: 200), viewSize: view, pictureSize: pic, fill: true, mirrored: true))
+        #expect(abs(m.x - (1 - left.x)) < 1e-9)
+    }
+}
+
+@Suite("Latency measurement")
+struct LatencyTests {
+    @Test func clockSyncUsesTheFastestRoundTrip() throws {
+        var sync = ClockSync()
+        // Device clock is 1_000_000 µs ahead. Slow sample (20 ms RTT, asymmetric) and fast sample (2 ms RTT).
+        sync.add(macSent: 100_000, macReceived: 120_000, device: 1_115_000)
+        sync.add(macSent: 200_000, macReceived: 202_000, device: 1_201_000)
+        #expect(sync.bestRTT == 2_000)
+        #expect(sync.offset == 1_000_000)
+        // A frame captured at device 1_300_000 and shown on the Mac at 340_000 took 40 ms.
+        #expect(try #require(sync.latencyMilliseconds(deviceCapture: 1_300_000, macShown: 340_000)) == 40)
+        #expect(ClockSync().latencyMilliseconds(deviceCapture: 1, macShown: 2) == nil)
+    }
+
+    @Test func percentiles() {
+        var s = RollingStats(capacity: 5)
+        for v in [10.0, 20, 30, 40, 50, 60] { s.add(v) } // keeps the last 5
+        #expect(s.values == [20, 30, 40, 50, 60])
+        #expect(s.percentile(50) == 40 && s.percentile(95) == 60 && s.percentile(0) == 20)
+        #expect(RollingStats().percentile(50) == nil)
+    }
+
+    @Test func pingPongPayloads() throws {
+        let ping = PingPayload.ping(now: 123)
+        let pong = PingPayload.pong(echo: ping, now: 456)
+        let parsed = try #require(PingPayload.parsePong(pong))
+        #expect(parsed.sent == 123 && parsed.device == 456)
+        #expect(PingPayload.parsePong(ping)?.device == nil) // an older app echoes only
+        #expect(PathKind.label(interface: "awdl0") == "peer-to-peer" && PathKind.label(interface: "en0") == "Wi-Fi")
+        #expect(MonoClock.nowMicros() > 0)
+    }
+}
+
+@Suite("Pro camera settings")
+struct ProCameraTests {
+    var caps: CameraCapabilities {
+        var c = CameraCapabilities(on: true, lenses: [.backWide], lens: .backWide, resolutions: [.hd1080], resolution: .hd1080,
+                                   frameRates: [24, 25, 30, 60], frameRate: 30)
+        c.manualExposureSupported = true; c.minISO = 32; c.maxISO = 3200; c.minShutter = 1.0 / 8000; c.maxShutter = 1.0 / 3
+        c.manualFocusSupported = true; c.manualWhiteBalanceSupported = true; c.colorSpaces = ["sRGB", "HLG"]
+        return c
+    }
+
+    @Test func clampsAndImpliesManualModes() {
+        var s = CameraSettings(); s.iso = 99999; s.shutter = 2; s.lensPosition = 1.5; s.temperature = 50000
+        let f = s.filtered(by: caps).settings
+        #expect(f.iso == 3200 && abs(f.shutter! - 1.0 / 3) < 1e-9 && f.exposureMode == "manual")
+        #expect(f.lensPosition == 1 && f.focusMode == "manual")
+        #expect(f.temperature == 10000 && f.whiteBalance == "manual")
+        var cs = CameraSettings(); cs.colorSpace = "appleLog"
+        #expect(cs.filtered(by: caps).dropped == ["appleLog is not available on this camera."])
+        #expect(CameraSettings(frameRate: 24).filtered(by: caps).settings.frameRate == 24)
+    }
+
+    @Test func unsupportedProIsDropped() {
+        let plain = CameraCapabilities(on: true, lenses: [.front], lens: .front)
+        var s = CameraSettings(); s.iso = 100; s.lensPosition = 0.5; s.whiteBalance = "tungsten"
+        let (f, dropped) = s.filtered(by: plain)
+        #expect(f.iso == nil && f.lensPosition == nil && f.whiteBalance == nil)
+        #expect(dropped.count == 3)
+        var auto = CameraSettings(); auto.exposureMode = "auto"; auto.whiteBalance = "auto"
+        #expect(auto.filtered(by: plain).dropped.isEmpty)
+        #expect(WhiteBalancePreset.temperatures["tungsten"] == 3200)
+    }
+
+    @Test func presetCapturesTheState() throws {
+        var c = caps; c.exposureMode = "manual"; c.iso = 400; c.shutter = 1.0 / 50; c.whiteBalanceMode = "manual"; c.temperature = 4300; c.zoom = 2
+        let p = CameraSettings.preset(from: c)
+        #expect(p.iso == 400 && p.exposureMode == "manual" && p.temperature == 4300 && p.zoom == 2 && p.colorSpace == "sRGB")
+        let data = try JSONEncoder().encode(["Studio": p])
+        #expect(try JSONDecoder().decode([String: CameraSettings].self, from: data)["Studio"] == p)
+    }
+}
+
+@Suite("Input backend")
+struct InputBackendTests {
+    actor Recorder: InputBackend {
+        nonisolated var backendName: String { "test" }
+        var calls: [String] = []
+        func tap(x: Double, y: Double) async throws { calls.append("tap") }
+        func doubleTap(x: Double, y: Double) async throws {}
+        func longPress(x: Double, y: Double, seconds: Double) async throws {}
+        func drag(fromX: Double, fromY: Double, toX: Double, toY: Double, seconds: Double) async throws { calls.append("drag \(fromX),\(fromY) to \(toX),\(toY)") }
+        func scroll(atX x: Double, y: Double, dx: Double, dy: Double) async throws { try await scrollByDragging(atX: x, y: y, dx: dx, dy: dy) }
+        func typeText(_ text: String) async throws {}
+        func press(_ button: DeviceButton) async throws {}
+        func pressShortcut(key: String, modifiers: [KeyModifier]) async throws {}
+    }
+
+    @Test func scrollingDownDragsUp() async throws {
+        let r = Recorder()
+        try await r.scroll(atX: 100, y: 500, dx: 0, dy: 200)
+        #expect(await r.calls == ["drag 100.0,500.0 to 100.0,300.0"])
+        #expect(WDAClient(baseURL: URL(string: "http://127.0.0.1:1")!).backendName == "WebDriverAgent")
+    }
+}
