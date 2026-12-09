@@ -307,9 +307,6 @@ struct DeviceBezel: View {
                 ScreenContent(device: device, chooseDevice: chooseDevice)
                     .frame(width: screen.width, height: screen.height)
                     .clipShape(RoundedRectangle(cornerRadius: inner, style: .continuous))
-                    // The thick rim: a faint lip where the glass meets the bezel.
-                    .overlay(RoundedRectangle(cornerRadius: inner, style: .continuous)
-                        .strokeBorder(Color.white.opacity(b > 3 ? 0.07 : 0), lineWidth: 1).allowsHitTesting(false))
                     .offset(x: b, y: b)
                 if let device, let dot = cameraDot(device) {
                     // Centred on the screen's edge (half over the rim, half over the picture), above the video, sized
