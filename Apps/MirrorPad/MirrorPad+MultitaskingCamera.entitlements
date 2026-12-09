@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(BUNDLE_ID_PREFIX).devicemirroring</string>
+	</array>
+	<!-- Managed entitlement: needs Apple's approval for your team. Selected with ENABLE_MULTITASKING_CAMERA = YES. -->
+	<key>com.apple.developer.avfoundation.multitasking-camera-access</key>
+	<true/>
+</dict>
+</plist>
