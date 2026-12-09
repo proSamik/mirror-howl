@@ -21,6 +21,8 @@ Mirror your iPhone or iPad screen to your Mac over a direct peer-to-peer Wi-Fi l
 mouse and keyboard, use its camera with full control (and as a Mac webcam), and let AI agents see and control it
 through an MCP server built into the Mac app.
 
+> Want to live-stream from an iPad Pro with your Mac screen? See [StudioDesk](https://github.com/proSamik/studiodesk).
+
 **Supported today: iPhone (iOS 26 or later) and iPad (iPadOS 26 or later), with a Mac (macOS 26 or later).**
 Fast touch needs iOS/iPadOS 27. Android is future work.
 
@@ -31,6 +33,12 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 ## Screenshots
 
 ![The iPad mirrored on the Mac: a window shaped like the iPad, with its rounded screen and slim black bezel](docs/images/mac-ipad-window.png)
+
+<p align="center">
+  <img src="docs/images/mac-ipad-portrait.png" width="420" alt="The iPad in portrait on the Mac, with the toolbar shown: Home, App Switcher, Spotlight, Rotate, Screenshot, Screen or Camera, and more">
+</p>
+
+<p align="center"><sub>Move the pointer to the top of a window for the toolbar. The window turns with the device.</sub></p>
 
 <p align="center">
   <img src="docs/images/mac-iphone-window.png" width="300" alt="The iPhone mirrored on the Mac: a window shaped like the iPhone, with the Dynamic Island and a slim black bezel">
@@ -93,6 +101,24 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
    fast touch is not set up (about 1.3 s per tap). Agents also use it to read the element tree, type text, rotate,
    use the clipboard and start sharing.
 7. **The Mac camera extension (MirrorCamera)**: a Core Media IO camera extension inside the Mac app.
+
+### Direct link vs router
+
+Device Mirroring sends the screen over a direct peer-to-peer Wi-Fi link (AWDL, the link AirDrop uses). Most screen
+sharing tools go through your Wi-Fi router instead, so every frame crosses the air twice and waits in the router's queue
+behind other traffic. Measured on the same devices and network, 40 seconds of non-stop swiping, glass-to-glass:
+
+| Device | Direct, typical (p50) | Direct, worst 5% (p95) | Router, typical (p50) | Router, worst 5% (p95) |
+|---|---|---|---|---|
+| iPad Pro 11-inch (M4) | 17 ms | 26 ms | 24 ms | 98 ms |
+| iPhone 16 | 21 ms | 34 ms | 34 ms | 110 ms |
+
+Through the router the typical delay is about 1.5 times higher and the worst frames are about 4 times later, which
+shows as stutter while scrolling. The router is still the fallback when the direct link is not ready.
+
+![Direct link vs router: one hop over peer-to-peer Wi-Fi, or two hops through the router with its queue](docs/images/network-paths.png)
+
+<sub>Source: [docs/images/network-paths.excalidraw](docs/images/network-paths.excalidraw).</sub>
 
 ### The video path
 
@@ -295,6 +321,12 @@ xcodebuild -project DeviceMirroring.xcodeproj -scheme MirrorMac -destination 'pl
 (cd MirrorKit && swift test)
 node mcp/test/proxy.test.mjs
 ```
+
+## Related project
+
+**[StudioDesk](https://github.com/proSamik/studiodesk)** turns an iPad Pro into a live-streaming studio: your Mac
+sends its screen to the iPad, which mixes the scenes and streams to Twitch, YouTube or any RTMPS server. Same author,
+same open-source license.
 
 ## Sponsor
 
