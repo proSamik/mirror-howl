@@ -86,6 +86,20 @@ public enum DeviceFrame {
         return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
 
+    /// How to turn the broadcast picture so it is upright on the Mac.
+    /// On iPadOS 27, iPads with the camera on the long edge (iPad Pro M4 and later) get ReplayKit's orientation half a
+    /// turn wrong in portrait: held upright, the picture arrives either already rotated and marked "up", or raw and
+    /// marked "left", and both show upside down (measured on an iPad Pro 11-inch M4). Landscape with the camera at the
+    /// top is right. So in portrait the mark is turned half a turn. Other devices are used as sent.
+    public static func pictureOrientation(tagged: DeviceOrientation, interface: InterfaceOrientation?,
+                                          model: String) -> DeviceOrientation {
+        guard let interface, cameraEdge(model: model) == .longEdge else { return tagged }
+        switch interface {
+        case .portrait, .portraitUpsideDown: return tagged.halfTurned
+        case .landscapeLeft, .landscapeRight: return tagged
+        }
+    }
+
     /// The front camera's position on screen (0...1), or nil for unknown models and for iPhones (they draw a cutout).
     /// Long-edge iPads (iPad Pro M4): top centre in "LANDSCAPE", bottom centre the other way, a side in portrait.
     public static func cameraDot(model: String, interface o: InterfaceOrientation) -> CGPoint? {
