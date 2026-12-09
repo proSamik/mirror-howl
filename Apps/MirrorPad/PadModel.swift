@@ -1,0 +1,497 @@
+import Foundation
+import Network
+import Observation
+import Photos
+import UIKit
+import UniformTypeIdentifiers
+import MirrorKit
+
+/// A Mac found on the local network.
+struct DiscoveredMac: Identifiable, Hashable, Sendable {
+    var name: String
+    var endpoint: NWEndpoint
+    var id: String { name }
+}
+
+/// Receives files on the client's queue (where frames arrive). Only used from that queue.
+final class FileInbox: @unchecked Sendable {
+    let receiver: FileReceiver
+    init(directory: URL) { receiver = FileReceiver(directory: directory) }
+}
+
+@MainActor
+@Observable
+final class PadModel {
+    let settings = SharedSettings()
+
+    var macs: [DiscoveredMac] = []
+    var browserError: String?
+
+    var isPaired: Bool
+    var macName: String?
+    var connectionStatus = "Not connected"
+    var isConnected = false
+
+    var pairingTarget: DiscoveredMac?
+    var isPairing = false
+    var pairingError: String?
+
+    /// Off until the user or the Mac turns it on. Never remembered between launches.
+    var cameraOn = false
+    var cameraPosition: CameraStreamer.Position = .front
+    var cameraError: String?
+
+    /// The one message at the top of the screen (plain words, one at a time). Clears itself when the problem is fixed.
+    var banner: FriendlyError.Message?
+
+    /// The app went to the background or came back. The broadcast extension is a separate process and keeps sharing the
+    /// screen either way; only the camera depends on the app (iPhone pauses it in the background).
+    func scenePhaseChanged(active: Bool) {
+        guard cameraOn else { return }
+        if active {
+            clearBanner([.cameraPaused])
+        } else if !camera.keepsRunningInBackground {
+            show(.cameraPaused)
+            let text = FriendlyError.message(.cameraPausedOnMac(device: deviceWord)).text
+            control?.send(.json(.cameraStatus, CameraStatus(on: true, position: cameraPosition == .back ? .back : .front, error: text)))
+        }
+    }
+
+    /// Shows a problem. Repeats of the same message are ignored.
+    func show(_ kind: FriendlyError.Kind) {
+        let m = FriendlyError.message(kind)
+        guard banner?.text != m.text else { return }
+        banner = m
+    }
+
+    /// Clears the banner if it is one of these problems (they were fixed).
+    func clearBanner(_ kinds: [FriendlyError.Kind]) {
+        if let b = banner, kinds.contains(b.kind) { banner = nil }
+    }
+
+    // Files
+    var received: [ReceivedFileInfo] = []
+    var transferStatus: String?
+    var saveMediaToPhotos: Bool = UserDefaults.standard.bool(forKey: "saveMediaToPhotos") {
+        didSet { UserDefaults.standard.set(saveMediaToPhotos, forKey: "saveMediaToPhotos") }
+    }
+    @ObservationIgnored private var nextTransferId: UInt32 = 1
+    @ObservationIgnored private let fileAcks = PendingReplies<FileAck>()
+    @ObservationIgnored private var receivingName = ""
+
+    var wifiAddress: String? { NetworkAddresses.localIPv4().first }
+    /// "iPhone" or "iPad", for wording.
+    var deviceWord: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
+
+    @ObservationIgnored private var browser: NWBrowser?
+    @ObservationIgnored private var control: MirrorClient?
+    @ObservationIgnored private let camera = CameraStreamer()
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    /// The connection used while pairing. Held strongly: nothing else keeps it alive.
+    @ObservationIgnored private var pairingClient: MirrorClient?
+    @ObservationIgnored private var pairingTimeout: Task<Void, Never>?
+    @ObservationIgnored private var failingSince: Date?
+    @ObservationIgnored private var reconnectDelay: Double = 2
+
+    /// Documents/Received: visible in the Files app (On My iPad, Device Mirroring).
+    static var receivedFolder: URL {
+        URL.documentsDirectory.appendingPathComponent("Received", isDirectory: true)
+    }
+
+    init() {
+        isPaired = settings.isPaired
+        macName = settings.macName
+    }
+
+    func start() {
+        saveDeviceDetails()
+        startBrowsing()
+        loadReceived()
+        if isPaired { connect() }
+    }
+
+    /// The extension reads these from the App Group.
+    private func saveDeviceDetails() {
+        let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
+        if let screen {
+            let scale = screen.nativeScale
+            settings.screenScale = scale
+            settings.screenPoints = CGSize(width: screen.nativeBounds.width / scale, height: screen.nativeBounds.height / scale)
+            // Private key, read only for drawing the Mac window's shape (open-source, self-installed build).
+            settings.displayCornerRadius = (screen.value(forKey: "_displayCornerRadius") as? NSNumber)?.doubleValue
+        }
+        settings.deviceName = UIDevice.current.name
+        settings.systemVersion = UIDevice.current.systemVersion
+        settings.systemName = UIDevice.current.systemName
+        settings.family = UIDevice.current.userInterfaceIdiom == .phone ? .iphone : .ipad
+        settings.appBundleId = Bundle.main.bundleIdentifier
+        var info = utsname()
+        uname(&info)
+        let machine = withUnsafeBytes(of: &info.machine) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
+        settings.deviceModel = machine.isEmpty ? UIDevice.current.model : machine
+    }
+
+    // MARK: Discovery
+
+    private func startBrowsing() {
+        browser?.cancel()
+        let params = NWParameters.tcp
+        params.includePeerToPeer = true // find the Mac over peer-to-peer Wi-Fi too
+        let b = NWBrowser(for: .bonjour(type: MirrorProtocol.bonjourType, domain: nil), using: params)
+        b.browseResultsChangedHandler = { @Sendable results, _ in
+            let found = results.compactMap { r -> DiscoveredMac? in
+                if case .service(let name, _, _, _) = r.endpoint { return DiscoveredMac(name: name, endpoint: r.endpoint) }
+                return nil
+            }.sorted { $0.name < $1.name }
+            Task { @MainActor in self.macs = found }
+        }
+        b.stateUpdateHandler = { @Sendable state in
+            Task { @MainActor in
+                switch state {
+                case .failed(let e), .waiting(let e):
+                    let kind = FriendlyError.classify(e, device: self.deviceWord, context: "browse")
+                    self.browserError = FriendlyError.message(kind).text
+                    if kind == .localNetworkBlocked { self.show(kind) }
+                case .ready:
+                    self.browserError = nil
+                    self.clearBanner([.localNetworkBlocked])
+                default: break
+                }
+            }
+        }
+        b.start(queue: .main)
+        browser = b
+    }
+
+    // MARK: Pairing
+
+    func pair(with mac: DiscoveredMac, code: String) {
+        guard !isPairing else { return }
+        pairingError = nil
+        isPairing = true
+        networkLog.info("pairing with \(mac.name, privacy: .public)")
+        let request = PairRequest(deviceId: settings.deviceId, deviceName: settings.deviceName, code: Pairing.normalize(code: code))
+        let client = MirrorClient(opening: .pair(request))
+        pairingClient = client
+        // Callbacks run on the client's queue; everything that touches the model hops to the main actor.
+        client.onPairResult = { @Sendable result, remote in
+            Task { @MainActor in self.finishPairing(result, mac: mac, remote: remote, client: client) }
+        }
+        client.onStateChange = { @Sendable state in
+            Task { @MainActor in
+                if case .failed(let kind) = state, self.isPairing, self.pairingClient === client {
+                    self.endPairing(error: FriendlyError.message(kind).text)
+                    if kind == .localNetworkBlocked { self.show(kind) }
+                }
+            }
+        }
+        client.connect(to: [mac.endpoint])
+        // Never spin forever.
+        pairingTimeout?.cancel()
+        pairingTimeout = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled, self.isPairing, self.pairingClient === client else { return }
+            client.close()
+            self.endPairing(error: FriendlyError.message(.macNotFound).text)
+        }
+    }
+
+    private func endPairing(error: String?) {
+        isPairing = false
+        pairingError = error
+        pairingTimeout?.cancel()
+        pairingTimeout = nil
+        if let error { networkLog.error("pairing failed: \(error, privacy: .public)") }
+        pairingClient = nil
+    }
+
+    private func finishPairing(_ result: PairResult, mac: DiscoveredMac, remote: NWEndpoint?, client: MirrorClient) {
+        guard pairingClient === client else { return }
+        guard result.ok, let token = result.token, !token.isEmpty else {
+            client.close()
+            endPairing(error: result.error ?? "Pairing failed.")
+            return
+        }
+        endPairing(error: nil)
+        networkLog.info("paired with \(mac.name, privacy: .public)")
+        settings.token = token
+        settings.macServiceName = mac.name
+        settings.macName = result.macName ?? mac.name
+        if case .hostPort(_, let port)? = remote, let host = NetworkAddresses.hostString(remote) {
+            settings.macHost = host
+            settings.macPort = Int(port.rawValue)
+        }
+        isPaired = true
+        macName = settings.macName
+        pairingTarget = nil
+        // The pairing connection is already trusted by the Mac: use it as the control connection.
+        control?.close()
+        adopt(client)
+    }
+
+    func forgetMac() {
+        stopCamera()
+        control?.close(reason: "This \(settings.family.name) forgot the Mac.")
+        control = nil
+        reconnectTask?.cancel()
+        settings.forgetMac()
+        isPaired = false
+        macName = nil
+        isConnected = false
+        connectionStatus = "Not connected"
+    }
+
+    // MARK: Control connection
+
+    func connect() {
+        guard let token = settings.token else { return }
+        reconnectTask?.cancel()
+        control?.close()
+        connectionStatus = "Connecting to \(macName ?? "Mac")"
+        let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .app)))
+        adopt(client)
+        client.connect(to: settings.macEndpoints())
+    }
+
+    private func adopt(_ client: MirrorClient) {
+        control = client
+        client.onPairResult = nil
+        let inbox = FileInbox(directory: Self.receivedFolder)
+        client.onFrame = { @Sendable [weak client] frame in
+            // On the client's queue.
+            switch frame.channel {
+            case .file:
+                if frame.type == .fileAck {
+                    if let ack = try? frame.decodeJSON(FileAck.self) { Task { @MainActor in self.fileAcks.resolve(ack.transferId, ack) } }
+                    return
+                }
+                guard let event = inbox.receiver.handle(frame) else { return }
+                switch event {
+                case .finished(_, _, let ack): client?.send(.json(.fileAck, ack, channel: .file))
+                case .failed(_, _, _, let ack?): client?.send(.json(.fileAck, ack, channel: .file))
+                default: break
+                }
+                Task { @MainActor in self.fileEvent(event) }
+            default:
+                if frame.type == .videoFeedback {
+                    if let fb = try? frame.decodeJSON(VideoFeedback.self), fb.channel == Channel.camera.rawValue {
+                        Task { @MainActor in self.camera.reportLoss(percent: fb.lossPercent) }
+                    }
+                    return
+                }
+                if frame.type == .requestKeyframe {
+                    Task { @MainActor in self.camera.resendConfig() }
+                    return
+                }
+                if frame.type == .cameraSettings, let settings = try? frame.decodeJSON(CameraSettings.self) {
+                    Task { @MainActor in await self.applyCameraSettings(settings) }
+                    return
+                }
+                if frame.type == .cameraCommand, let cmd = try? frame.decodeJSON(CameraCommand.self) {
+                    Task { @MainActor in await self.applyCameraCommand(cmd) }
+                }
+            }
+        }
+        client.onStateChange = { @Sendable state in
+            Task { @MainActor in self.controlStateChanged(state, client: client) }
+        }
+        if client.isReady { controlStateChanged(.ready, client: client) }
+    }
+
+    private func controlStateChanged(_ state: MirrorClient.State, client: MirrorClient) {
+        guard client === control else { return }
+        switch state {
+        case .ready:
+            guard !isConnected else { return }
+            isConnected = true
+            failingSince = nil
+            reconnectDelay = 2
+            clearBanner([.macNotFound, .localNetworkBlocked, .notPaired, .versionMismatch, .unknown])
+            connectionStatus = "Connected to \(macName ?? "Mac")"
+            setKeepAwake(true)
+            sendDeviceInfo()
+            if cameraOn { Task { await startCamera() } }
+        case .connecting:
+            connectionStatus = "Connecting to \(macName ?? "Mac")"
+        case .failed(let kind):
+            isConnected = false
+            setKeepAwake(false)
+            noteFailure(kind)
+            scheduleReconnect()
+        case .closed:
+            isConnected = false
+            setKeepAwake(false)
+            noteFailure(.macNotFound)
+            scheduleReconnect()
+        case .idle:
+            break
+        }
+    }
+
+    /// While a Mac is connected, Auto-Lock stays off (only works while this app is in front): someone controlling the
+    /// device from the Mac does not touch it, and a lock pauses screen sharing. Restored when the Mac disconnects.
+    private func setKeepAwake(_ on: Bool) {
+        guard UIApplication.shared.isIdleTimerDisabled != on else { return }
+        UIApplication.shared.isIdleTimerDisabled = on
+        networkLog.info("Auto-Lock \(on ? "off while the Mac is connected" : "back to normal", privacy: .public)")
+    }
+
+    /// Recover quietly: a grey "Reconnecting" line first. A message only when the person must act, or after 10 s.
+    private func noteFailure(_ kind: FriendlyError.Kind) {
+        let m = FriendlyError.message(kind)
+        if failingSince == nil { failingSince = Date() }
+        connectionStatus = "Reconnecting to \(macName ?? "your Mac")"
+        if m.needsUser || Date().timeIntervalSince(failingSince ?? Date()) >= 10 { show(kind) }
+    }
+
+    private func scheduleReconnect() {
+        guard isPaired else { return }
+        camera.stop()
+        fileAcks.failAll(MirrorClient.ClientError(message: FriendlyError.message(.macNotFound).text))
+        reconnectTask?.cancel()
+        let delay = reconnectDelay
+        reconnectDelay = min(30, reconnectDelay * 2) // 2, 4, 8, 16, 30 s
+        reconnectTask = Task {
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, self.isPaired, !self.isConnected else { return }
+            self.connect()
+        }
+    }
+
+    private func sendDeviceInfo() {
+        control?.send(.json(.deviceInfo, settings.deviceInfo(pixelSize: nil, orientation: .up)))
+    }
+
+    // MARK: Camera
+
+    func setCamera(_ on: Bool) {
+        cameraOn = on
+        if on { Task { await startCamera() } } else { stopCamera() }
+    }
+
+    func setCameraPosition(_ position: CameraStreamer.Position) {
+        cameraPosition = position
+        if cameraOn { Task { await startCamera() } }
+    }
+
+    /// A camera command from the Mac. Always answers with the resulting state.
+    private func applyCameraCommand(_ cmd: CameraCommand) async {
+        if let p = cmd.position { cameraPosition = p == .back ? .back : .front }
+        if cmd.on {
+            cameraOn = true
+            await startCamera()
+        } else {
+            stopCamera()
+        }
+        sendCameraStatus()
+    }
+
+    /// Camera settings from the Mac's Camera panel or an agent. An empty change just asks for the current state.
+    private func applyCameraSettings(_ settings: CameraSettings) async {
+        let caps = settings.isEmpty ? await camera.currentCapabilities() : await camera.apply(settings)
+        control?.send(.json(.cameraCapabilities, caps))
+    }
+
+    private func sendCameraStatus() {
+        control?.send(.json(.cameraStatus, CameraStatus(on: cameraOn, position: cameraPosition == .back ? .back : .front, error: cameraError)))
+    }
+
+    private func startCamera() async {
+        guard let control, isConnected else { cameraError = FriendlyError.message(.macNotFound).text; cameraOn = false; return }
+        let problem = await camera.start(position: cameraPosition, client: control)
+        cameraError = problem.map { FriendlyError.message($0).text }
+        if let problem { cameraOn = false; show(problem) }
+        sendCameraStatus()
+    }
+
+    private func stopCamera() {
+        camera.stop()
+        cameraOn = false
+        cameraError = nil
+        sendCameraStatus()
+    }
+
+    // MARK: Files
+
+    private func loadReceived() {
+        let folder = Self.receivedFolder
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+                                                                 options: [.skipsHiddenFiles])) ?? []
+        received = urls.map { url in
+            let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            return ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: Int64(v?.fileSize ?? 0),
+                                    receivedAt: v?.contentModificationDate ?? .distantPast, from: "")
+        }.sorted { $0.receivedAt > $1.receivedAt }
+    }
+
+    private func fileEvent(_ event: FileReceiver.Event) {
+        switch event {
+        case .started(let begin):
+            receivingName = FileNames.sanitize(begin.name)
+            transferStatus = "Receiving \(receivingName)"
+        case .progress(_, let got, let total):
+            transferStatus = "Receiving \(receivingName) (\(total > 0 ? Int(Double(got) * 100 / Double(total)) : 100)%)"
+        case .finished(let begin, let url, _):
+            transferStatus = "Received \(url.lastPathComponent)"
+            received.insert(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: begin.size, receivedAt: Date(), from: macName ?? "Mac"), at: 0)
+            if saveMediaToPhotos { Task { await saveToPhotos(url) } }
+        case .failed(_, let name, let error, _):
+            let kind = FriendlyError.kind(fromText: error, device: deviceWord)
+            networkLog.error("receive \(name, privacy: .public) failed: \(error, privacy: .public)")
+            transferStatus = nil
+            show(kind == .unknown ? .unknown : kind)
+        }
+    }
+
+    private func saveToPhotos(_ url: URL) async {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return }
+        let isImage = type.conforms(to: .image), isVideo = type.conforms(to: .movie)
+        guard isImage || isVideo else { return }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            transferStatus = "Saved in Files."
+            show(.photosDenied)
+            return
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: isImage ? .photo : .video, fileURL: url, options: nil)
+            }
+            transferStatus = "Saved \(url.lastPathComponent) to Photos and Files"
+        } catch {
+            transferStatus = "Saved in Files."
+            show(FriendlyError.classify(error, device: deviceWord, context: "save to Photos"))
+        }
+    }
+
+    /// Sends files to the Mac one after another (they land in ~/Downloads/Device Mirroring).
+    func send(files urls: [URL], securityScoped: Bool) async {
+        for url in urls {
+            let scoped = securityScoped && url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            await send(file: url)
+        }
+    }
+
+    private func send(file url: URL) async {
+        guard let client = control, isConnected else { show(.macNotFound); return }
+        let id = nextTransferId
+        nextTransferId &+= 1
+        let name = url.lastPathComponent
+        transferStatus = "Sending \(name)"
+        do {
+            try await FileSender.send(fileAt: url, transferId: id, contentType: UTType(filenameExtension: url.pathExtension)?.identifier,
+                                      send: { try await client.sendAsync($0) },
+                                      progress: { sent, total in
+                                          self.transferStatus = "Sending \(name) (\(total > 0 ? Int(Double(sent) * 100 / Double(total)) : 100)%)"
+                                      })
+            let ack = try await fileAcks.wait(id, timeout: .seconds(120), timeoutError: MirrorClient.ClientError(message: "The Mac did not confirm \(name)."))
+            if ack.ok { transferStatus = "Sent \(name) to the Mac (Downloads, Device Mirroring)" }
+            else { transferStatus = nil; show(FriendlyError.kind(fromText: ack.error ?? "", device: "Mac")) }
+        } catch {
+            transferStatus = nil
+            show(FriendlyError.classify(error, device: deviceWord, context: "send \(name)"))
+        }
+    }
+}
