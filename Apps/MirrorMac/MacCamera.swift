@@ -1,0 +1,322 @@
+import CoreMedia
+import CoreMediaIO
+import CoreVideo
+import Foundation
+import Observation
+import os
+import SystemExtensions
+import VideoToolbox
+import MirrorKit
+
+let cameraLog = Logger(subsystem: "DeviceMirroring", category: "camera")
+
+/// Hands decoded camera frames from a device to whoever listens (the Mac camera writer). Thread safe.
+final class FrameTap: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _handler: (@Sendable (DecodedFrame) -> Void)?
+    var handler: (@Sendable (DecodedFrame) -> Void)? {
+        get { lock.withLock { _handler } }
+        set { lock.withLock { _handler = newValue } }
+    }
+}
+
+// MARK: Install
+
+/// Installs and removes the camera extension (MirrorCamera.systemextension inside this app) and reports its state.
+final class CameraExtensionInstaller: NSObject, OSSystemExtensionRequestDelegate, @unchecked Sendable {
+    enum Status: Equatable {
+        case unknown, notInstalled, waitingForApproval, active, needsApplicationsFolder, failed(String)
+
+        var text: String {
+            switch self {
+            case .unknown: return "Checking"
+            case .notInstalled: return "Not installed"
+            case .waitingForApproval: return "Waiting for approval in System Settings, General, Login Items & Extensions, Camera Extensions"
+            case .active: return "Active"
+            case .needsApplicationsFolder: return "Move Device Mirroring to the Applications folder to install the camera"
+            case .failed(let m): return m
+            }
+        }
+    }
+
+    static var extensionID: String { (Bundle.main.bundleIdentifier ?? "") + ".Camera" }
+
+    var onStatus: (@Sendable (Status) -> Void)?
+
+    static var isInApplicationsFolder: Bool { Bundle.main.bundlePath.hasPrefix("/Applications/") }
+
+    func check() {
+        OSSystemExtensionManager.shared.submitRequest(.propertiesRequest(forExtensionWithIdentifier: Self.extensionID, queue: .main).with(delegate: self))
+    }
+
+    func install() {
+        guard Self.isInApplicationsFolder else { onStatus?(.needsApplicationsFolder); return }
+        cameraLog.info("activating \(Self.extensionID, privacy: .public)")
+        OSSystemExtensionManager.shared.submitRequest(.activationRequest(forExtensionWithIdentifier: Self.extensionID, queue: .main).with(delegate: self))
+    }
+
+    func uninstall() {
+        cameraLog.info("deactivating \(Self.extensionID, privacy: .public)")
+        OSSystemExtensionManager.shared.submitRequest(.deactivationRequest(forExtensionWithIdentifier: Self.extensionID, queue: .main).with(delegate: self))
+    }
+
+    // OSSystemExtensionRequestDelegate
+
+    func request(_ request: OSSystemExtensionRequest, actionForReplacingExtension existing: OSSystemExtensionProperties,
+                 withExtension ext: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction { .replace }
+
+    func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) { onStatus?(.waitingForApproval) }
+
+    func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        check() // activation and deactivation both end here; ask for the real state
+    }
+
+    func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        cameraLog.error("system extension request failed: \(error.localizedDescription, privacy: .public)")
+        onStatus?(.failed("The camera extension could not be changed. Try again, or check System Settings, Login Items & Extensions."))
+    }
+
+    func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
+        if properties.contains(where: { $0.isEnabled }) { onStatus?(.active) }
+        else if properties.contains(where: { $0.isAwaitingUserApproval }) { onStatus?(.waitingForApproval) }
+        else { onStatus?(Self.isInApplicationsFolder ? .notInstalled : .needsApplicationsFolder) }
+    }
+}
+
+private extension OSSystemExtensionRequest {
+    func with(delegate: OSSystemExtensionRequestDelegate) -> Self { self.delegate = delegate; return self }
+}
+
+// MARK: Writing frames into the extension (CoreMediaIO sink stream)
+
+/// Finds "Device Mirroring Camera", reads whether an app uses it, and writes frames into its sink stream.
+final class CameraSinkWriter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var deviceID: CMIOObjectID?
+    private var sinkStreamID: CMIOStreamID?
+    private var queue: CMSimpleQueue?
+    private var running = false
+    private var transfer: VTPixelTransferSession?
+    /// One pool per output size (720p, 1080p).
+    private var pools: [Int: CVPixelBufferPool] = [:]
+    private var formats: [Int: CMVideoFormatDescription] = [:]
+
+    private func pool(for size: CGSize) -> CVPixelBufferPool? {
+        let key = Int(size.width)
+        if let p = pools[key] { return p }
+        let attrs: [CFString: Any] = [
+            kCVPixelBufferWidthKey: Int(size.width), kCVPixelBufferHeightKey: Int(size.height),
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any],
+        ]
+        var p: CVPixelBufferPool?
+        CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &p)
+        pools[key] = p
+        return p
+    }
+
+    init() {
+        VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &transfer)
+        if let transfer { VTSessionSetProperty(transfer, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_Letterbox) }
+    }
+
+    var isRunning: Bool { lock.withLock { running } }
+
+    /// The camera device, found by name.
+    private func findDevice() -> CMIOObjectID? {
+        if let id = lock.withLock({ deviceID }) { return id }
+        for id in Self.objects(CMIOObjectID(kCMIOObjectSystemObject), selector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices))
+        where Self.string(id, selector: CMIOObjectPropertySelector(kCMIOObjectPropertyName)) == VirtualCamera.deviceName {
+            lock.withLock { deviceID = id }
+            return id
+        }
+        return nil
+    }
+
+    var isDevicePresent: Bool { findDevice() != nil }
+
+    /// True while any app reads the camera (the extension's custom "dmus" property).
+    func isInUse() -> Bool {
+        guard let device = findDevice() else { return false }
+        return Self.string(device, selector: Self.fourCC(VirtualCamera.inUseSelector)) == "1"
+    }
+
+    func start() -> Bool {
+        if isRunning { return true }
+        guard let device = findDevice() else { return false }
+        let streams = Self.objects(device, selector: CMIOObjectPropertySelector(kCMIODevicePropertyStreams))
+        guard let sink = streams.first(where: { Self.string($0, selector: CMIOObjectPropertySelector(kCMIOObjectPropertyName)) == VirtualCamera.sinkStreamName })
+                ?? streams.last else { return false }
+        var unmanaged: Unmanaged<CMSimpleQueue>?
+        let proc: CMIODeviceStreamQueueAlteredProc = { _, _, _ in }
+        guard CMIOStreamCopyBufferQueue(sink, proc, nil, &unmanaged) == noErr, let q = unmanaged?.takeRetainedValue() else {
+            cameraLog.error("could not get the camera's input queue")
+            return false
+        }
+        guard CMIODeviceStartStream(device, sink) == noErr else { cameraLog.error("could not start the camera's input"); return false }
+        lock.withLock { sinkStreamID = sink; queue = q; running = true }
+        cameraLog.info("writing into Device Mirroring Camera")
+        return true
+    }
+
+    func stop() {
+        let ids = lock.withLock { () -> (CMIOObjectID, CMIOStreamID)? in
+            defer { running = false; queue = nil }
+            guard running, let d = deviceID, let s = sinkStreamID else { return nil }
+            return (d, s)
+        }
+        if let (d, s) = ids { CMIODeviceStopStream(d, s) }
+    }
+
+    /// Converts a decoded frame to BGRA at 1920 x 1080 when the camera sends at least that, else 1280 x 720
+    /// (letterboxed, never mirrored), and queues it. The extension fits it to the format the app chose.
+    func write(_ frame: DecodedFrame) {
+        let input = CGSize(width: CVPixelBufferGetWidth(frame.pixelBuffer), height: CVPixelBufferGetHeight(frame.pixelBuffer))
+        let size = VirtualCamera.outputSize(input: input, allow1080: true)
+        guard let (q, transfer, pool) = lock.withLock({ () -> (CMSimpleQueue, VTPixelTransferSession, CVPixelBufferPool)? in
+            guard running, let queue, let transfer, let pool = pool(for: size) else { return nil }
+            return (queue, transfer, pool)
+        }) else { return }
+        guard CMSimpleQueueGetCount(q) < CMSimpleQueueGetCapacity(q) else { return } // the extension is behind: drop
+        var out: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
+        guard let out, VTPixelTransferSessionTransferImage(transfer, from: frame.pixelBuffer, to: out) == noErr else { return }
+        let key = Int(size.width)
+        let format: CMVideoFormatDescription? = lock.withLock {
+            if let f = formats[key] { return f }
+            var f: CMVideoFormatDescription?
+            CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: out, formatDescriptionOut: &f)
+            formats[key] = f
+            return f
+        }
+        guard let format else { return }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: VirtualCamera.frameRate),
+                                        presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateForImageBuffer(allocator: nil, imageBuffer: out, dataReady: true, makeDataReadyCallback: nil, refcon: nil,
+                                                 formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
+              let sample else { return }
+        // The queue takes ownership; the extension releases it after reading.
+        CMSimpleQueueEnqueue(q, element: Unmanaged.passRetained(sample).toOpaque())
+    }
+
+    // MARK: CoreMediaIO helpers
+
+    static func fourCC(_ s: String) -> CMIOObjectPropertySelector {
+        s.utf8.prefix(4).reduce(0) { ($0 << 8) | CMIOObjectPropertySelector($1) }
+    }
+
+    private static func address(_ selector: CMIOObjectPropertySelector) -> CMIOObjectPropertyAddress {
+        CMIOObjectPropertyAddress(mSelector: selector, mScope: CMIOObjectPropertyScope(kCMIOObjectPropertyScopeGlobal),
+                                  mElement: CMIOObjectPropertyElement(kCMIOObjectPropertyElementMain))
+    }
+
+    static func objects(_ object: CMIOObjectID, selector: CMIOObjectPropertySelector) -> [CMIOObjectID] {
+        var addr = address(selector)
+        var size: UInt32 = 0
+        guard CMIOObjectGetPropertyDataSize(object, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [CMIOObjectID](repeating: 0, count: Int(size) / MemoryLayout<CMIOObjectID>.size)
+        var used: UInt32 = 0
+        guard CMIOObjectGetPropertyData(object, &addr, 0, nil, size, &used, &ids) == noErr else { return [] }
+        return Array(ids.prefix(Int(used) / MemoryLayout<CMIOObjectID>.size))
+    }
+
+    static func string(_ object: CMIOObjectID, selector: CMIOObjectPropertySelector) -> String? {
+        var addr = address(selector)
+        guard CMIOObjectHasProperty(object, &addr) else { return nil }
+        var value: Unmanaged<CFString>?
+        var used: UInt32 = 0
+        let size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard CMIOObjectGetPropertyData(object, &addr, 0, nil, size, &used, &value) == noErr, let value else { return nil }
+        return value.takeRetainedValue() as String
+    }
+}
+
+// MARK: Manager
+
+/// "Use iPhone or iPad as Mac camera": installs the extension, feeds it the active device's camera, and turns that
+/// camera on while an app uses "Device Mirroring Camera" (front camera by default) and off 10 s after the last one stops.
+@MainActor
+@Observable
+final class MacCamera {
+    var status: CameraExtensionInstaller.Status = .unknown
+    var enabled: Bool = UserDefaults.standard.object(forKey: "useAsMacCamera") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(enabled, forKey: "useAsMacCamera"); if !enabled { stopFeeding() } }
+    }
+    private(set) var inUse = false
+    private(set) var feedingDeviceName: String?
+
+    @ObservationIgnored private let installer = CameraExtensionInstaller()
+    @ObservationIgnored private let writer = CameraSinkWriter()
+    @ObservationIgnored private var poll: Task<Void, Never>?
+    @ObservationIgnored private var startedByMac = false
+    @ObservationIgnored private var idleSince: Date?
+    @ObservationIgnored private weak var feeding: DeviceController?
+
+    init() {
+        installer.onStatus = { [weak self] status in Task { @MainActor in self?.statusChanged(status) } }
+    }
+
+    func start(model: MacModel) {
+        installer.check()
+        poll?.cancel()
+        poll = Task { [weak self, weak model] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let model else { return }
+                await self.tick(model)
+            }
+        }
+    }
+
+    func install() { status = .unknown; installer.install() }
+    func uninstall() { stopFeeding(); installer.uninstall() }
+
+    private func statusChanged(_ s: CameraExtensionInstaller.Status) {
+        status = s
+        cameraLog.info("camera extension: \(s.text, privacy: .public)")
+    }
+
+    /// The device that feeds the Mac camera: the active window's device if its app is connected, else the first one.
+    private func source(_ model: MacModel) -> DeviceController? {
+        if let d = model.selectedDevice, d.isAppConnected { return d }
+        return model.connectedDevices.first { $0.isAppConnected }
+    }
+
+    private func tick(_ model: MacModel) async {
+        guard enabled, status == .active else { if feeding != nil { stopFeeding() }; return }
+        let used = writer.isInUse()
+        if used != inUse { inUse = used; cameraLog.info("Mac camera \(used ? "in use" : "idle", privacy: .public)") }
+        guard let device = source(model) else { return }
+        if feeding !== device { attach(device) }
+
+        if used { idleSince = nil; _ = writer.start() } else if idleSince == nil { idleSince = Date() }
+        let idle = idleSince.map { Date().timeIntervalSince($0) } ?? 0
+        switch VirtualCamera.demand(inUse: used, cameraOn: device.cameraOn, startedByMac: startedByMac, idleFor: idle) {
+        case .start:
+            startedByMac = true
+            _ = try? await device.setCamera(on: true, position: .front)
+        case .stop:
+            startedByMac = false
+            _ = try? await device.setCamera(on: false, position: nil)
+            writer.stop()
+        case .keep:
+            if !used, !device.cameraOn { writer.stop() }
+        }
+    }
+
+    private func attach(_ device: DeviceController) {
+        feeding?.cameraTap.handler = nil
+        feeding = device
+        feedingDeviceName = device.name
+        let writer = self.writer
+        device.cameraTap.handler = { frame in writer.write(frame) }
+    }
+
+    private func stopFeeding() {
+        feeding?.cameraTap.handler = nil
+        feeding = nil
+        feedingDeviceName = nil
+        writer.stop()
+    }
+}
