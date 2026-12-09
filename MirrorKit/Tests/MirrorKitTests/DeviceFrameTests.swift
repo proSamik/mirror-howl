@@ -5,6 +5,22 @@ import Testing
 
 @Suite("Device frame")
 struct DeviceFrameTests {
+    @Test func pictureOrientationOnLongEdgeIPads() {
+        let m4 = "iPad16,3"
+        // iPadOS 27 marks the picture "up"; in portrait it arrives upside down on long-edge iPads.
+        #expect(DeviceFrame.pictureOrientation(tagged: .up, interface: .portrait, model: m4) == .down)
+        #expect(DeviceFrame.pictureOrientation(tagged: .up, interface: .portraitUpsideDown, model: m4) == .down)
+        #expect(DeviceFrame.pictureOrientation(tagged: .up, interface: .landscapeRight, model: m4) == .up)
+        #expect(DeviceFrame.pictureOrientation(tagged: .up, interface: .landscapeLeft, model: m4) == .up)
+        // A raw picture marked "left" in portrait shows upside down too: turn it the other way.
+        #expect(DeviceFrame.pictureOrientation(tagged: .left, interface: .portrait, model: m4) == .right)
+        #expect(DeviceFrame.pictureOrientation(tagged: .right, interface: .landscapeRight, model: m4) == .right)
+        // An unknown interface, iPhones and short-edge iPads: as sent.
+        #expect(DeviceFrame.pictureOrientation(tagged: .up, interface: nil, model: m4) == .up)
+        #expect(DeviceFrame.pictureOrientation(tagged: .up, interface: .portrait, model: "iPhone17,3") == .up)
+        #expect(DeviceFrame.pictureOrientation(tagged: .up, interface: .portrait, model: "iPad13,4") == .up)
+    }
+
     @Test func cameraEdgeTable() {
         #expect(DeviceFrame.cameraEdge(model: "iPad16,3") == .longEdge) // the test iPad (iPad Pro M4)
         #expect(DeviceFrame.cameraEdge(model: "iPad16,6") == .longEdge)
