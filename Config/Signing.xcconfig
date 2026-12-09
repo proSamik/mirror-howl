@@ -1,0 +1,28 @@
+//
+//  Signing.xcconfig
+//  Device Mirroring
+//
+//  Shared, committed build settings for every target. Contains NO team IDs, certificates or
+//  provisioning details. Those are personal and live in Config/Signing.local.xcconfig (git-ignored).
+//  See Signing.local.xcconfig.example.
+//
+
+// Reverse-DNS prefix for every bundle identifier and the App Group.
+// This is a placeholder: set your own in Signing.local.xcconfig, for example com.yourname
+BUNDLE_ID_PREFIX = com.example.devicemirroring
+
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+
+// With no team, macOS builds are ad-hoc signed ("Sign to Run Locally").
+CODE_SIGN_IDENTITY[sdk=macosx*] = -
+
+// iPhone background camera: Apple's managed entitlement com.apple.developer.avfoundation.multitasking-camera-access.
+// Only for teams Apple approved; set ENABLE_MULTITASKING_CAMERA = YES in Signing.local.xcconfig. iPad does not need it.
+ENABLE_MULTITASKING_CAMERA = NO
+MULTITASKING_CAMERA_SUFFIX_NO =
+MULTITASKING_CAMERA_SUFFIX_YES = +MultitaskingCamera
+MULTITASKING_CAMERA_SUFFIX = $(MULTITASKING_CAMERA_SUFFIX_$(ENABLE_MULTITASKING_CAMERA))
+
+// Optional, personal overrides (team ID, signing identity, bundle prefix).
+#include? "Signing.local.xcconfig"
