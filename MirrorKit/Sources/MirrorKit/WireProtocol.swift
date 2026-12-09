@@ -364,6 +364,16 @@ public enum DeviceOrientation: UInt8, Codable, Sendable, CaseIterable {
 
     public var isLandscape: Bool { self == .left || self == .right }
 
+    /// The same picture turned half a turn.
+    public var halfTurned: DeviceOrientation {
+        switch self {
+        case .up: return .down
+        case .down: return .up
+        case .left: return .right
+        case .right: return .left
+        }
+    }
+
     public init(cgOrientationRawValue raw: UInt32) {
         switch raw {
         case 3, 4: self = .down
