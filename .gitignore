@@ -1,0 +1,50 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode (the project is generated from project.yml with xcodegen)
+*.xcodeproj/
+*.xcworkspace/
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.ipa
+*.dSYM
+*.dSYM.zip
+*.xcarchive
+*.xcresult
+
+# Swift Package Manager
+.build/
+.swiftpm/
+MirrorKit/Package.resolved
+
+# Signing and secrets (never commit)
+Config/*.local.xcconfig
+*.local.xcconfig
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.cer
+*.certSigningRequest
+.env
+.env.*
+
+# Agent Bridge checkout made by scripts/install-agent-bridge.sh
+.agent-bridge/
+
+# Tooling
+node_modules/
+.idea/
+.vscode/
+*.swp
+*~
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.pyc
