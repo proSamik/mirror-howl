@@ -1,0 +1,20 @@
+//
+//  Signing.local.xcconfig.example
+//  Device Mirroring
+//
+//  Copy to Config/Signing.local.xcconfig (git-ignored) and fill in your values.
+//  Never commit the copy.
+//
+
+// Your Apple Developer Team ID (Xcode > Settings > Accounts). A free Personal Team works too.
+DEVELOPMENT_TEAM = ABCDE12345
+
+// Use a real identity once you have a team (instead of ad-hoc "-").
+CODE_SIGN_IDENTITY[sdk=macosx*] = Apple Development
+
+// Your own reverse-DNS prefix. Bundle IDs become <prefix>.MirrorPad, <prefix>.MirrorPad.Broadcast,
+// <prefix>.MirrorMac and the App Group group.<prefix>.devicemirroring
+BUNDLE_ID_PREFIX = com.yourname
+
+// iPhone background camera (only with Apple's approval of the multitasking camera entitlement for your team).
+// ENABLE_MULTITASKING_CAMERA = YES
