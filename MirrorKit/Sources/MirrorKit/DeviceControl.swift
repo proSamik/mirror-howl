@@ -1,0 +1,166 @@
+import Foundation
+
+/// Hardware buttons the Mac can press.
+public enum DeviceButton: String, Sendable, CaseIterable {
+    case home, volumeUp, volumeDown
+}
+
+/// A Sendable size (CGSize is fine too, but this keeps the API free of CoreGraphics).
+public struct CGSizeValue: Sendable, Equatable {
+    public var width: Double
+    public var height: Double
+    public init(width: Double, height: Double) { self.width = width; self.height = height }
+}
+
+/// An app installed on the device.
+public struct InstalledApp: Codable, Sendable, Equatable {
+    public var bundleId: String
+    public var name: String
+    public var running: Bool
+    public init(bundleId: String, name: String, running: Bool) { self.bundleId = bundleId; self.name = name; self.running = running }
+}
+
+/// The device's CoreDevice services other than touch, over the same tunnel (Apps/MirrorMac/CoreDeviceServices.swift).
+public protocol DeviceServices: Sendable {
+    /// Opens the app, or brings it to the front.
+    func launchApp(bundleId: String) async throws
+    func installedApps() async throws -> [InstalledApp]
+    /// Text on the clipboard, or nil when it holds none.
+    func clipboardText() async throws -> String?
+    func setClipboardText(_ text: String) async throws
+    /// PNG of the screen, upright, at the panel's resolution.
+    func screenshotPNG() async throws -> Data
+    func isLocked() async throws -> Bool
+    /// How the front interface is turned (SpringBoard).
+    func interfaceOrientation() async throws -> InterfaceOrientation
+    /// How the device itself is turned.
+    func deviceOrientation() async throws -> DeviceOrientationState
+    /// Turns the device 90 degrees and returns its new orientation.
+    @discardableResult func rotate(_ step: RotationStep) async throws -> DeviceOrientationState
+}
+
+/// Control of one device, entirely through iOS 27's CoreDevice developer services: touches, buttons and keys through
+/// fast touch (the HID injector), everything else through `services`. Positions are device points in the current
+/// orientation; `geometry` gives the screen size and orientation to convert them for the panel.
+public struct DeviceControl: Sendable {
+    public let touch: (any TouchInjector)?
+    public let services: (any DeviceServices)?
+    public let geometry: @Sendable () async -> (size: CGSizeValue, orientation: InterfaceOrientation)
+    /// Why input does not work yet (fast touch connecting, not set up...), said when an action needs it.
+    public let notReady: @Sendable () async -> String
+
+    public init(touch: (any TouchInjector)?, services: (any DeviceServices)?,
+                geometry: @escaping @Sendable () async -> (size: CGSizeValue, orientation: InterfaceOrientation),
+                notReady: @escaping @Sendable () async -> String = { "Fast touch isn't ready for this device." }) {
+        self.touch = touch
+        self.services = services
+        self.geometry = geometry
+        self.notReady = notReady
+    }
+
+    /// The injector, when it is connected.
+    func injector() async throws -> any TouchInjector {
+        guard let touch, await touch.isReady() else { throw HubError(await notReady()) }
+        return touch
+    }
+
+    func service() async throws -> any DeviceServices {
+        guard let services, await touch?.isReady() ?? true else { throw HubError(await notReady()) }
+        return services
+    }
+
+    /// For tool replies: "fast touch (CoreDevice)", or "nothing" while it is not ready.
+    public func inputPathName() async -> String {
+        guard let touch, await touch.isReady() else { return "nothing" }
+        return touch.injectorName
+    }
+
+    public func isReady() async -> Bool { await touch?.isReady() ?? false }
+
+    /// Screen size in points in the current orientation.
+    public func screenSize() async -> CGSizeValue { await geometry().size }
+
+    private func native(_ x: Double, _ y: Double) async -> (x: Double, y: Double) {
+        let g = await geometry()
+        return NativeTouch.normalized(x: x, y: y, size: g.size, orientation: g.orientation)
+    }
+
+    // MARK: Touch, buttons, keys
+
+    public func tap(x: Double, y: Double) async throws {
+        let f = try await injector()
+        let n = await native(x, y)
+        try await f.tap(nx: n.x, ny: n.y, hold: 0.03)
+    }
+
+    public func doubleTap(x: Double, y: Double) async throws {
+        let f = try await injector()
+        let n = await native(x, y)
+        try await f.tap(nx: n.x, ny: n.y, hold: 0.03)
+        try await Task.sleep(for: .milliseconds(60))
+        try await f.tap(nx: n.x, ny: n.y, hold: 0.03)
+    }
+
+    public func longPress(x: Double, y: Double, seconds: Double) async throws {
+        let f = try await injector()
+        let n = await native(x, y)
+        try await f.tap(nx: n.x, ny: n.y, hold: seconds)
+    }
+
+    public func swipe(fromX: Double, fromY: Double, toX: Double, toY: Double, seconds: Double) async throws {
+        let ms = Int(max(0.05, seconds) * 1000)
+        try await performTouch([.move(x: fromX, y: fromY, ms: 0), .down, .move(x: toX, y: toY, ms: ms), .up])
+    }
+
+    /// A one-finger gesture as real HID touches, interpolated so long moves look continuous (about every 16 ms).
+    public func performTouch(_ steps: [TouchStep]) async throws {
+        let f = try await injector()
+        let g = await geometry()
+        let points = NativeTouch.path(from: steps, size: g.size, orientation: g.orientation)
+        guard let first = points.first else { return }
+        var dense: [NativeTouch.Point] = [first]
+        for p in points.dropFirst() {
+            let last = dense[dense.count - 1]
+            let n = max(1, Int((p.ms - last.ms) / 16))
+            for i in 1...n {
+                let t = Double(i) / Double(n)
+                dense.append(.init(x: last.x + (p.x - last.x) * t, y: last.y + (p.y - last.y) * t, ms: last.ms + (p.ms - last.ms) * t))
+            }
+        }
+        try await f.path(dense, edge: NativeTouch.edge(nx: first.x, ny: first.y))
+    }
+
+    public func press(_ button: DeviceButton) async throws {
+        try await injector().button(HIDButton(button), hold: 0.05)
+    }
+
+    /// The side (power) button: locks the device.
+    public func lock() async throws {
+        try await injector().button(.lock, hold: 0.05)
+    }
+
+    /// Types into the focused field as hardware key presses. "\n" is Return, "\t" Tab, "\u{8}" Delete.
+    public func typeText(_ text: String) async throws {
+        let strokes = try HIDKeyboard.strokes(for: text)
+        try await injector().keys(strokes)
+    }
+
+    public func pressShortcut(key: String, modifiers: [KeyModifier]) async throws {
+        let stroke = try HIDKeyboard.shortcut(key: key, modifiers: modifiers)
+        try await injector().keys([stroke])
+    }
+
+    // MARK: Services
+
+    public func launchApp(bundleId: String) async throws { try await service().launchApp(bundleId: bundleId) }
+    public func installedApps() async throws -> [InstalledApp] { try await service().installedApps() }
+    public func clipboardText() async throws -> String? { try await service().clipboardText() }
+    public func setClipboardText(_ text: String) async throws { try await service().setClipboardText(text) }
+    public func screenshotPNG() async throws -> Data { try await service().screenshotPNG() }
+    public func isLocked() async throws -> Bool { try await service().isLocked() }
+    public func orientation() async throws -> InterfaceOrientation { try await service().interfaceOrientation() }
+
+    public func rotate(to target: InterfaceOrientation?) async throws -> Rotation.Outcome {
+        try await Rotation.rotate(to: target, services: service())
+    }
+}
