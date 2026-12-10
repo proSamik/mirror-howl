@@ -64,6 +64,8 @@ public struct PairingBook: Sendable, Equatable {
     /// Wrong codes in the current window. The window closes after `maxAttempts`.
     public private(set) var failedAttempts = 0
     public var maxAttempts = 5
+    /// The last window closed after `maxAttempts` wrong codes: only the user's New Code opens another.
+    public private(set) var lockedOut = false
 
     public init(devices: [PairedDevice] = []) { self.devices = devices }
 
@@ -73,6 +75,7 @@ public struct PairingBook: Sendable, Equatable {
         self.code = code
         codeExpiry = now.addingTimeInterval(lifetime)
         failedAttempts = 0
+        lockedOut = false
         return code
     }
 
@@ -89,13 +92,13 @@ public struct PairingBook: Sendable, Equatable {
             failedAttempts += 1
             if failedAttempts >= maxAttempts {
                 closeWindow()
+                lockedOut = true
                 return .rejected("Too many wrong codes. Get a new code on the Mac.")
             }
             return .rejected("Wrong code. Check the 6 digits shown on the Mac.")
         }
         let device = PairedDevice(deviceId: request.deviceId, name: request.deviceName, token: token, pairedAt: now)
-        devices.removeAll { $0.deviceId == request.deviceId }
-        devices.append(device)
+        add(device)
         closeWindow()
         return .paired(device)
     }
@@ -103,6 +106,12 @@ public struct PairingBook: Sendable, Equatable {
     /// The paired device that matches this hello, if the token is right.
     public func authenticate(_ hello: Hello) -> PairedDevice? {
         devices.first { $0.deviceId == hello.deviceId && Pairing.constantTimeEquals($0.token, hello.token) }
+    }
+
+    /// Adds or replaces a paired device.
+    public mutating func add(_ device: PairedDevice) {
+        devices.removeAll { $0.deviceId == device.deviceId }
+        devices.append(device)
     }
 
     public mutating func forget(deviceId: String) { devices.removeAll { $0.deviceId == deviceId } }
