@@ -1,7 +1,7 @@
-<p align="center"><img src="docs/images/icon.png" width="128" height="128" alt="Device Mirroring app icon: a howling wolf"></p>
+<p align="center"><img src="docs/images/icon.png" width="128" height="128" alt="Mirror Howl app icon: a howling wolf"></p>
 
 <p align="center">
-  <a href="https://github.com/proSamik/device-mirroring/stargazers"><img src="https://img.shields.io/github/stars/proSamik/device-mirroring?style=social&label=Star%20this%20repo" alt="Star this repo on GitHub"></a>
+  <a href="https://github.com/proSamik/mirror-howl/stargazers"><img src="https://img.shields.io/github/stars/proSamik/mirror-howl?style=social&label=Star%20this%20repo" alt="Star this repo on GitHub"></a>
   &nbsp;
   <img src="https://visitor-badge.laobi.icu/badge?page_id=proSamik.device-mirroring&left_text=Page%20views" alt="Page views">
   &nbsp;
@@ -15,7 +15,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License: AGPL-3.0"></a>
 </p>
 
-# Device Mirroring
+# Mirror Howl
 
 Mirror your iPhone or iPad screen to your Mac over a direct peer-to-peer Wi-Fi link (like AirDrop), control it with the
 mouse and keyboard, use its camera with full control (and as a Mac webcam), and let AI agents see and control it
@@ -24,7 +24,7 @@ through an MCP server built into the Mac app.
 > Want to live-stream from an iPad Pro with your Mac screen? See [Panda Stream](https://github.com/proSamik/panda-stream).
 
 **Supported today: iPhone (iOS 26 or later) and iPad (iPadOS 26 or later), with a Mac (macOS 26 or later).**
-Fast touch needs iOS/iPadOS 27. Android is future work.
+Fast touch needs iOS/iPadOS 27. Android is in progress.
 
 This is an open-source, self-install project. It is not on the App Store: you build the apps with Xcode and install
 them yourself. Every iOS build must be signed with your own team. A free Personal Team works, but apps it signs stop
@@ -43,7 +43,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 <p align="center">
   <img src="docs/images/mac-iphone-window.png" width="300" alt="The iPhone mirrored on the Mac: a window shaped like the iPhone, with the Dynamic Island and a slim black bezel">
   &nbsp;&nbsp;
-  <img src="docs/images/iphone-app.png" width="300" alt="The Device Mirroring app on iPhone: paired Mac, Share Screen, camera and files">
+  <img src="docs/images/iphone-app.png" width="300" alt="The Mirror Howl app on iPhone: paired Mac, Share Screen, camera and files">
 </p>
 
 <p align="center">
@@ -52,7 +52,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
   <img src="docs/images/mac-settings-control.png" width="400" alt="Mac Settings, Control: fast touch ready for the iPad">
 </p>
 
-![The Device Mirroring app on iPad: paired Mac, Share Screen, camera and files](docs/images/ipad-app.png)
+![The Mirror Howl app on iPad: paired Mac, Share Screen, camera and files](docs/images/ipad-app.png)
 
 <sub>Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16 and a MacBook Air. Personal names are blurred.</sub>
 
@@ -70,7 +70,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
   Stage; focus and exposure by clicking the picture; manual ISO, shutter, focus and white balance; HDR, resolution,
   frame rate, stabilization; Video Effects; presets; Mac preview tools (grid, histogram, zebra, focus peaking).
   Only what the active camera supports is shown.
-- **Mac webcam.** "Device Mirroring Camera" in FaceTime, Zoom, OBS, browsers and other apps (720p or 1080p).
+- **Mac webcam.** "Mirror Howl Camera" in FaceTime, Zoom, OBS, browsers and other apps (720p or 1080p).
 - **Files, screenshots and clipboard.** Drop files on a device window to send them. Send files and photos from the
   device. Screenshots go to your Mac's screenshot folder. Send the Mac clipboard to the device and back.
 - **AI agents.** A built-in MCP server lets agents take screenshots, read the text on the screen, tap (by position
@@ -84,7 +84,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 <sub>Source: [docs/images/architecture.excalidraw](docs/images/architecture.excalidraw) (open it in
 [Excalidraw](https://excalidraw.com) to edit).</sub>
 
-1. **The device app (MirrorPad, shown as Device Mirroring)** finds the Mac with Bonjour, pairs with a 6-digit code, has
+1. **The device app (MirrorPad, shown as Mirror Howl)** finds the Mac with Bonjour, pairs with a 6-digit code, has
    the Start Sharing and Stop Sharing button, streams the camera on request, and sends and receives files.
 2. **The broadcast extension (MirrorPadBroadcast)** encodes every screen frame at the size iOS gives it (HEVC, or
    H.264 when HEVC can't start; low-latency, adaptive bit rate) and sends it straight to the Mac.
@@ -94,7 +94,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
    p95) on iPad and about 20-26 ms median (29-38 ms p95, while swiping non-stop) on iPhone. If the direct link is not
    ready in 3 seconds, the device connects through the router and tries the direct link again every minute.
    Settings, Connection: **Direct** (default) or **Router**.
-4. **The Mac app (Device Mirroring)** decodes the video in hardware and shows the newest frame at once, one window per
+4. **The Mac app (Mirror Howl)** decodes the video in hardware and shows the newest frame at once, one window per
    device, and runs the MCP server on `127.0.0.1:48300`.
 5. **Fast touch (built in)**: the Mac app sends touches, buttons and keys through iOS 27's CoreDevice HID service, over
    the tunnel macOS already keeps to paired devices. Over the same tunnel it uses CoreDevice's other developer
@@ -104,7 +104,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 
 ### Direct link vs router
 
-Device Mirroring sends the screen over a direct peer-to-peer Wi-Fi link (AWDL, the link AirDrop uses). Most screen
+Mirror Howl sends the screen over a direct peer-to-peer Wi-Fi link (AWDL, the link AirDrop uses). Most screen
 sharing tools go through your Wi-Fi router instead, so every frame crosses the air twice and waits in the router's queue
 behind other traffic. Measured on the same devices and network, 40 seconds of non-stop swiping, glass-to-glass:
 
@@ -187,10 +187,10 @@ device: Settings, General, VPN & Device Management.
 
 ### 4. Pair
 
-<p align="center"><img src="docs/images/mac-pair.png" width="460" alt="Pair New Device on the Mac: open Device Mirroring on the device, pick this Mac, enter the 6-digit code"></p>
+<p align="center"><img src="docs/images/mac-pair.png" width="460" alt="Pair New Device on the Mac: open Mirror Howl on the device, pick this Mac, enter the 6-digit code"></p>
 
 1. The Mac window shows a 6-digit code (later: Device, Pair New Device, ⇧⌘P).
-2. On the device, open Device Mirroring, allow Local Network access, pick your Mac and enter the code (or click Copy on
+2. On the device, open Mirror Howl, allow Local Network access, pick your Mac and enter the code (or click Copy on
    the Mac and Paste on the device).
 
 Pairing happens once per device. After that the device connects by itself when the app is open, and its window opens.
@@ -204,17 +204,17 @@ that). Settings, Control shows each device's state: "Fast touch (CoreDevice)" or
 ### 6. Share the screen
 
 The Mac starts sharing by itself when the device app connects (Settings, Devices, Start sharing automatically), or
-click **Start Sharing** in the window. On the device, tap **Start Sharing** in Device Mirroring, then **Start Sharing**
+click **Start Sharing** in the window. On the device, tap **Start Sharing** in Mirror Howl, then **Start Sharing**
 in the sheet. Stop it from the Mac, with **Stop Sharing** in the device app, from Control Center, or from the status
 pill.
 
 ### 7. Use the device as a Mac camera (optional)
 
-1. Move Device Mirroring to the Applications folder (macOS only installs system extensions from there).
+1. Move Mirror Howl to the Applications folder (macOS only installs system extensions from there).
 2. Settings, Mac Camera, **Install Camera Extension**.
 3. Approve it in System Settings, General, Login Items & Extensions, Camera Extensions.
-4. In any app, pick "Device Mirroring Camera". When an app starts using it, the device's front camera turns on; it
-   turns off 10 seconds after the last app stops. With no picture, it shows "Turn on the camera in Device Mirroring".
+4. In any app, pick "Mirror Howl Camera". When an app starts using it, the device's front camera turns on; it
+   turns off 10 seconds after the last app stops. With no picture, it shows "Turn on the camera in Mirror Howl".
 
 The webcam picture is never mirrored (video apps mirror their own self view). To remove it, click **Uninstall** in the
 same place, or remove it in System Settings, Camera Extensions. Installing needs a paid developer account (the System
@@ -245,7 +245,7 @@ the device. Presets save the current settings by name, per device.
 ### Background camera on iPhone (optional)
 
 iOS pauses the camera when an app goes to the background. iPad keeps it running (multitasking camera access). On
-iPhone, keep Device Mirroring open while it streams the camera; the Mac says so when it pauses. The screen broadcast
+iPhone, keep Mirror Howl open while it streams the camera; the Mac says so when it pauses. The screen broadcast
 keeps running in the background on both.
 
 Apple offers a managed entitlement, `com.apple.developer.avfoundation.multitasking-camera-access`, that lets an iPhone
@@ -258,7 +258,7 @@ If you have it, add `ENABLE_MULTITASKING_CAMERA = YES` to your `Config/Signing.l
 
 - **Mac to device:** drop files on a device's window. They go to the Files app: On My iPhone or On My iPad, Device
   Mirroring, Received. Photos and videos can also be saved to Photos (a switch in the device app).
-- **Device to Mac:** in the device app, Send Files to Mac or Send Photos to Mac. They go to `~/Downloads/Device Mirroring`.
+- **Device to Mac:** in the device app, Send Files to Mac or Send Photos to Mac. They go to `~/Downloads/Mirror Howl`.
 - **Screenshots:** ⌘S, the strip button or the menu saves a PNG of the current picture into your Mac's screenshot
   folder (the one ⌘⇧3 uses, else the Desktop), named like macOS does. Option-drag the picture out of the window to drop
   a PNG anywhere.
@@ -275,7 +275,7 @@ Everything stays on your local network. There is no cloud service, no account an
   do not lock unless you turn it on in Settings.
 - The MCP server only listens on `127.0.0.1`, and agents need the token.
 - Agents see what is on the device screen. They are told to use the camera only when you ask for it. The camera stays
-  off until you, an agent you asked, or an app using Device Mirroring Camera turns it on.
+  off until you, an agent you asked, or an app using Mirror Howl Camera turns it on.
 
 ## Limitations
 
@@ -317,7 +317,7 @@ same open-source license.
 
 ## Sponsor
 
-Device Mirroring is free and open source. If it saves you time, please consider
+Mirror Howl is free and open source. If it saves you time, please consider
 [sponsoring me on GitHub](https://github.com/sponsors/prosamik). It keeps the project going.
 
 ## License
