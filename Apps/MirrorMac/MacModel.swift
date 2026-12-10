@@ -96,7 +96,6 @@ final class MacModel {
         loadReceived()
         #if DEBUG
         MainThreadWatchdog.shared.start()
-        startDemoIfRequested()
         #endif
     }
 
@@ -200,6 +199,10 @@ final class MacModel {
         case .extensionStatus:
             if let status = try? frame.decodeJSON(ExtensionStatus.self), let id = peer.deviceId {
                 Task { @MainActor in self.device(id)?.extensionStatusChanged(status) }
+            }
+        case .appState:
+            if let state = try? frame.decodeJSON(AppState.self), let id = peer.deviceId {
+                Task { @MainActor in self.device(id)?.appStateChanged(state) }
             }
         case .fileBegin, .fileChunk, .fileEnd, .fileCancel:
             guard peer.role == .app, let id = peer.deviceId else { return }
@@ -341,8 +344,8 @@ struct MacDeviceHub: DeviceHub {
         try await model.controller(for: deviceId).cameraJPEG(maxWidth: maxWidth)
     }
 
-    func agentBridge(deviceId: String?) async throws -> any AgentBridge {
-        try await model.controller(for: deviceId).agentBridge()
+    func control(deviceId: String?) async throws -> DeviceControl {
+        try await model.controller(for: deviceId).control()
     }
 
     func startScreenShare(deviceId: String?) async throws -> String {
@@ -392,55 +395,3 @@ struct MacDeviceHub: DeviceHub {
         await model.received
     }
 }
-
-#if DEBUG
-extension MacModel {
-    /// Debug-only demo device, for testing mouse and keyboard input on a Mac without an iPad:
-    ///   "Device Mirroring" -DMDemoBridge http://127.0.0.1:8100
-    /// It shows a generated 1918 x 1322 picture and sends input to the given (fake) WebDriverAgent.
-    fileprivate func startDemoIfRequested() {
-        guard let raw = UserDefaults.standard.string(forKey: "DMDemoBridge"), let url = URL(string: raw) else { return }
-        let device = DeviceController(id: "demo", name: "Demo iPad")
-        device.autoStartSharing = false
-        devices.append(device)
-        selectedDeviceId = device.id
-        device.attachDemo(bridgeURL: url)
-        if UserDefaults.standard.bool(forKey: "DMSelfTestClick") {
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(4))
-                Self.selfTestClicks()
-            }
-        }
-    }
-
-    /// Sends real mouse events through NSWindow.sendEvent (AppKit hit testing included) at the picture:
-    /// a click in the centre, then a drag to the left. The fake WebDriverAgent should get a tap and a swipe.
-    static func selfTestClicks() {
-        guard let window = NSApp.windows.first(where: { $0.isVisible }), let content = window.contentView,
-              let mirror = findMirror(in: content) else { traceInput("self-test: no mirror view found"); return }
-        let r = mirror.mapper.contentRect
-        // contentRect is top-left based; convert its centre to window coordinates.
-        let centreInView = NSPoint(x: r.midX, y: mirror.bounds.height - r.midY)
-        let centre = mirror.convert(centreInView, to: nil)
-        traceInput("self-test: picture rect \(r), clicking window point \(centre)")
-        func send(_ type: NSEvent.EventType, _ p: NSPoint, _ t: TimeInterval) {
-            guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: t, windowNumber: window.windowNumber,
-                                             context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
-            window.sendEvent(e)
-        }
-        let t0 = ProcessInfo.processInfo.systemUptime
-        send(.leftMouseDown, centre, t0)
-        send(.leftMouseUp, centre, t0 + 0.08)
-        let left = NSPoint(x: centre.x - 200, y: centre.y)
-        send(.leftMouseDown, centre, t0 + 1)
-        send(.leftMouseDragged, left, t0 + 1.2)
-        send(.leftMouseUp, left, t0 + 1.3)
-    }
-
-    private static func findMirror(in view: NSView) -> MirrorNSView? {
-        if let m = view as? MirrorNSView { return m }
-        for sub in view.subviews { if let m = findMirror(in: sub) { return m } }
-        return nil
-    }
-}
-#endif
