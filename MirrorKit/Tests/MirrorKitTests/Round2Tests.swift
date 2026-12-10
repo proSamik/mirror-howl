@@ -2,198 +2,169 @@ import Foundation
 import Testing
 @testable import MirrorKit
 
-/// Numbers from the device: iPad in landscape, 1408 x 970 pt (portrait width 970).
+/// Numbers from the device: iPad in landscape, 1408 x 970 pt.
 let landscapeScreen = CGSizeValue(width: 1408, height: 970)
-let portraitScreen = CGSizeValue(width: 970, height: 1408)
 
-/// SpringBoard tree as WebDriverAgent reports it in landscape: everything in portrait points.
-func springboardTree(okCenter: (Double, Double) = (441, 704), startCenter: (Double, Double)? = nil, stoppedAlert: Bool = true) -> JSONValue {
-    func button(_ label: String, _ c: (Double, Double)) -> JSONValue {
-        ["type": "XCUIElementTypeButton", "label": .string(label), "isVisible": "1",
-         "rect": ["x": .double(c.0 - 50), "y": .double(c.1 - 22), "width": 100, "height": 44]]
-    }
-    var alertChildren: [JSONValue] = []
-    if stoppedAlert {
-        alertChildren.append(["type": "StaticText", "label": "Live Broadcast to Device Mirroring has stopped", "isVisible": "1",
-                              "rect": ["x": 360, "y": 600, "width": 250, "height": 40]])
-        alertChildren.append(button("OK", okCenter))
-    }
-    if let startCenter { alertChildren.append(button("Start Sharing", startCenter)) }
-    return ["type": "XCUIElementTypeApplication", "name": "SpringBoard", "isVisible": "1",
-            "rect": ["x": 0, "y": 0, "width": 970, "height": 1408],
-            "children": [["type": "Alert", "isVisible": "1", "rect": ["x": 335, "y": 560, "width": 300, "height": 240], "children": .array(alertChildren)]]]
-}
+@Suite("tap_element and get_ui_tree (text recognition)")
+struct ScreenTextToolTests {
+    /// A 1000 x 1400 px picture of a 500 x 700 pt screen with a few Settings rows.
+    static let settings = TextPicture.png(width: 1000, height: 1400, lines: [
+        ("Settings", 60, 80, 64), ("Wi-Fi", 120, 400, 44), ("General", 120, 560, 44), ("General Info", 120, 720, 44),
+    ])
 
-@Suite("Landscape system UI fix")
-struct SystemUIFixTests {
-    @Test func pointMappingMatchesDevice() {
-        let ok = SystemUIFix.landscapePoint(x: 441, y: 704, portrait: portraitScreen, orientation: .landscapeRight)
-        #expect(ok.x == 704 && ok.y == 529)
-        let start = SystemUIFix.landscapePoint(x: 403.5, y: 704, portrait: portraitScreen, orientation: .landscapeRight)
-        #expect(start.x == 704 && start.y == 566.5)
-        // The other landscape direction: x = H_port - y_port, y = x_port.
-        let other = SystemUIFix.landscapePoint(x: 441, y: 704, portrait: portraitScreen, orientation: .landscapeLeft)
-        #expect(other.x == 704 && other.y == 441)
-        let same = SystemUIFix.landscapePoint(x: 1, y: 2, portrait: portraitScreen, orientation: .portrait)
-        #expect(same.x == 1 && same.y == 2)
+    @Test func treeListsTextInPoints() async throws {
+        let hub = OneDeviceHub(size: CGSizeValue(width: 500, height: 700), png: Self.settings)
+        let box = AgentToolbox(hub: hub, settleDelay: .zero)
+        guard case .text(let t) = await box.call("get_ui_tree", arguments: [:]).content.first else { Issue.record("text"); return }
+        #expect(t.contains("\"General\" frame=("))
+        #expect(t.contains("\"Wi-Fi\""))
+        // Reading order: the title first.
+        #expect(t.components(separatedBy: "\n")[1].contains("Settings"))
     }
 
-    @Test func wdaOrientationNames() {
-        #expect(InterfaceOrientation(wdaValue: "PORTRAIT") == .portrait)
-        #expect(InterfaceOrientation(wdaValue: "LANDSCAPE") == .landscapeRight)
-        #expect(InterfaceOrientation(wdaValue: "UIA_DEVICE_ORIENTATION_LANDSCAPERIGHT") == .landscapeLeft)
-        #expect(InterfaceOrientation(wdaValue: "UIA_DEVICE_ORIENTATION_PORTRAIT_UPSIDEDOWN") == .portraitUpsideDown)
-        #expect(InterfaceOrientation(wdaValue: "nonsense") == nil)
+    @Test func tapElementTapsTheExactLineFirst() async throws {
+        let hub = OneDeviceHub(size: CGSizeValue(width: 500, height: 700), png: Self.settings)
+        let box = AgentToolbox(hub: hub, settleDelay: .zero)
+        let r = await box.call("tap_element", arguments: ["label": "general"])
+        #expect(r.isError == false)
+        guard case .text(let t) = r.content.first else { Issue.record("text"); return }
+        #expect(t.hasPrefix("Tapped \"General\" at ("))
+        // "General" is drawn at y 560 to about 604 px: centre near 291 pt of 700.
+        let log = await hub.injector.log
+        let parts = try #require(log.first?.split(separator: " "))
+        let ny = try #require(Double(parts[2]))
+        #expect(abs(ny * 700 - 291) < 12)
     }
 
-    @Test func convertsPortraitSubtreeSoCentresAreTappable() throws {
-        let (tree, converted) = SystemUIFix.normalize(springboardTree(), orientation: .landscapeRight, screen: landscapeScreen)
-        #expect(converted == 4) // application, alert, text, button
-        let ok = try #require(UITreeTrimmer.find("OK", type: "Button", in: UITreeTrimmer.elements(from: tree)).first)
-        #expect(ok.centerX == 704 && ok.centerY == 529)
-        #expect(ok.convertedFromPortrait)
-        // Every converted frame is inside the landscape screen.
-        for e in UITreeTrimmer.elements(from: tree) {
-            #expect(e.x >= 0 && e.y >= 0 && e.x + e.width <= 1408 && e.y + e.height <= 970)
-        }
-    }
-
-    @Test func leavesLandscapeAppTreeAlone() {
-        let app: JSONValue = ["type": "Application", "rect": ["x": 0, "y": 0, "width": 1408, "height": 970], "children": [
-            ["type": "Button", "label": "Back", "rect": ["x": 10, "y": 20, "width": 60, "height": 30]],
-            // A tall view inside a landscape app is not system UI.
-            ["type": "Other", "label": "Sidebar", "rect": ["x": 0, "y": 0, "width": 320, "height": 970]],
-        ]]
-        let (tree, converted) = SystemUIFix.normalize(app, orientation: .landscapeRight, screen: landscapeScreen)
-        #expect(converted == 0 && tree == app)
-        // Portrait: never converted.
-        #expect(SystemUIFix.normalize(springboardTree(), orientation: .portrait, screen: portraitScreen).converted == 0)
-    }
-
-    @Test func mixedTreeConvertsOnlyThePortraitWindow() throws {
-        let tree: JSONValue = ["type": "Application", "rect": ["x": 0, "y": 0, "width": 1408, "height": 970], "children": [
-            ["type": "Button", "label": "Back", "rect": ["x": 10, "y": 20, "width": 60, "height": 30]],
-            ["type": "Window", "rect": ["x": 0, "y": 0, "width": 970, "height": 1408], "children": [
-                ["type": "Button", "label": "Start Sharing", "rect": ["x": 353.5, "y": 682, "width": 100, "height": 44]],
-            ]],
-        ]]
-        let fixed = UITreeTrimmer.elements(from: SystemUIFix.normalize(tree, orientation: .landscapeRight, screen: landscapeScreen).tree)
-        let back = try #require(UITreeTrimmer.find("Back", in: fixed).first)
-        #expect(back.x == 10 && !back.convertedFromPortrait)
-        let start = try #require(UITreeTrimmer.find("Start Sharing", in: fixed).first)
-        #expect(start.centerX == 704 && start.centerY == 566.5)
-    }
-
-    @Test func findPrefersExactMatches() {
-        let els = UITreeTrimmer.elements(from: springboardTree(startCenter: (403.5, 704)))
-        #expect(UITreeTrimmer.find("ok", in: els).map(\.texts) == [["OK"]])
-        #expect(UITreeTrimmer.find("has stopped", in: els).count == 1)
-        #expect(UITreeTrimmer.find("Start", type: "XCUIElementTypeButton", in: els).count == 1)
-        #expect(UITreeTrimmer.find("Start", type: "StaticText", in: els).isEmpty)
-    }
-
-    @Test func predicateIsQuoted() {
-        #expect(WDAClient.predicate(text: "It's", type: "Button") == "(label == 'It\\'s' OR name == 'It\\'s' OR value == 'It\\'s') AND type == 'XCUIElementTypeButton'")
+    @Test func nothingMatchingReturnsTheScreen() async throws {
+        let hub = OneDeviceHub(size: CGSizeValue(width: 500, height: 700), png: Self.settings)
+        let box = AgentToolbox(hub: hub, settleDelay: .zero)
+        let r = await box.call("tap_element", arguments: ["label": "Bluetooth"])
+        #expect(await hub.injector.log.isEmpty)
+        guard case .image(let png, let mime) = r.content.first, case .text(let note) = r.content.last else { Issue.record("image and text"); return }
+        #expect(mime == "image/png" && png.count > 100)
+        #expect(note.contains("Nothing tapped") && note.contains("tap it by position"))
+        let late = await box.call("tap_element", arguments: ["label": "General", "index": 5])
+        guard case .text(let n2) = late.content.last else { Issue.record("text"); return }
+        #expect(n2.contains("only 2 texts match"))
     }
 }
 
-@Suite("tap_element and screen sharing")
-struct AutomationTests {
-    @Test func tapElementUsesFixedCentreForSystemUI() async throws {
-        let bridge = RecordingBridge()
-        await bridge.set(tree: springboardTree())
-        await bridge.set(window: landscapeScreen, orientation: .landscapeRight)
-        let box = AgentToolbox(hub: OneDeviceHub(bridge: bridge), settleDelay: .zero)
-        let r = await box.call("tap_element", arguments: ["label": "OK"])
-        #expect(!r.isError)
-        #expect(await bridge.calls == ["tap 704.0 529.0"])
-        let tree = await box.call("get_ui_tree", arguments: [:])
-        guard case .text(let t) = tree.content.first else { Issue.record("text"); return }
-        #expect(t.contains("center=(704,529)"))
-        #expect(t.contains("converted"))
+/// A device that shows the Start Sharing sheet once the app opened its picker, and starts streaming once it is tapped.
+actor SharingDevice {
+    var pickerOpen = false
+    var streaming = false
+    var panelUp = false
+    var stoppedAlert = false
+    /// Seen on an iPhone: the alert ignored injected taps; Home closed it.
+    var alertIgnoresTaps = false
+    var log: [String] = []
+    let sheet = ScreenTextItem(text: "Start Sharing", x: 400, y: 600, width: 200, height: 40)
+    let stop = ScreenTextItem(text: "Stop Sharing", x: 900, y: 90, width: 160, height: 30) // below its title at y 40
+    let ok = ScreenTextItem(text: "OK", x: 690, y: 500, width: 30, height: 20)
+
+    func openPicker() { log.append("picker"); pickerOpen = !stoppedAlert }
+    func set(stoppedAlert: Bool, ignoresTaps: Bool = false) { self.stoppedAlert = stoppedAlert; alertIgnoresTaps = ignoresTaps }
+    func home() { log.append("home"); stoppedAlert = false }
+    func screen() -> [ScreenTextItem] {
+        if stoppedAlert { return [ScreenTextItem(text: "Live Broadcast to Device Mirroring has stopped", x: 500, y: 440, width: 400, height: 30), ok] }
+        // The app's own buttons have the same words; they must never be taken for the sheet's.
+        let own = ScreenTextItem(text: panelUp ? "Stop Sharing" : "Start Sharing", x: 100, y: 100, width: 150, height: 20)
+        let title = ScreenTextItem(text: "Screen Sharing", x: 420, y: pickerOpen ? 520 : 40, width: 160, height: 30)
+        if panelUp { return [own, title, stop] }
+        return pickerOpen ? [own, title, sheet] : [own]
+    }
+    /// Taps in native 0...1 come from the fake injector; here the screen reacts to where they land (landscape 1408 x 970).
+    func tapped(x: Double, y: Double) {
+        log.append("tap \(Int(x.rounded())) \(Int(y.rounded()))")
+        if stoppedAlert, abs(x - ok.centerX) < 30 { if !alertIgnoresTaps { stoppedAlert = false }; return }
+        if pickerOpen, abs(x - sheet.centerX) < 100, abs(y - sheet.centerY) < 20 { pickerOpen = false; streaming = true; panelUp = true; return }
+        if panelUp, abs(y - stop.centerY) > 200 { panelUp = false }
+    }
+}
+
+/// Fast touch that forwards taps to a SharingDevice in landscape points.
+actor TapForwarder: TouchInjector {
+    let device: SharingDevice
+    var paths = 0
+    init(_ device: SharingDevice) { self.device = device }
+    nonisolated var injectorName: String { "fast touch (CoreDevice)" }
+    func isReady() async -> Bool { true }
+    func tap(nx: Double, ny: Double, hold: Double) async throws {
+        // landscapeRight: native (1 - v, u), so u = ny and v = 1 - nx.
+        await device.tapped(x: ny * 1408, y: (1 - nx) * 970)
+    }
+    func path(_ points: [NativeTouch.Point], edge: NativeTouch.Edge) async throws { paths += 1 }
+    func button(_ name: HIDButton, hold: Double) async throws { if name == .home { await device.home() } }
+    func keys(_ strokes: [KeyStroke]) async throws {}
+}
+
+@Suite("Screen sharing from the Mac")
+struct ScreenShareTests {
+    func automation(_ device: SharingDevice, injector: TapForwarder, services: FakeServices = FakeServices(), inFront: Bool) -> ScreenShareAutomation {
+        let control = DeviceControl(touch: injector, services: services, geometry: { (landscapeScreen, .landscapeRight) })
+        var a = ScreenShareAutomation(control: control, openPicker: { await device.openPicker() }, readScreen: { await device.screen() },
+                                      isStreaming: { await device.streaming }, appInFront: { inFront })
+        a.pollInterval = .milliseconds(1)
+        a.settle = .zero
+        return a
     }
 
-    @Test func tapElementUsesFindAndClickForAppElements() async throws {
-        let bridge = RecordingBridge()
-        await bridge.set(find: WDAClient.predicate(text: "Save", type: "Button"), ids: ["E1", "E2"])
-        let box = AgentToolbox(hub: OneDeviceHub(bridge: bridge), settleDelay: .zero)
-        #expect(await box.call("tap_element", arguments: ["label": "Save", "type": "Button", "index": 1]).isError == false)
-        #expect(await bridge.calls == ["click E2"])
-        let missing = await box.call("tap_element", arguments: ["label": "Nothing here"])
-        #expect(missing.isError)
-        let outOfRange = await box.call("tap_element", arguments: ["label": "Save", "type": "Button", "index": 5])
-        #expect(outOfRange.isError)
+    @Test func tapsStartClosesThePanelAndGoesBack() async throws {
+        let device = SharingDevice()
+        let injector = TapForwarder(device)
+        let message = try await automation(device, injector: injector, inFront: false).start()
+        #expect(message == "Screen sharing started. Went back to the previous app.")
+        let log = await device.log
+        #expect(log.first == "picker")
+        #expect(log.contains("tap 500 620"))
+        #expect(await device.panelUp == false)
+        #expect(await injector.paths == 1) // the swipe back
     }
 
-    @Test func startScreenShareRunsTheWholeFlow() async throws {
-        let bridge = RecordingBridge()
-        await bridge.set(window: landscapeScreen, orientation: .landscapeRight)
-        await bridge.set(tree: springboardTree()) // leftover "has stopped" alert
-        await bridge.set(find: ScreenShareAutomation.pickerIdentifier, ids: ["PICKER"])
-        let streaming = Flag()
-        // The device: OK closes the alert, the picker opens the sheet, Start Sharing starts frames.
-        await bridge.set(onCall: { call, b in
-            if call == "tap 704.0 529.0" { await b.set(tree: springboardTree(stoppedAlert: false)) }
-            if call == "click PICKER" { await b.set(tree: springboardTree(startCenter: (403.5, 704), stoppedAlert: false)) }
-            if call == "tap 704.0 566.5" { await streaming.set() }
-        })
-        var automation = ScreenShareAutomation(bridge: bridge, appBundleId: "app.test.MirrorPad", isStreaming: { await streaming.value })
-        automation.pollInterval = .milliseconds(5)
-        automation.settle = .zero
-        let message = try await automation.start()
-        #expect(message == "Screen sharing started.")
-        #expect(await bridge.calls == ["tap 704.0 529.0", "activate app.test.MirrorPad", "click PICKER", "tap 704.0 566.5", "activate com.example.notes"])
+    @Test func staysWhenTheAppWasInFrontAndAcceptsTheStoppedAlert() async throws {
+        let device = SharingDevice()
+        await device.set(stoppedAlert: true)
+        let injector = TapForwarder(device)
+        #expect(try await automation(device, injector: injector, inFront: true).start() == "Screen sharing started.")
+        #expect(await device.log.filter { $0 == "picker" }.count == 2) // opened again after OK
+        #expect(await injector.paths == 0)
     }
 
-    @Test func leftoverSharingPanelIsClosedByTappingOutside() async throws {
-        let bridge = RecordingBridge()
-        await bridge.set(window: landscapeScreen, orientation: .landscapeRight)
-        // The panel: a Stop Sharing button in the middle of the screen (app coordinates).
-        let panel: JSONValue = ["type": "Application", "rect": ["x": 0, "y": 0, "width": 1408, "height": 970], "children": [
-            ["type": "Button", "label": "Stop Sharing", "rect": ["x": 600, "y": 600, "width": 200, "height": 44]],
-        ]]
-        await bridge.set(tree: panel)
-        await bridge.set(onCall: { call, b in if call == "tap 704.0 6.0" { await b.set(tree: ["type": "Application", "rect": ["x": 0, "y": 0, "width": 1408, "height": 970]]) } })
-        var automation = ScreenShareAutomation(bridge: bridge, appBundleId: "x", isStreaming: { true })
-        automation.settle = .zero
-        #expect(await automation.dismissSharingPanel())
-        #expect(await bridge.calls == ["tap 704.0 6.0"])
-        // A button high on the screen: tap the top row on the other side.
-        let high = UITreeTrimmer.Element(type: "Button", text: "Stop Sharing", x: 1100, y: 40, width: 200, height: 44, enabled: true, depth: 0)
-        let p = ScreenShareAutomation.pointOutsidePanel(stopButton: high, screen: landscapeScreen)
-        #expect(p.x < 200 && p.y == 6)
+    @Test func homeClosesAnAlertThatIgnoresTaps() async throws {
+        let device = SharingDevice()
+        await device.set(stoppedAlert: true, ignoresTaps: true)
+        #expect(try await automation(device, injector: TapForwarder(device), inFront: true).start() == "Screen sharing started.")
+        #expect(await device.log.contains("home"))
     }
 
-    @Test func startScreenShareWhenLockedAsksForUnlock() async {
-        let bridge = RecordingBridge()
-        await bridge.set(locked: true)
-        let automation = ScreenShareAutomation(bridge: bridge, appBundleId: "x", isStreaming: { false })
-        do {
-            _ = try await automation.start()
-            Issue.record("expected locked error")
-        } catch {
-            #expect(error.localizedDescription.contains("The device is locked"))
-            #expect(error.localizedDescription.contains("mirroring resumes on its own"))
-        }
-        #expect(await bridge.calls == ["unlock"]) // only a wake attempt, never a passcode
+    @Test func lockedAsksForUnlock() async {
+        let device = SharingDevice()
+        let services = FakeServices()
+        await services.set(locked: true)
+        await #expect(throws: HubError.locked) { try await automation(device, injector: TapForwarder(device), services: services, inFront: true).start() }
+        #expect(await device.log.isEmpty)
     }
 
     @Test func sheetThatNeverAppearsIsAClearError() async {
-        let bridge = RecordingBridge()
-        await bridge.set(find: ScreenShareAutomation.pickerIdentifier, ids: ["PICKER"])
-        var automation = ScreenShareAutomation(bridge: bridge, appBundleId: "x", isStreaming: { false })
-        automation.sheetTimeout = .milliseconds(50)
-        automation.pollInterval = .milliseconds(5)
-        automation.settle = .zero
-        await #expect(throws: HubError.self) { try await automation.start() }
+        let device = SharingDevice()
+        var a = ScreenShareAutomation(control: DeviceControl(touch: TapForwarder(device), services: FakeServices(), geometry: { (landscapeScreen, .landscapeRight) }),
+                                      openPicker: {}, readScreen: { [] }, isStreaming: { false }, appInFront: { true })
+        a.timeout = .milliseconds(30)
+        a.pollInterval = .milliseconds(5)
+        await #expect(throws: HubError.self) { try await a.start() }
     }
 
-    @Test func newToolsReachTheHubAndBridge() async {
-        let bridge = RecordingBridge()
-        let box = AgentToolbox(hub: OneDeviceHub(bridge: bridge), settleDelay: .zero)
-        #expect(await box.call("get_clipboard", arguments: [:]) == .text("ipad text"))
-        #expect(await box.call("set_clipboard", arguments: ["text": "hi"]).isError == false)
-        #expect(await bridge.calls == ["clipboard hi"])
+    @Test func pointOutsideThePanel() {
+        let high = ScreenTextItem(text: "Stop Sharing", x: 900, y: 90, width: 160, height: 30)
+        #expect(ScreenShareAutomation.pointOutsidePanel(stopButton: high, screen: landscapeScreen) == (704, 970 * 0.88))
+        // iPhone, measured: the panel's Stop Sharing at y 495 of 852; tap the empty top, below the island.
+        let phone = ScreenTextItem(text: "Stop Sharing", x: 153, y: 488, width: 86, height: 15)
+        #expect(ScreenShareAutomation.pointOutsidePanel(stopButton: phone, screen: CGSizeValue(width: 393, height: 852)) == (196.5, 852 * 0.12))
+    }
+
+    @Test func otherToolsReachTheHub() async {
+        let box = AgentToolbox(hub: OneDeviceHub(), settleDelay: .zero)
         #expect(await box.call("start_camera", arguments: ["position": "back"]) == .text("Camera on back"))
         #expect(await box.call("start_camera", arguments: ["position": "side"]).isError)
         #expect(await box.call("stop_camera", arguments: [:]) == .text("Camera off default"))
@@ -303,49 +274,5 @@ struct FileTransferTests {
         let parsed = try parser.append(chunk.encoded())
         #expect(parsed.first?.channel == .file)
         #expect(try FileChunk.parse(parsed[0].payload).transferId == 9)
-    }
-}
-
-/// New WebDriverAgent routes against a loopback stub.
-actor WDAStub2 {
-    var log: [String] = []
-    func handle(_ r: HTTPRequest) -> HTTPResponse {
-        log.append("\(r.method) \(r.path) \(r.body.isEmpty ? "" : String(decoding: r.body, as: UTF8.self))")
-        switch (r.method, r.path) {
-        case ("POST", "/session"): return .json(["value": ["sessionId": "S1"], "sessionId": "S1"])
-        case ("GET", "/orientation"): return .json(["value": "LANDSCAPE"])
-        case ("GET", "/wda/activeAppInfo"): return .json(["value": ["bundleId": "com.apple.Preferences", "pid": 3]])
-        case ("GET", "/wda/locked"): return .json(["value": true])
-        case ("POST", "/wda/getPasteboard"): return .json(["value": .string(Data("héllo".utf8).base64EncodedString())])
-        case ("POST", "/session/S1/elements"):
-            return .json(["value": [["ELEMENT": "E9", "element-6066-11e4-a07c-4f3d5f6b7a28": "E9"]]])
-        default: return .json(["value": .null])
-        }
-    }
-}
-
-@Suite("WebDriverAgent client, round 2 routes")
-struct WDAClientRound2Tests {
-    @Test func newRoutes() async throws {
-        let stub = WDAStub2()
-        let http = HTTPServer(host: "127.0.0.1", port: 0) { await stub.handle($0) }
-        try http.start()
-        defer { http.stop() }
-        let client = WDAClient(baseURL: WDAClient.url(host: "127.0.0.1", port: Int(http.port))!, timeout: 5)
-        #expect(try await client.orientation() == .landscapeRight)
-        #expect(try await client.activeAppBundleId() == "com.apple.Preferences")
-        #expect(try await client.isLocked() == true)
-        #expect(try await client.getClipboard() == "héllo")
-        try await client.setClipboard("hi")
-        try await client.unlock()
-        #expect(try await client.findElements(using: "accessibility id", value: "broadcastPicker") == ["E9"])
-        try await client.click(elementId: "E9")
-        try await client.activateApp(bundleId: "app.x")
-        let log = await stub.log
-        #expect(log.contains("POST /wda/setPasteboard {\"content\":\"aGk=\",\"contentType\":\"plaintext\"}"))
-        #expect(log.contains { $0.hasPrefix("POST /wda/unlock") })
-        #expect(log.contains("POST /session/S1/elements {\"using\":\"accessibility id\",\"value\":\"broadcastPicker\"}"))
-        #expect(log.contains { $0.hasPrefix("POST /session/S1/element/E9/click") })
-        #expect(log.contains("POST /session/S1/wda/apps/activate {\"bundleId\":\"app.x\"}"))
     }
 }
