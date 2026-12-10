@@ -1,4 +1,7 @@
+import CoreGraphics
+import CoreText
 import Foundation
+import ImageIO
 import Testing
 @testable import MirrorKit
 
@@ -7,7 +10,7 @@ struct EmptyHub: DeviceHub {
     func listDevices() async -> [DeviceSummary] { [] }
     func screenshot(deviceId: String?, maxWidth: Int?) async throws -> Screenshot { throw HubError.noDevice }
     func cameraFrame(deviceId: String?, maxWidth: Int?) async throws -> Data { throw HubError.noDevice }
-    func agentBridge(deviceId: String?) async throws -> any AgentBridge { throw HubError.noDevice }
+    func control(deviceId: String?) async throws -> DeviceControl { throw HubError.noDevice }
     func startScreenShare(deviceId: String?) async throws -> String { throw HubError.noDevice }
     func stopScreenShare(deviceId: String?) async throws -> String { throw HubError.noDevice }
     func setCamera(deviceId: String?, on: Bool, position: CameraPosition?) async throws -> String { throw HubError.noDevice }
@@ -19,76 +22,86 @@ struct EmptyHub: DeviceHub {
     }
 }
 
-actor RecordingBridge: AgentBridge {
-    var calls: [String] = []
-    var tree: JSONValue?
-    var window = CGSizeValue(width: 1032, height: 1376)
-    var wdaOrientation: InterfaceOrientation? = .portrait
-    var locked = false
-    var activeApp: String? = "com.example.notes"
-    /// Predicate or id -> element ids that findElements returns.
-    var findResults: [String: [String]] = [:]
-    /// Runs after each call, to script a device that reacts.
-    var onCall: (@Sendable (String, RecordingBridge) async -> Void)?
-
-    func set(tree: JSONValue?) { self.tree = tree }
-    func set(window: CGSizeValue, orientation: InterfaceOrientation?) { self.window = window; self.wdaOrientation = orientation }
-    func set(locked: Bool) { self.locked = locked }
-    func set(find key: String, ids: [String]) { findResults[key] = ids }
-    func set(onCall: @escaping @Sendable (String, RecordingBridge) async -> Void) { self.onCall = onCall }
-    private func log(_ c: String) async { calls.append(c); await onCall?(c, self) }
-
-    func orientation() async throws -> InterfaceOrientation? { wdaOrientation }
-    func activeAppBundleId() async throws -> String? { activeApp }
-    func activateApp(bundleId: String) async throws { activeApp = bundleId; await log("activate \(bundleId)") }
-    func findElements(using: String, value: String) async throws -> [String] { findResults[value] ?? [] }
-    func click(elementId: String) async throws { await log("click \(elementId)") }
-    func getClipboard() async throws -> String { "ipad text" }
-    func setClipboard(_ text: String) async throws { await log("clipboard \(text)") }
-    func isLocked() async throws -> Bool { locked }
-    func unlock() async throws { await log("unlock") }
-    func lock() async throws { await log("lock") }
-    func performActions(_ body: JSONValue) async throws { await log("actions \(body.encodedString())") }
-    func pressShortcut(key: String, modifiers: [KeyModifier]) async throws { await log("shortcut \(key) \(KeyModifier.flags(modifiers))") }
-    var rotationAllowed = true
-    func set(rotationAllowed: Bool) { self.rotationAllowed = rotationAllowed }
-    func setOrientation(_ orientation: InterfaceOrientation) async throws {
-        await log("orientation \(orientation.wdaValue)")
-        guard rotationAllowed else { throw AgentBridgeError("Unable To Rotate Device") }
-        wdaOrientation = orientation
+/// Fast touch as a log: taps and paths in native 0...1 positions, buttons, keys.
+actor FakeInjector: TouchInjector {
+    nonisolated var injectorName: String { "fast touch (CoreDevice)" }
+    var ready = true
+    var log: [String] = []
+    var paths: [[NativeTouch.Point]] = []
+    var strokes: [KeyStroke] = []
+    var failing = false
+    func set(ready: Bool) { self.ready = ready }
+    func set(failing: Bool) { self.failing = failing }
+    func isReady() async -> Bool { ready }
+    func tap(nx: Double, ny: Double, hold: Double) async throws {
+        if failing { throw HubError("Fast touch did not answer.") }
+        log.append(String(format: "tap %.3f %.3f %.2f", nx, ny, hold))
     }
-    var activeAppOverride: String?
-    func screenshot() async throws -> Data { Data([0x89, 0x50, 0x4E, 0x47]) }
-    func set(active: String?) { activeApp = active }
-    func status() async throws -> JSONValue { ["ready": true] }
-    func windowSize() async throws -> CGSizeValue { window }
-    func tap(x: Double, y: Double) async throws { await log("tap \(x) \(y)") }
-    func doubleTap(x: Double, y: Double) async throws { calls.append("doubleTap \(x) \(y)") }
-    func longPress(x: Double, y: Double, seconds: Double) async throws { calls.append("longPress \(x) \(y) \(seconds)") }
-    func swipe(fromX: Double, fromY: Double, toX: Double, toY: Double, seconds: Double) async throws { calls.append("swipe \(fromX) \(fromY) \(toX) \(toY) \(seconds)") }
-    func typeText(_ text: String) async throws { calls.append("type \(text)") }
-    func press(_ button: DeviceButton) async throws { calls.append("press \(button.rawValue)") }
-    func launchApp(bundleId: String) async throws { calls.append("launch \(bundleId)") }
-    func activeApps() async throws -> JSONValue { [["bundleId": "com.apple.springboard", "pid": 1]] }
-    func source() async throws -> JSONValue {
-        if let tree { return tree }
-        return ["type": "Application", "rect": ["x": 0, "y": 0, "width": 100, "height": 100], "children": [
-            ["type": "Button", "label": "OK", "rect": ["x": 10, "y": 10, "width": 20, "height": 20]],
-        ]]
+    func path(_ points: [NativeTouch.Point], edge: NativeTouch.Edge) async throws {
+        paths.append(points)
+        log.append("path \(points.count) edge \(edge.rawValue)")
+    }
+    func button(_ name: HIDButton, hold: Double) async throws { log.append("button \(name.rawValue)") }
+    func keys(_ s: [KeyStroke]) async throws {
+        strokes += s
+        log.append("keys \(s.count)")
+    }
+}
+
+/// The device's CoreDevice services as a scripted fake: rotating moves the device, and the screen follows unless the
+/// app does not rotate or Rotation Lock is on.
+actor FakeServices: DeviceServices {
+    var log: [String] = []
+    var clipboard: String? = "device text"
+    var locked = false
+    var interface: InterfaceOrientation = .portrait
+    var device = DeviceOrientationState(orientation: .portrait, rotationLocked: false)
+    var appRotates = true
+    func set(interface: InterfaceOrientation, device: DeviceOrientationState) { self.interface = interface; self.device = device }
+    func set(appRotates: Bool) { self.appRotates = appRotates }
+    func set(locked: Bool) { self.locked = locked }
+
+    func launchApp(bundleId: String) async throws { log.append("launch \(bundleId)") }
+    func installedApps() async throws -> [InstalledApp] { [InstalledApp(bundleId: "com.apple.Preferences", name: "Settings", running: true)] }
+    func clipboardText() async throws -> String? { clipboard }
+    func setClipboardText(_ text: String) async throws { clipboard = text; log.append("clipboard \(text)") }
+    func screenshotPNG() async throws -> Data { Data([0x89, 0x50, 0x4E, 0x47]) }
+    func isLocked() async throws -> Bool { locked }
+    func interfaceOrientation() async throws -> InterfaceOrientation { interface }
+    func deviceOrientation() async throws -> DeviceOrientationState { device }
+    func rotate(_ step: RotationStep) async throws -> DeviceOrientationState {
+        log.append("rotate \(step.rawValue)")
+        let cycle = Rotation.leftCycle
+        let i = cycle.firstIndex(of: device.orientation ?? .portrait) ?? 0
+        device.orientation = cycle[(i + (step == .left ? 1 : 3)) % 4]
+        if appRotates, !device.rotationLocked, let o = device.orientation { interface = o }
+        return device
     }
 }
 
 struct OneDeviceHub: DeviceHub {
-    let bridge: RecordingBridge
-    let summary = DeviceSummary(id: "D1", name: "Test iPad", model: "iPad", systemVersion: "26.0", screenStreaming: true, cameraStreaming: false,
+    let injector: FakeInjector
+    let services: FakeServices
+    var size = CGSizeValue(width: 1032, height: 1376)
+    var orientation: InterfaceOrientation = .portrait
+    /// The screen picture tools read; a 4-byte stand-in unless a test draws one.
+    var png = Data([0x89, 0x50, 0x4E, 0x47])
+
+    init(injector: FakeInjector = FakeInjector(), services: FakeServices = FakeServices(), size: CGSizeValue = CGSizeValue(width: 1032, height: 1376),
+         orientation: InterfaceOrientation = .portrait, png: Data = Data([0x89, 0x50, 0x4E, 0x47])) {
+        self.injector = injector; self.services = services; self.size = size; self.orientation = orientation; self.png = png
+    }
+
+    let summary = DeviceSummary(id: "D1", name: "Test iPad", model: "iPad", systemVersion: "27.0", screenStreaming: true, cameraStreaming: false,
                                 screenWidthPoints: 1032, screenHeightPoints: 1376, screenWidthPixels: 2064, screenHeightPixels: 2752,
-                                orientation: "up", agentBridgeURL: "http://192.0.2.10:8100", agentBridgeReady: true)
+                                orientation: "up", controlReady: true)
     func listDevices() async -> [DeviceSummary] { [summary] }
-    func screenshot(deviceId: String?, maxWidth: Int?) async throws -> Screenshot { Screenshot(png: Data([0x89, 0x50, 0x4E, 0x47]), source: .stream) }
+    func screenshot(deviceId: String?, maxWidth: Int?) async throws -> Screenshot { Screenshot(png: png, source: .stream) }
     func cameraFrame(deviceId: String?, maxWidth: Int?) async throws -> Data { throw HubError.noCameraFrame }
-    func agentBridge(deviceId: String?) async throws -> any AgentBridge {
+    func control(deviceId: String?) async throws -> DeviceControl {
         if let deviceId, deviceId != "D1" { throw HubError.unknownDevice(deviceId) }
-        return bridge
+        let size = size, orientation = orientation
+        return DeviceControl(touch: injector, services: services, geometry: { (size, orientation) })
     }
     func startScreenShare(deviceId: String?) async throws -> String { "Screen sharing started." }
     func stopScreenShare(deviceId: String?) async throws -> String { "Stopped." }
@@ -98,6 +111,28 @@ struct OneDeviceHub: DeviceHub {
     func cameraCapabilities(deviceId: String?) async throws -> CameraCapabilities { CameraCapabilities(on: true, lenses: [.front], lens: .front) }
     func setCameraSettings(deviceId: String?, settings: CameraSettings) async throws -> CameraCapabilities {
         CameraCapabilities(on: true, lenses: [.front], lens: .front, zoom: settings.zoom ?? 1, error: settings.cinematic == true ? "Cinematic video is not available on this camera." : nil)
+    }
+}
+
+/// A white screen picture with black text drawn at pixel positions (top left of each line), for text recognition.
+enum TextPicture {
+    static func png(width: Int, height: Int, lines: [(String, x: Double, y: Double, size: Double)]) -> Data {
+        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        for (text, x, y, size) in lines {
+            let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
+            let attributed = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): font,
+                                                                           .init(kCTForegroundColorAttributeName as String): CGColor(red: 0, green: 0, blue: 0, alpha: 1)])
+            ctx.textPosition = CGPoint(x: x, y: Double(height) - y - size * 0.8)
+            CTLineDraw(CTLineCreateWithAttributedString(attributed), ctx)
+        }
+        let out = NSMutableData()
+        let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+        CGImageDestinationFinalize(dest)
+        return out as Data
     }
 }
 
@@ -182,22 +217,42 @@ struct MCPServerTests {
 
 @Suite("Agent toolbox")
 struct AgentToolboxTests {
-    @Test func actionsReachTheBridge() async throws {
-        let bridge = RecordingBridge()
-        let box = AgentToolbox(hub: OneDeviceHub(bridge: bridge), settleDelay: .zero)
-        #expect(await box.call("tap", arguments: ["x": 10, "y": 20.5]).isError == false)
-        _ = await box.call("double_tap", arguments: ["x": 1, "y": 2])
-        _ = await box.call("long_press", arguments: ["x": 1, "y": 2, "duration_ms": 1500])
+    @Test func actionsReachTheDevice() async throws {
+        let hub = OneDeviceHub()
+        let box = AgentToolbox(hub: hub, settleDelay: .zero)
+        #expect(await box.call("tap", arguments: ["x": 516, "y": 344]).isError == false)
+        _ = await box.call("double_tap", arguments: ["x": 0, "y": 0])
+        _ = await box.call("long_press", arguments: ["x": 1032, "y": 1376, "duration_ms": 1500])
         _ = await box.call("swipe", arguments: ["from_x": 1, "from_y": 2, "to_x": 3, "to_y": 4])
-        _ = await box.call("type_text", arguments: ["text": "hello\n"])
+        _ = await box.call("type_text", arguments: ["text": "Hi!\n"])
         _ = await box.call("press_button", arguments: ["button": "volumeUp"])
+        let log = await hub.injector.log
+        #expect(Array(log.prefix(4)) == ["tap 0.500 0.250 0.03", "tap 0.000 0.000 0.03", "tap 0.000 0.000 0.03", "tap 1.000 1.000 1.50"])
+        #expect(log[4].hasPrefix("path ") && log[5] == "keys 4" && log[6] == "button volumeUp")
+        #expect(await hub.injector.strokes == [KeyStroke(usage: 0x0B, modifiers: [0xE1]), KeyStroke(usage: 0x0C), KeyStroke(usage: 0x1E, modifiers: [0xE1]), KeyStroke(usage: 0x28)])
         _ = await box.call("launch_app", arguments: ["bundle_id": "com.apple.Preferences"])
-        #expect(await bridge.calls == ["tap 10.0 20.5", "doubleTap 1.0 2.0", "longPress 1.0 2.0 1.5", "swipe 1.0 2.0 3.0 4.0 0.3",
-                                       "type hello\n", "press volumeUp", "launch com.apple.Preferences"])
+        #expect(await hub.services.log == ["launch com.apple.Preferences"])
+    }
+
+    @Test func clipboardAppsAndShortcuts() async throws {
+        let hub = OneDeviceHub()
+        let box = AgentToolbox(hub: hub, settleDelay: .zero)
+        #expect(await box.call("get_clipboard", arguments: [:]) == .text("device text"))
+        _ = await box.call("set_clipboard", arguments: ["text": "héllo"])
+        #expect(await hub.services.clipboard == "héllo")
+        guard case .text(let apps) = await box.call("list_apps", arguments: [:]).content.first else { Issue.record("text"); return }
+        #expect(apps.contains("\"bundleId\" : \"com.apple.Preferences\"") && apps.contains("\"running\" : true"))
+        _ = await box.call("press_shortcut", arguments: ["key": "v", "modifiers": ["command"]])
+        #expect(await hub.injector.strokes == [KeyStroke(usage: 0x19, modifiers: [0xE3])])
+        let accents = await box.call("type_text", arguments: ["text": "café ☕"])
+        #expect(accents.isError)
+        guard case .text(let why) = accents.content.first else { Issue.record("text"); return }
+        #expect(why.contains("\"é\"") && why.contains("set_clipboard"))
+        #expect(await hub.injector.log.count == 1) // nothing typed
     }
 
     @Test func validationAndImages() async {
-        let box = AgentToolbox(hub: OneDeviceHub(bridge: RecordingBridge()), settleDelay: .zero)
+        let box = AgentToolbox(hub: OneDeviceHub(), settleDelay: .zero)
         #expect(await box.call("tap", arguments: ["x": 10]).isError)
         #expect(await box.call("press_button", arguments: ["button": "power"]).isError)
         #expect(await box.call("tap", arguments: ["x": 1, "y": 1, "device_id": "nope"]).isError)
@@ -205,15 +260,22 @@ struct AgentToolboxTests {
         #expect(shot.content == [.image(Data([0x89, 0x50, 0x4E, 0x47]), mimeType: "image/png"), .text("Screenshot from the live stream.")])
         let cam = await box.call("camera_frame", arguments: [:])
         #expect(cam.isError)
-        let tree = await box.call("get_ui_tree", arguments: [:])
-        guard case .text(let t) = tree.content.first else { Issue.record("text expected"); return }
-        #expect(t.contains("Button \"OK\" frame=(10,10,20,20) center=(20,20)"))
         let info = await box.call("get_device_info", arguments: [:])
         guard case .text(let i) = info.content.first else { Issue.record("text expected"); return }
-        #expect(i.contains("\"agentBridgeURL\" : \"http://192.0.2.10:8100\""))
+        #expect(i.contains("\"controlReady\" : true"))
         #expect(i.contains("\"is_locked\" : false"))
         let wait = await box.call("wait", arguments: ["ms": 5])
         #expect(wait == .text("Waited 5 ms."))
+    }
+
+    @Test func notReadySaysWhy() async {
+        let hub = OneDeviceHub()
+        await hub.injector.set(ready: false)
+        let box = AgentToolbox(hub: hub, settleDelay: .zero)
+        let r = await box.call("tap", arguments: ["x": 1, "y": 2])
+        #expect(r.isError)
+        #expect(r == .error("Fast touch isn't ready for this device."))
+        #expect(await box.call("get_clipboard", arguments: [:]).isError)
     }
 }
 
@@ -250,86 +312,5 @@ struct MCPHTTPHarnessTests {
         #expect(shot["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue?.contains("No device is connected") == true)
         let (s4, _) = try await call(["jsonrpc": "2.0", "id": 4, "method": "ping"], token: "bad")
         #expect(s4 == 401)
-    }
-}
-
-/// A fake WebDriverAgent on loopback, to check the client's routes and bodies.
-actor WDAStub {
-    var log: [String] = []
-    var sessions = 0
-    var failNextTapWithInvalidSession = false
-
-    func handle(_ r: HTTPRequest) -> HTTPResponse {
-        let body = (try? JSONValue.decode(r.body)) ?? .null
-        log.append("\(r.method) \(r.path) \(r.body.isEmpty ? "" : body.encodedString())")
-        let sid = "S\(sessions)"
-        switch (r.method, r.path) {
-        case ("GET", "/status"): return .json(["value": ["ready": true, "state": "success"], "sessionId": .null])
-        case ("POST", "/session"):
-            sessions += 1
-            return .json(["value": ["sessionId": .string("S\(sessions)"), "capabilities": [:]], "sessionId": .string("S\(sessions)")])
-        case ("POST", "/session/\(sid)/wda/tap"):
-            if failNextTapWithInvalidSession {
-                failNextTapWithInvalidSession = false
-                return .json(["value": ["error": "invalid session id", "message": "Session does not exist"]], status: 404)
-            }
-            return .json(["value": .null, "sessionId": .string(sid)])
-        case ("GET", "/window/size"): return .json(["value": ["width": 1032, "height": 1376]])
-        case ("POST", "/session/\(sid)/wda/apps/launch"):
-            return .json(["value": ["error": "invalid argument", "message": "App with bundle identifier 'x' unknown"]], status: 400)
-        default: return .json(["value": .null])
-        }
-    }
-
-    func armInvalidSession() { failNextTapWithInvalidSession = true }
-}
-
-@Suite("WebDriverAgent client")
-struct WDAClientTests {
-    @Test func routesBodiesSessionsAndErrors() async throws {
-        let stub = WDAStub()
-        let http = HTTPServer(host: "127.0.0.1", port: 0) { await stub.handle($0) }
-        try http.start()
-        defer { http.stop() }
-        let client = WDAClient(baseURL: WDAClient.url(host: "127.0.0.1", port: Int(http.port))!, timeout: 5)
-
-        #expect(try await client.status()["ready"] == true)
-        try await client.tap(x: 12, y: 34)
-        #expect(try await client.windowSize() == CGSizeValue(width: 1032, height: 1376))
-        try await client.typeText("hi")
-        try await client.press(.home)
-        try await client.swipe(fromX: 1, fromY: 2, toX: 3, toY: 4, seconds: 0.25)
-        await stub.armInvalidSession()
-        try await client.tap(x: 1, y: 1) // recreates the session once
-        do {
-            try await client.launchApp(bundleId: "x")
-            Issue.record("expected an error")
-        } catch {
-            #expect(error.localizedDescription.contains("unknown"))
-        }
-
-        let log = await stub.log
-        #expect(log.contains("POST /session/S1/wda/tap {\"x\":12,\"y\":34}"))
-        #expect(log.contains("POST /session/S1/wda/keys {\"value\":[\"hi\"]}"))
-        #expect(log.contains { $0.hasPrefix("POST /wda/homescreen") })
-        #expect(log.contains { $0.hasPrefix("POST /session/S1/actions") && $0.contains("\"duration\":250") && $0.contains("pointerDown") })
-        #expect(log.contains("POST /session/S2/wda/tap {\"x\":1,\"y\":1}"))
-        #expect(log.filter { $0.hasPrefix("POST /session ") }.count == 2)
-    }
-
-    @Test func unreachableBridgeSaysHowToFix() async {
-        let client = WDAClient(baseURL: URL(string: "http://127.0.0.1:1")!, timeout: 2)
-        do {
-            _ = try await client.status()
-            Issue.record("expected an error")
-        } catch {
-            #expect(error.localizedDescription.contains("not reachable"))
-            #expect(error.localizedDescription.contains("install-agent-bridge.sh"))
-        }
-    }
-
-    @Test func ipv6URL() {
-        #expect(WDAClient.url(host: "fe80::1")?.absoluteString == "http://[fe80::1]:8100")
-        #expect(WDAClient.url(host: "192.168.1.5")?.absoluteString == "http://192.168.1.5:8100")
     }
 }
