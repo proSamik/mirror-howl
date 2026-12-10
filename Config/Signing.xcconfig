@@ -1,6 +1,6 @@
 //
 //  Signing.xcconfig
-//  Device Mirroring
+//  Mirror Howl
 //
 //  Shared, committed build settings for every target. Contains NO team IDs, certificates or
 //  provisioning details. Those are personal and live in Config/Signing.local.xcconfig (git-ignored).
@@ -9,7 +9,7 @@
 
 // Reverse-DNS prefix for every bundle identifier and the App Group.
 // This is a placeholder: set your own in Signing.local.xcconfig, for example com.yourname
-BUNDLE_ID_PREFIX = com.example.devicemirroring
+BUNDLE_ID_PREFIX = com.example
 
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM =
