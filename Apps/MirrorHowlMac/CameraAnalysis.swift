@@ -3,7 +3,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 import SwiftUI
-import MirrorKit
+import MirrorHowlKit
 
 /// Pro preview tools computed on the Mac from the decoded camera frames (about 4 times a second, small copies):
 /// a luminance histogram, zebra stripes on clipped highlights, and focus peaking (sharp edges tinted red).
@@ -21,7 +21,7 @@ final class CameraAnalyzer: @unchecked Sendable {
     private var options = Options()
     private var lastRun = Date.distantPast
     private var busy = false
-    private let queue = DispatchQueue(label: "devicemirroring.camera.analysis", qos: .utility)
+    private let queue = DispatchQueue(label: "mirrorhowl.camera.analysis", qos: .utility)
     private let context = CIContext(options: [.cacheIntermediates: false])
 
     func set(_ o: Options) { lock.withLock { options = o } }
