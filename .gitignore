@@ -34,8 +34,6 @@ Config/*.local.xcconfig
 .env
 .env.*
 
-# Agent Bridge checkout made by scripts/install-agent-bridge.sh
-.agent-bridge/
 
 # Tooling
 node_modules/
