@@ -18,6 +18,7 @@ class WireTest {
     fun typeNumbersMatchTheProtocol() {
         val expected = mapOf(
             MessageType.HELLO to 0x01, MessageType.PAIR_REQUEST to 0x02, MessageType.PAIR_RESULT to 0x03, MessageType.AUTH_RESULT to 0x04,
+            MessageType.PAIR_APPROVAL_REQUEST to 0x05, MessageType.PAIR_CHALLENGE to 0x06, MessageType.PAIR_INVITE to 0x07, MessageType.PAIR_DECISION to 0x08,
             MessageType.VIDEO_CONFIG to 0x10, MessageType.VIDEO_FRAME to 0x11, MessageType.DEVICE_INFO to 0x20,
             MessageType.PING to 0x30, MessageType.PONG to 0x31, MessageType.GOODBYE to 0x40, MessageType.STOP_BROADCAST to 0x41,
             MessageType.CAMERA_COMMAND to 0x42, MessageType.CAMERA_STATUS to 0x43, MessageType.REQUEST_KEYFRAME to 0x44,
