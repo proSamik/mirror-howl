@@ -3,9 +3,9 @@ import Network
 import os
 
 /// The one place that turns errors into short, plain sentences for people. Technical details (NWError, POSIX,
-/// OSStatus, AVError codes) go to the log only (subsystem DeviceMirroring, category errors), never on screen.
+/// OSStatus, AVError codes) go to the log only (subsystem MirrorHowl, category errors), never on screen.
 public enum FriendlyError {
-    public static let log = Logger(subsystem: "DeviceMirroring", category: "errors")
+    public static let log = Logger(subsystem: "MirrorHowl", category: "errors")
 
     public enum Kind: Equatable, Sendable {
         case localNetworkBlocked
@@ -45,7 +45,7 @@ public enum FriendlyError {
     public static func message(_ kind: Kind) -> Message {
         switch kind {
         case .localNetworkBlocked:
-            return Message(kind: kind, text: "Device Mirroring can't see your Mac. Turn on Local Network in Settings.", action: .openSettings, needsUser: true)
+            return Message(kind: kind, text: "Mirror Howl can't see your Mac. Turn on Local Network in Settings.", action: .openSettings, needsUser: true)
         case .macNotFound:
             return Message(kind: kind, text: "Can't find your Mac. Make sure both are on the same Wi-Fi.", action: nil, needsUser: false)
         case .wrongCode:
@@ -55,7 +55,7 @@ public enum FriendlyError {
         case .notPaired:
             return Message(kind: kind, text: "Your Mac doesn't know this device any more. Forget the Mac here and pair again.", action: nil, needsUser: true)
         case .versionMismatch:
-            return Message(kind: kind, text: "Update Device Mirroring on your Mac and on this device.", action: nil, needsUser: true)
+            return Message(kind: kind, text: "Update Mirror Howl on your Mac and on this device.", action: nil, needsUser: true)
         case .cameraDenied:
             return Message(kind: kind, text: "Camera access is off.", action: .openSettings, needsUser: true)
         case .cameraBusy:
@@ -75,7 +75,7 @@ public enum FriendlyError {
         case .cameraPaused:
             return Message(kind: kind, text: "Keep this app open to stream the camera.", action: nil, needsUser: true)
         case .cameraPausedOnMac(let device):
-            return Message(kind: kind, text: "The \(device) camera pauses when Device Mirroring isn't open. Keep it open on the \(device).", action: nil, needsUser: true)
+            return Message(kind: kind, text: "The \(device) camera pauses when Mirror Howl isn't open. Keep it open on the \(device).", action: nil, needsUser: true)
         case .unknown:
             return Message(kind: kind, text: "Something went wrong. Try again.", action: nil, needsUser: false)
         }
