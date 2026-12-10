@@ -34,6 +34,11 @@ class MessagesTest {
         assertFalse(bad.ok); assertNull(bad.token)
         val auth = WireJson.decodeFromString<AuthResult>("""{"ok": true, "macName": "M", "connection": "direct"}""")
         assertEquals("direct", auth.connection)
+        // Android control only for a Mac that lists it; an older Mac sends no features.
+        assertEquals(listOf("androidControl"), WireJson.decodeFromString<AuthResult>("""{"ok":true,"features":["androidControl"]}""").features)
+        assertNull(auth.features)
+        assertTrue(MessageType.CONTROL_STATE.isAndroidControl && MessageType.TOUCH.isAndroidControl)
+        assertFalse(MessageType.DEVICE_INFO.isAndroidControl || MessageType.PAIR_DECISION.isAndroidControl)
         val offer = WireJson.decodeFromString<UdpOffer>("""{"port":51000,"salt":"AAEC","sessionId":4294967295}""")
         assertEquals(4294967295L, offer.sessionId)
         val fb = WireJson.decodeFromString<VideoFeedback>("""{"channel":1,"lossPercent":2.5,"received":120}""")
