@@ -17,12 +17,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Draws camera frames into the encoder's input surface, turned upright. Camera buffers come in the sensor's
- * orientation and the Mac needs the true, upright picture, so each frame is rotated on the GPU by the rotation
- * CameraX reports (never mirrored: a webcam sends the true image).
+ * Draws frames from [inputSurface] (the camera, or the screen's VirtualDisplay) into the encoder's input surface on the
+ * GPU, turned by [rotationDegrees] and mirrored when [flip]. It can draw the last picture again: some hardware encoders
+ * (the realme narzo N53's Unisoc) ignore KEY_REPEAT_PREVIOUS_FRAME_AFTER and send nothing while the screen is still,
+ * so a keyframe the Mac asks for would wait for the next change.
  */
-class CameraRenderer {
-    private val thread = HandlerThread("camera-gl").apply { start() }
+class SurfaceRenderer(name: String) {
+    private val thread = HandlerThread("$name-gl").apply { start() }
     val handler = Handler(thread.looper)
     private lateinit var eglDisplay: EGLDisplay
     private lateinit var eglContext: EGLContext
@@ -98,9 +99,36 @@ class CameraRenderer {
         }
     }
 
+    private var hasImage = false
+    private var lastRenderNanos = 0L
+    private var repeatEveryMs = 0L
+    private val repeater = object : Runnable {
+        override fun run() {
+            if (repeatEveryMs <= 0) return
+            if (System.nanoTime() - lastRenderNanos >= repeatEveryMs * 1_000_000) render()
+            handler.postDelayed(this, repeatEveryMs / 2)
+        }
+    }
+
+    /** Draws the last picture again whenever none came for [intervalMs] (0: never), so a still screen keeps a frame rate. */
+    fun repeatLastFrame(intervalMs: Long) = handler.post {
+        repeatEveryMs = intervalMs
+        handler.removeCallbacks(repeater)
+        if (intervalMs > 0) handler.post(repeater)
+    }
+
+    /** Draws the last picture again now (a keyframe request is answered without waiting for a change). */
+    fun redraw() = handler.post { render() }
+
     private fun draw() {
         surfaceTexture.updateTexImage()
-        if (output == EGL14.EGL_NO_SURFACE) return
+        hasImage = true
+        render()
+    }
+
+    private fun render() {
+        if (!hasImage || output == EGL14.EGL_NO_SURFACE) return
+        lastRenderNanos = System.nanoTime()
         surfaceTexture.getTransformMatrix(st)
         EGL14.eglMakeCurrent(eglDisplay, output, output, eglContext)
         GLES20.glViewport(0, 0, outW, outH)
@@ -120,12 +148,14 @@ class CameraRenderer {
         GLES20.glVertexAttribPointer(tex, 2, GLES20.GL_FLOAT, false, 0, TEX)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         // The capture time on the monotonic clock becomes the frame's pts.
-        EGLExt.eglPresentationTimeANDROID(eglDisplay, output, System.nanoTime())
+        EGLExt.eglPresentationTimeANDROID(eglDisplay, output, lastRenderNanos)
         EGL14.eglSwapBuffers(eglDisplay, output)
     }
 
     fun release() {
         runSync {
+            repeatEveryMs = 0
+            handler.removeCallbacks(repeater)
             if (output != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, output)
             EGL14.eglDestroySurface(eglDisplay, pbuffer)
             surfaceTexture.release()
