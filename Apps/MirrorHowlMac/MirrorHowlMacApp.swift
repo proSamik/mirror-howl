@@ -1,14 +1,12 @@
 import AppKit
 import SwiftUI
-import MirrorKit
+import MirrorHowlKit
 
 @main
-struct MirrorMacApp: App {
+struct MirrorHowlMacApp: App {
     @State private var model: MacModel
 
     init() {
-        // Before anything reads a setting: bring the settings over from the old sandbox container (once).
-        ContainerMigration.runIfNeeded()
         let model = MacModel()
         _model = State(initialValue: model)
         // Start at launch, not when the first window appears: devices and agents (MCP) can connect even when the app
@@ -17,9 +15,9 @@ struct MirrorMacApp: App {
     }
 
     var body: some Scene {
-        // One window per device (its id is the window's value). ⌘N opens a window that asks which device to show;
-        // two windows of the same device both work.
-        WindowGroup("Device Mirroring", for: String.self) { $deviceId in
+        // One window per device (its id is the window's value), opened from the device list, the menu bar or the
+        // Device menu. A window with no device (at launch, ⌘N) is the device list.
+        WindowGroup("Mirror Howl", id: MainWindow.listWindowID, for: String.self) { $deviceId in
             MainWindow(deviceId: $deviceId)
                 .environment(model)
                 .task { model.start() }
@@ -41,11 +39,15 @@ struct MirrorMacApp: App {
         Window("Pair New Device", id: PairingView.windowID) {
             PairingView(isWindow: true)
                 .environment(model)
-                .frame(width: 460)
-                .background(BlurredBackdrop(image: nil))
-                .preferredColorScheme(.dark)
+                .frame(width: 540)
         }
         .windowResizability(.contentSize)
+
+        MenuBarExtra {
+            MirrorHowlMenu().environment(model)
+        } label: {
+            MenuBarLabel().environment(model)
+        }
 
         Settings {
             SettingsView()
@@ -89,13 +91,14 @@ struct DeviceCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Device") {
-            Button("Home Screen") { d?.system(.home) }.keyboardShortcut("1", modifiers: [.command])
-            Button("App Switcher") { d?.system(.appSwitcher) }.keyboardShortcut("2", modifiers: [.command])
-            Button("Spotlight") { d?.system(.spotlight) }.keyboardShortcut("3", modifiers: [.command])
-            Button("Control Center") { d?.system(.controlCenter) }.keyboardShortcut("4", modifiers: [.command])
-            Button("Notification Center") { d?.system(.notificationCenter) }.keyboardShortcut("5", modifiers: [.command])
-            Button("Lock \(d?.family.name ?? "Device")") { d?.system(.lock) }.keyboardShortcut("l", modifiers: [.command, .control])
-            Button("Rotate") { d?.rotate(to: nil) }.keyboardShortcut("r", modifiers: [.command])
+            Button("Home Screen") { d?.system(.home) }.deviceShortcut(.home)
+            Button("Back") { d?.system(.back) }.deviceShortcut(.back)
+            Button("App Switcher") { d?.system(.appSwitcher) }.deviceShortcut(.appSwitcher)
+            Button("Spotlight") { d?.system(.spotlight) }.deviceShortcut(.spotlight)
+            Button("Control Center") { d?.system(.controlCenter) }.deviceShortcut(.controlCenter)
+            Button("Notification Center") { d?.system(.notificationCenter) }.deviceShortcut(.notificationCenter)
+            Button("Lock \(d?.family.name ?? "Device")") { d?.system(.lock) }.deviceShortcut(.lock)
+            Button("Rotate") { d?.rotate(to: nil) }.deviceShortcut(.rotate)
             Menu("Rotate To") { if let d { RotateMenuItems(device: d) } }
             Divider()
             Button("Volume Up") { d?.perform("Volume Up") { try await $0.press(.volumeUp) } }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
@@ -108,10 +111,8 @@ struct DeviceCommands: Commands {
                 Button("Back Camera") { model.run(on: d) { try await d?.setCamera(on: true, position: .back) } }
                 Button("Camera Off") { model.run(on: d) { try await d?.setCamera(on: false, position: nil) } }
             }
-            Button("Save Screenshot") { d?.takeScreenshot() }
-                .keyboardShortcut("s", modifiers: [.command])
-            Button("Show Screen") { d?.mainView = .screen }
-            Button("Show Camera") { d?.showCamera() }
+            Button("Save Screenshot") { d?.takeScreenshot() }.deviceShortcut(.screenshot)
+            Button("Switch Screen and Camera") { d?.toggleScreenCamera() }.deviceShortcut(.screenCamera)
             OpenCameraPanelButton(device: d)
             #if DEBUG
             Button("Debug Overlay") { model.showDebugOverlay.toggle() }.keyboardShortcut("d", modifiers: [.command, .option])
@@ -127,25 +128,34 @@ struct DeviceCommands: Commands {
             Divider()
             Menu("Show Device") {
                 ForEach(model.connectedDevices) { device in
-                    OpenDeviceWindowButton(device: device)
+                    OpenDeviceWindowButton(model: model, device: device)
                 }
                 if model.connectedDevices.isEmpty { Text("No device connected") }
             }
             OpenPairingButton().keyboardShortcut("p", modifiers: [.command, .shift])
-            Button("Lock Device Mirroring") { model.appLock.lockNow() }
+            Button("Lock Mirror Howl") { model.appLock.lockNow() }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(!model.appLock.requireUnlock)
         }
     }
 }
 
+extension View {
+    /// The Control-Command shortcut of a device action (one table: menus, tooltips and the README agree).
+    func deviceShortcut(_ s: DeviceShortcut) -> some View {
+        keyboardShortcut(KeyEquivalent(s.key), modifiers: [.control, .command])
+    }
+}
+
 /// Opens (or brings forward) the window of a device.
 struct OpenDeviceWindowButton: View {
+    /// Passed in: menu commands do not get the environment.
+    let model: MacModel
     @Environment(\.openWindow) private var openWindow
     let device: DeviceController
 
     var body: some View {
-        Button(device.name, systemImage: device.family.symbol) { openWindow(value: device.id) }
+        Button(device.name, systemImage: device.family.symbol) { model.showWindow(of: device.id) { openWindow(value: $0) } }
     }
 }
 
@@ -184,9 +194,10 @@ struct MainWindow: View {
     @Environment(\.appearsActive) private var appearsActive
     @Binding var deviceId: String?
     @State private var hovering = false
-    @State private var registered: String?
 
     static let stripHeight: CGFloat = 28
+    /// The window group's id: a window of it with no device is the device list.
+    static let listWindowID = "main"
     /// The one opaque colour of the strip, the bezel and the window itself.
     static let surface = Color(white: 0.06)
     /// The title strip: solid medium-dark grey, distinct from the black bezel (like iPhone Mirroring).
@@ -208,7 +219,7 @@ struct MainWindow: View {
     static func bezel(for family: DeviceFamily?) -> CGFloat {
         switch family {
         case .ipad: return 14
-        case .iphone: return 8
+        case .iphone, .android: return 8
         case nil: return 3
         }
     }
@@ -227,7 +238,7 @@ struct MainWindow: View {
                 .frame(height: Self.stripHeight)
                 .opacity(hovering ? 1 : 0)
                 .allowsHitTesting(hovering)
-                DeviceBezel(device: device, bezel: bezel, innerRadius: inner, chooseDevice: { deviceId = $0 })
+                DeviceBezel(device: device, bezel: bezel, innerRadius: inner)
             }
             // One continuous shape: the device's rounded rect, reaching up over the toolbar while it shows.
             // No seams, nothing behind it shows through; outside it the window is clear.
@@ -239,39 +250,18 @@ struct MainWindow: View {
         .animation(.easeInOut(duration: 0.2), value: hovering)
         .background(HoverTracker(hovering: $hovering))
         .background(WindowChrome(deviceSize: windowDeviceSize(device), zoom: device?.zoom ?? 1, showButtons: hovering,
-                                 stripHeight: Self.stripHeight, bezel: bezel, autosaveName: deviceId.map { "DeviceMirroring.\($0)" },
+                                 stripHeight: Self.stripHeight, bezel: bezel, autosaveName: deviceId.map { "MirrorHowl.\($0)" },
                                  onUserZoom: { z in device?.zoom = z }))
         .frame(minWidth: 300, minHeight: 240)
-        .preferredColorScheme(.dark)
-        .navigationTitle(device?.name ?? "Device Mirroring") // hidden, but used by Mission Control and the Window menu
+        .navigationTitle(device?.name ?? "Mirror Howl") // hidden, but used by Mission Control and the Window menu
         .focusedSceneValue(\.focusedDevice, device)
         .task { if model.appLock.isLocked { await model.appLock.unlock() } }
-        .onAppear { register(); openWindowsForNewDevices() }
-        .onDisappear { if let registered { model.windowClosed(registered) }; registered = nil }
-        .onChange(of: deviceId) { _, _ in register() }
-        .onChange(of: model.connectedDevices.map(\.id)) { _, _ in openWindowsForNewDevices() }
+        .background(WindowReporter { window in
+            guard let deviceId else { model.listWindow = window; return nil }
+            model.windowAppeared(window, deviceId: deviceId)
+            return { model.windowClosed(deviceId: deviceId, window: window) }
+        })
         .onChange(of: appearsActive) { _, active in if active, let deviceId { model.selectedDeviceId = deviceId } }
-    }
-
-    /// Counts this window for its device (so a device with a window does not get another one).
-    private func register() {
-        guard registered != deviceId else { return }
-        if let registered { model.windowClosed(registered) }
-        registered = deviceId
-        if let deviceId { model.windowOpened(deviceId) }
-    }
-
-    /// A device that connects gets its own window. An empty window (first launch, ⌘N) takes the first free device.
-    private func openWindowsForNewDevices() {
-        var free = model.connectedDevices.map(\.id).filter { model.needsWindow($0) }
-        if deviceId == nil, !free.isEmpty {
-            deviceId = free.removeFirst()
-            register()
-        }
-        for id in free {
-            model.windowRequested(id)
-            openWindow(value: id)
-        }
     }
 
     /// The screen corner radius in window points: the device's real radius (it sends it) times the window scale,
@@ -281,7 +271,7 @@ struct MainWindow: View {
         let screenWidth = max(1, windowWidth - 2 * bezel)
         let scale = points.width > 0 ? screenWidth / points.width : 1
         let family = device?.family ?? .ipad
-        let real = device?.info?.displayCornerRadius
+        let real = device?.info?.cornerRadii?.first ?? device?.info?.displayCornerRadius
             ?? Double(DeviceFrame.cornerRadius(shortSide: min(points.width, points.height), family: family))
         return CGFloat(real) * scale
     }
@@ -299,7 +289,6 @@ struct DeviceBezel: View {
     let device: DeviceController?
     let bezel: CGFloat
     let innerRadius: CGFloat
-    let chooseDevice: (String) -> Void
 
     var body: some View {
         GeometryReader { geo in
@@ -311,7 +300,7 @@ struct DeviceBezel: View {
                 Rectangle()
                     .fill(b > 3 ? AnyShapeStyle(MainWindow.rimGradient) : AnyShapeStyle(MainWindow.surface))
                     .background(WindowDragArea())
-                ScreenContent(device: device, chooseDevice: chooseDevice)
+                ScreenContent(device: device)
                     .frame(width: screen.width, height: screen.height)
                     .clipShape(RoundedRectangle(cornerRadius: inner, style: .continuous))
                     .offset(x: b, y: b)
@@ -323,6 +312,20 @@ struct DeviceBezel: View {
                         .position(x: screen.minX + dot.point.x * screen.width + dot.push.width,
                                   y: screen.minY + dot.point.y * screen.height + dot.push.height)
                         .zIndex(10)
+                }
+                if let device, let info = device.info, info.family == .android, device.hasScreenPicture {
+                    // Android: the notch or punch hole the phone reports, turned with the picture.
+                    ForEach(Array((info.cutout?.rects(turned: info.orientation) ?? []).enumerated()), id: \.offset) { _, c in
+                        let r = CGRect(x: screen.minX + c.x * screen.width, y: screen.minY + c.y * screen.height,
+                                       width: c.w * screen.width, height: c.h * screen.height)
+                        UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: min(r.width, r.height) / 2,
+                                               bottomTrailingRadius: min(r.width, r.height) / 2, topTrailingRadius: 2, style: .continuous)
+                            .fill(.black)
+                            .frame(width: r.width, height: r.height)
+                            .position(x: r.midX, y: r.midY)
+                            .allowsHitTesting(false)
+                            .zIndex(10)
+                    }
                 }
                 if let device, let model = device.info?.model, let cut = DeviceFrame.cutoutRect(model: model, interface: interface(device)) {
                     // iPhone: Dynamic Island or notch drawn over the screen, with the camera-on dot beside it.
@@ -346,7 +349,7 @@ struct DeviceBezel: View {
 
     /// Camera dot position (normalized in the screen) and how far to push it out into the bezel.
     /// The real interface orientation (SpringBoard), else a guess from the screen's shape.
-    private func interface(_ device: DeviceController) -> MirrorKit.InterfaceOrientation {
+    private func interface(_ device: DeviceController) -> MirrorHowlKit.InterfaceOrientation {
         if let o = device.interfaceOrientation { return o }
         let s = device.hasScreenPicture ? device.screenSize : device.displayPointSize
         return s.width > s.height ? .landscapeRight : .portrait
@@ -385,17 +388,14 @@ struct CameraDot: View {
 struct ScreenContent: View {
     @Environment(MacModel.self) private var model
     let device: DeviceController?
-    let chooseDevice: (String) -> Void
 
     var body: some View {
         ZStack {
             if model.appLock.isLocked {
                 BlurredBackdrop(image: device?.posterImage)
-                MacLockedView()
-            } else if device == nil, model.pairedDevices.isEmpty, model.connectedDevices.isEmpty {
-                StartScreen { PairingView(isWindow: false) }
-            } else if device == nil, !model.connectedDevices.isEmpty {
-                StartScreen { DevicePicker(choose: chooseDevice) }
+                MacLockedView().environment(\.colorScheme, .dark)
+            } else if device == nil {
+                StartScreen { DeviceListView() }
             } else if let device, device.isConnected {
                 if device.hasScreen && device.mainView == .camera && device.hasCamera {
                     // Camera chosen in the strip: the camera fills the device frame.
@@ -410,10 +410,19 @@ struct ScreenContent: View {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).allowsHitTesting(false)
                     }
                     if device.hasCamera { CameraPiP(device: device) }
+                    if device.isReconnecting, !device.screenPaused, !device.isLocked {
+                        // Never blank: the last frame stays, dimmed, until the picture is back.
+                        Color.black.opacity(0.35).allowsHitTesting(false)
+                        Label { Text("Reconnecting") } icon: { ProgressView().controlSize(.small) }
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.regularMaterial, in: Capsule())
+                            .allowsHitTesting(false)
+                    }
                     if device.screenPaused || device.isLocked {
                         // ReplayKit pauses on lock: no frozen picture, say what to do.
                         BlurredBackdrop(image: device.posterImage)
                         LockMessage(title: "\(device.family.name) Is Locked", subtitle: "Unlock it to continue.", badge: device.family.symbol)
+                            .environment(\.colorScheme, .dark)
                     }
                 } else if device.hasCamera {
                     // Camera only: the window keeps the device's shape; the picture fills it.
@@ -423,15 +432,17 @@ struct ScreenContent: View {
                 } else if device.isLocked {
                     BlurredBackdrop(image: device.posterImage)
                     LockMessage(title: "\(device.family.name) Is Locked", subtitle: "Unlock your \(device.family.name) with Face ID or its passcode to continue.", badge: device.family.symbol)
+                        .environment(\.colorScheme, .dark)
                 } else {
                     StartScreen { IdleDeviceView(device: device) }
                 }
             } else {
                 StartScreen {
-                    StateMessage(symbol: device?.family.symbol ?? "ipad.and.iphone",
-                                 title: device?.name ?? "Open Device Mirroring",
-                                 subtitle: device.map { "\($0.family.name) Device" },
-                                 detail: "Open Device Mirroring on your \(device?.family.name ?? "iPhone or iPad"). Paired devices connect by themselves when the app is open and both are on the same Wi-Fi.")
+                    let family = device.flatMap { model.family(of: $0.id) }?.name ?? "iPhone or iPad"
+                    StateMessage(symbol: device.flatMap { model.family(of: $0.id) }?.symbol ?? "ipad.and.iphone",
+                                 title: device?.name ?? "Open Mirror Howl",
+                                 subtitle: "\(family) Device",
+                                 detail: Text("Open \(AppName.inline()) on your \(family). Paired devices connect by themselves when the app is open and both are on the same Wi-Fi."))
                 }
             }
             VStack {
@@ -521,7 +532,7 @@ struct MacLockedView: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            LockMessage(title: "Device Mirroring Is Locked", subtitle: "Touch ID or enter the Mac login to continue.", badge: "touchid")
+            LockMessage(title: "Mirror Howl Is Locked", subtitle: "Touch ID or enter the Mac login to continue.", badge: "touchid")
             Button {
                 Task { await model.appLock.unlock() }
             } label: {
@@ -548,7 +559,7 @@ struct TitleStrip: View {
     var width: CGFloat = 1000
 
     var body: some View {
-        let layout = StripLayout.visible(windowWidth: Double(width))
+        let layout = StripLayout.visible(windowWidth: Double(width), android: device?.family == .android)
         HStack(spacing: StripLayout.spacing) {
             Spacer(minLength: 0)
             if let d = device, d.isConnected, !model.appLock.isLocked {
@@ -599,14 +610,15 @@ struct TitleStrip: View {
 
     @ViewBuilder private func stripButton(_ item: StripLayout.Item, _ d: DeviceController) -> some View {
         switch item {
-        case .home: icon("house.fill", "Home Screen (⌘1)") { d.system(.home) }
-        case .appSwitcher: icon("rectangle.stack", "App Switcher (⌘2)") { d.system(.appSwitcher) }
-        case .spotlight: icon("magnifyingglass", "Spotlight (⌘3)") { d.system(.spotlight) }
+        case .home: icon("house.fill", DeviceShortcut.home.help) { d.system(.home) }
+        case .back: icon("chevron.backward", DeviceShortcut.back.help) { d.system(.back) }
+        case .appSwitcher: icon("rectangle.stack", DeviceShortcut.appSwitcher.help) { d.system(.appSwitcher) }
+        case .spotlight: icon("magnifyingglass", DeviceShortcut.spotlight.help) { d.system(.spotlight) }
         case .rotate:
-            icon("rotate.right", "Rotate (⌘R). Right-click for a side.") { d.rotate(to: nil) }
+            icon("rotate.right", DeviceShortcut.rotate.help + ". Right-click for a side.") { d.rotate(to: nil) }
                 .contextMenu { RotateMenuItems(device: d) }
         case .screenshot:
-            icon("camera.viewfinder", "Screenshot (⌘S)") { d.takeScreenshot() }.disabled(!d.hasScreen)
+            icon("camera.viewfinder", DeviceShortcut.screenshot.help) { d.takeScreenshot() }.disabled(!d.hasScreen)
         case .screenCamera: ScreenCameraSwitch(device: d)
         }
     }
@@ -614,6 +626,7 @@ struct TitleStrip: View {
     @ViewBuilder private func overflowItem(_ item: StripLayout.Item, _ d: DeviceController) -> some View {
         switch item {
         case .home: Button("Home Screen") { d.system(.home) }
+        case .back: Button("Back") { d.system(.back) }
         case .appSwitcher: Button("App Switcher") { d.system(.appSwitcher) }
         case .spotlight: Button("Spotlight") { d.system(.spotlight) }
         case .rotate: Menu("Rotate") { Button("Rotate") { d.rotate(to: nil) }; RotateMenuItems(device: d) }
@@ -649,13 +662,7 @@ struct IdleDeviceView: View {
                 Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
             }
             HStack(spacing: 12) {
-                Button {
-                    model.run { try await device.startScreenShare() }
-                } label: {
-                    Label(device.isStartingShare ? "Starting" : "Start Sharing", systemImage: "play.fill").padding(.horizontal, 6)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(device.isStartingShare)
+                ShareButton(device: device, prominent: true)
                 Menu {
                     Button("Front Camera") { model.run { try await device.setCamera(on: true, position: .front) } }
                     Button("Back Camera") { model.run { try await device.setCamera(on: true, position: .back) } }
@@ -668,9 +675,12 @@ struct IdleDeviceView: View {
             }
             .buttonBorderShape(.capsule)
             .controlSize(.large)
-            if !device.fastTouchReady {
-                Text("Start Sharing needs fast touch (Settings, Control). Or tap Start Sharing in Device Mirroring on the \(device.family.name).")
-                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
+            if !device.family.isApple, !device.fastTouchReady {
+                Text("\(DeviceController.androidControlOff) Then the Mac can tap Start for you.")
+                    .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
+            } else if !device.fastTouchReady {
+                Text("Start Sharing needs fast touch (Settings, Control). Or tap Start Sharing in \(AppName.inline()) on the \(device.family.name).")
+                    .font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
             }
         }
         .padding()
@@ -681,28 +691,29 @@ struct StateMessage: View {
     let symbol: String
     let title: String
     var subtitle: String? = nil
-    let detail: String
+    let detail: Text
 
     var body: some View {
         VStack(spacing: 14) {
             DeviceTitle(symbol: symbol, name: title, subtitle: subtitle)
-            Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
+            detail.font(.body).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
         }
         .padding()
     }
 }
 
-/// The start screens (no picture yet): a clean white page like Apple's own setup screens. Apple's logo is not
-/// allowed in third-party apps, so devices are shown with Apple's device symbols (SF Symbols), which are.
+/// The start screens (no picture yet): a clean page like Apple's own setup screens, white in light mode and black
+/// in dark mode. Apple's logo is not allowed in third-party apps, so devices are shown with Apple's device symbols
+/// (SF Symbols), which are.
 struct StartScreen<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ZStack {
-            Color.white
+            colorScheme == .dark ? Color.black : Color.white
             content()
         }
-        .environment(\.colorScheme, .light)
     }
 }
 
@@ -757,29 +768,87 @@ struct CameraPiP: View {
     }
 }
 
-/// Pairing: a big code, Copy, short steps.
+/// Pairing: a device that asks is answered here (Allow, after checking the number). Otherwise the steps, the devices
+/// nearby with Pair, and the 6-digit code as the fallback.
 struct PairingView: View {
     static let windowID = "pairing"
     @Environment(MacModel.self) private var model
     @Environment(\.dismissWindow) private var dismissWindow
-    /// In its own window (Pair New Device) rather than inside a device window.
+    @Environment(\.openWindow) private var openWindow
+    /// In its own window (Pair New Device) rather than inside the device list.
     let isWindow: Bool
     @State private var copied = false
-    @State private var pairedCount = 0
+    /// "iPad is paired", shown for a moment before the window closes.
+    @State private var justPaired: String?
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text("Pair Your iPhone or iPad").font(.title2.bold())
-            VStack(alignment: .leading, spacing: 4) {
-                Text("1. On the iPhone or iPad, open Device Mirroring.")
-                Text("2. Pick \(MacModel.macName).")
-                Text("3. Enter this code, or click Copy and use Paste on the device.")
+        Group {
+            if let name = justPaired {
+                VStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(.green)
+                    Text("\(name) is paired").font(.title2.bold())
+                }
+                .frame(maxWidth: .infinity, minHeight: 200)
+            } else if let approval = model.incomingApproval {
+                ApprovalPrompt(approval: approval)
+            } else {
+                steps
             }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            Text(spaced(model.pairingCode ?? "------"))
-                .font(.system(size: 52, weight: .semibold, design: .monospaced))
-                .textSelection(.enabled)
+        }
+        .padding(24)
+        .onChange(of: model.lastPaired?.at) { _, _ in
+            // Paired (code, QR or approval): say so for a second, then close and show the device list.
+            guard isWindow, let name = model.lastPaired?.name else { return }
+            justPaired = name
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.2))
+                justPaired = nil
+                dismissWindow(id: Self.windowID)
+                model.showList { openWindow(id: MainWindow.listWindowID) }
+            }
+        }
+    }
+
+    private var steps: some View {
+        VStack(spacing: 18) {
+            Text("Pair Your iPhone or iPad").font(.title2.bold())
+            VStack(alignment: .leading, spacing: 8) {
+                Step(1, Text("On the iPhone or iPad, open \(AppName.inline()) and tap Scan QR Code, or scan the code with the Camera app."))
+                Step(2, Text("Or tap \(MacModel.macName) in the app, or click Pair next to the device below."))
+                Step(3, Text("When asked, check that both show the same number, then allow it."))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 22) {
+                if let link = model.pairLink { QRCodeView(text: link.url.absoluteString) }
+                codeBox
+            }
+            AvailableDevicesList()
+            if isWindow {
+                HStack { Spacer(); Button("Done") { dismissWindow(id: Self.windowID) }.controlSize(.large) }
+            }
+        }
+        .onAppear { model.ensurePairingCode() }
+        .task {
+            // A fresh code and QR code whenever this one was used or expired while the window is open; after 5 wrong
+            // tries only New Code makes one (so nobody nearby can keep guessing).
+            while !Task.isCancelled {
+                if !model.pairing.lockedOut { model.ensurePairingCode() }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// The same one-time code as in the QR code, to type on the device (Enter a Code there).
+    private var codeBox: some View {
+        VStack(spacing: 8) {
+            Text("Or enter this code").font(.body).foregroundStyle(.secondary)
+            if let code = model.pairingCode {
+                Text(ApprovalPairing.spaced(code))
+                    .font(.system(size: 40, weight: .semibold, design: .monospaced))
+                    .textSelection(.enabled)
+            } else {
+                Text("Too many wrong codes.").font(.body.weight(.semibold))
+            }
             if let expiry = model.pairingExpiry {
                 Text("Works once, expires \(expiry, style: .relative).").font(.caption).foregroundStyle(.secondary)
             }
@@ -787,24 +856,53 @@ struct PairingView: View {
                 Button(copied ? "Copied" : "Copy", systemImage: "doc.on.doc") {
                     if let code = model.pairingCode { copyToPasteboard(code); copied = true }
                 }
+                .disabled(model.pairingCode == nil)
                 Button("New Code") { model.openPairing(); copied = false }
-                if isWindow {
-                    Button("Done") { dismissWindow(id: Self.windowID) }
-                }
             }
             .buttonBorderShape(.capsule)
-            .controlSize(.large)
-        }
-        .padding(24)
-        .onAppear { model.ensurePairingCode(); pairedCount = model.pairedDevices.count }
-        .onChange(of: model.pairedDevices.count) { _, n in
-            // Paired: the device gets its own window; this one closes.
-            if isWindow, n > pairedCount { dismissWindow(id: Self.windowID) }
         }
     }
+}
 
-    private func spaced(_ code: String) -> String {
-        code.count == 6 ? "\(code.prefix(3)) \(code.suffix(3))" : code
+/// A numbered step with a hanging indent: wrapped lines start under the text, not under the number.
+struct Step: View {
+    let number: Int
+    let text: Text
+    init(_ number: Int, _ text: Text) { self.number = number; self.text = text }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(number).").monospacedDigit().frame(width: 18, alignment: .trailing)
+            text.fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.body)
+    }
+}
+
+/// "Pair iPad? Make sure both show 482 913" with Allow and Don't Allow, for a device that picked this Mac.
+struct ApprovalPrompt: View {
+    @Environment(MacModel.self) private var model
+    let approval: IncomingApproval
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: approval.family?.symbol ?? "ipad.and.iphone")
+                .font(.system(size: 56, weight: .thin))
+            Text("Pair \(model.displayName(unpairedId: approval.request.deviceId, name: approval.request.deviceName, model: approval.request.model ?? ""))?")
+                .font(.title2.bold())
+            Text("Make sure both show").font(.body).foregroundStyle(.secondary)
+            Text(ApprovalPairing.spaced(approval.number))
+                .font(.system(size: 44, weight: .semibold, design: .monospaced))
+            HStack(spacing: 12) {
+                Button("Don't Allow") { model.answer(approval, allow: false) }
+                    .keyboardShortcut(.cancelAction)
+                Button("Allow") { model.answer(approval, allow: true) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -849,8 +947,13 @@ struct WindowChrome: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.current = self
         let me = self
-        DispatchQueue.main.async {
-            guard let window = view.window else { return }
+        // The window may not exist yet on the first update; a still screen (Android) brings no later update, so try
+        // again shortly.
+        func configure(attempt: Int) {
+            guard let window = view.window else {
+                if attempt < 20 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { configure(attempt: attempt + 1) } }
+                return
+            }
             if !coordinator.configured {
                 coordinator.configured = true
                 window.styleMask.insert(.fullSizeContentView)
@@ -899,6 +1002,7 @@ struct WindowChrome: NSViewRepresentable {
             let firstTime = coordinator.applied == nil
             me.apply(to: window, keepCenter: !firstTime, coordinator: coordinator)
         }
+        DispatchQueue.main.async { configure(attempt: 0) }
     }
 
     /// Content size for a zoom, shrunk to the screen's visible area (with a margin) when needed.
@@ -932,6 +1036,34 @@ struct WindowChrome: NSViewRepresentable {
         window.setFrame(frame, display: true, animate: keepCenter)
         window.invalidateShadow()
     }
+}
+
+/// Reports the hosting NSWindow once it exists; the returned closure runs when that window closes.
+struct WindowReporter: NSViewRepresentable {
+    let onWindow: @MainActor (NSWindow) -> (@MainActor () -> Void)?
+
+    final class ReporterView: NSView {
+        var onWindow: (@MainActor (NSWindow) -> (@MainActor () -> Void)?)?
+        private var observer: NSObjectProtocol?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            guard let window, let closed = onWindow?(window) else { return }
+            observer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { closed() }
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> ReporterView {
+        let view = ReporterView()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ view: ReporterView, context: Context) { view.onWindow = onWindow }
 }
 
 /// Dragging here moves the window (the bezel and the title strip).
@@ -1033,34 +1165,12 @@ struct HoverTracker: NSViewRepresentable {
     }
 }
 
-/// An empty window (⌘N): pick which device it shows.
-struct DevicePicker: View {
-    @Environment(MacModel.self) private var model
-    let choose: (String) -> Void
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Text("Show a Device").font(.title3.bold())
-            ForEach(model.connectedDevices) { device in
-                Button { choose(device.id) } label: {
-                    Label(device.name, systemImage: device.family.symbol).frame(minWidth: 220)
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
-            }
-            OpenPairingButton().buttonStyle(.borderless)
-        }
-        .padding()
-    }
-}
-
 /// Rotate choices (menu, context menu).
 struct RotateMenuItems: View {
     let device: DeviceController
 
     var body: some View {
-        ForEach(MirrorKit.InterfaceOrientation.allCases, id: \.self) { o in
+        ForEach(MirrorHowlKit.InterfaceOrientation.allCases, id: \.self) { o in
             Button(o.title) { device.rotate(to: o) }
         }
     }
@@ -1073,8 +1183,8 @@ struct ScreenCameraSwitch: View {
     var body: some View {
         let cameraShown = device.mainView == .camera && device.hasCamera
         HStack(spacing: 0) {
-            segment(device.family.symbol, "Show the screen", selected: !cameraShown) { device.mainView = .screen }
-            segment("video", "Show the camera", selected: cameraShown) { device.showCamera() }
+            segment(device.family.symbol, "Show the screen  \(DeviceShortcut.screenCamera.symbols)", selected: !cameraShown) { device.mainView = .screen }
+            segment("video", "Show the camera  \(DeviceShortcut.screenCamera.symbols)", selected: cameraShown) { device.showCamera() }
         }
         .padding(2)
         .background(Color.white.opacity(0.08), in: Capsule())
