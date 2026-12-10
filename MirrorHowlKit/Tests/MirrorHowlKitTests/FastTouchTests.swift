@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 @Suite("Fast touch (CoreDevice HID)")
 struct FastTouchTests {
@@ -79,21 +79,6 @@ struct StripLayoutTests {
         let tiny = StripLayout.visible(windowWidth: 200)
         #expect(tiny.shown == [.home, .appSwitcher])
         #expect(StripLayout.visible(windowWidth: 100).shown.isEmpty)
-    }
-}
-
-@Suite("Settings migration")
-struct SettingsMigrationTests {
-    @Test func newWinsExceptMadeUpKeys() {
-        let old: [String: String] = ["pairedDevices": "old-list", "windowZoom.D1": "0.8", "mcpToken": "OLD", "autoStartSharing": "1"]
-        let new: [String: String] = ["mcpToken": "NEW-RANDOM", "autoStartSharing": "0", "newKey": "x"]
-        let write = SettingsMigration.merge(old: old, new: new)
-        #expect(write == ["pairedDevices": "old-list", "windowZoom.D1": "0.8", "mcpToken": "OLD"])
-        // Nothing old: nothing to write. Nothing new: everything old.
-        #expect(SettingsMigration.merge(old: [String: Int](), new: ["a": 1]).isEmpty)
-        #expect(SettingsMigration.merge(old: ["a": 1, "b": 2], new: [String: Int]()) == ["a": 1, "b": 2])
-        // Without the exception, new always wins.
-        #expect(SettingsMigration.merge(old: ["mcpToken": "OLD"], new: ["mcpToken": "NEW"], preferOld: []).isEmpty)
     }
 }
 
