@@ -1,6 +1,6 @@
 import Foundation
 
-/// A small, Sendable JSON value. Used for MCP (JSON-RPC 2.0) messages, tool schemas and WebDriverAgent bodies,
+/// A small, Sendable JSON value. Used for MCP (JSON-RPC 2.0) messages, tool schemas and devicectl output,
 /// so nothing crosses actors as `[String: Any]`.
 public enum JSONValue: Sendable, Equatable, Hashable {
     case null
