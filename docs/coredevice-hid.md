@@ -6,39 +6,56 @@ iOS and iPadOS 27 expose developer services for input over CoreDevice, the same 
 reached through the RemotePairing tunnel that `remoted` / `remotepairingd` keep open to paired devices, over Wi-Fi too,
 without root.
 
-Measured on an iPad Pro 11" (M4), iPadOS 27.2.1, over Wi-Fi:
+Measured over Wi-Fi on an iPad Pro 11" (M4) and an iPhone, iOS/iPadOS 27.2.1, inside the Mac app:
 
 | Step | Time |
 |------|------|
-| Open the native tunnel (`NativeRemotedTunnel`) | 271 ms, once |
-| Open `com.apple.coredevice.hid.indigo` | 62 ms, once |
-| Button down and up | 0.2 to 0.6 ms |
-| Tap with a 30 ms hold | about 32 ms (64 ms the first time) |
+| Open the tunnel (remotepairingd, socket table, RSD handshake) | 140 to 250 ms, once |
+| Open `com.apple.coredevice.hid.indigo` | 45 to 110 ms, once |
+| Button down and up (50 ms hold) | 50 to 54 ms |
+| Tap with a 30 ms hold | 30 to 33 ms |
+| Reopen after the connection dropped | 220 to 550 ms |
 | Same tap through WebDriverAgent | 1200 to 1450 ms |
 
-## Phase 1 (shipping): the Python helper
+## How it works
 
-`helper/devicemirroring-hid.py` runs per device, started by the Mac app, using pymobiledevice3 (GPL-3.0, pinned to
-11.72.1) from its own virtual environment (`scripts/install-hid-helper.sh`). It keeps the tunnel and the Indigo HID
-service open and speaks newline-delimited JSON on stdin and stdout:
+Everything runs inside the Mac app (`Apps/MirrorMac/CoreDeviceHID.swift`), one `CoreDeviceHID` per device. The
+protocol knowledge comes from pymobiledevice3 (GPL-3.0, credited in NOTICE); the pure parts live in MirrorKit and are
+tested byte for byte against what pymobiledevice3 sends.
 
-| Request | Meaning |
-|---------|---------|
-| `{"id":1,"op":"tap","x":0.5,"y":0.5,"hold":0.03}` | One finger down and up |
-| `{"id":2,"op":"path","points":[[x,y,ms],...],"edge":0}` | One finger along a timed path (edge 1 top, 2 left, 3 bottom, 4 right) |
-| `{"id":3,"op":"button","page":12,"code":233,"hold":0.05}` | A HID consumer button (0x40 Menu/home, 0x30 Power/lock, 0xE9/0xEA volume) |
-| `{"id":4,"op":"ping"}` | A real round trip to the device (the universal HID service's list of surfaces). `"error":"stale"` when the tunnel is half dead; the helper then reconnects |
-| `{"op":"down","touch":1,"x":0.5,"y":0.9,"edge":3}` | Live touch: finger down (no reply) |
-| `{"op":"move","touch":1,"x":0.5,"y":0.6}` | Live touch: finger moves (no reply) |
-| `{"op":"up","touch":1,"x":0.5,"y":0.4}` | Live touch: finger up (no reply) |
-| `{"op":"cancel","touch":1}` | Live touch: lift at the last position (no reply) |
+1. **Tunnel** (`CoreDeviceTunnel.swift`). libxpc to `com.apple.CoreDevice.remotepairingd`: a `BrowseRequest` lists
+   paired devices with a per-device XPC endpoint; on it, `InitiatePairingCommand` (code 1002 means already paired) and
+   `CreateAssertionCommand` return the tunnel's IPv6 address and an assertion that keeps macOS's tunnel up until
+   `ReleaseAssertionRequest`. No root, no Xcode window.
+2. **RSD port.** remoted's own TCP connection to that address, from `sysctl -b net.inet.tcp.pcblist_n` (parsed by
+   `CoreDeviceProtocol.socketTable`, the process checked with `proc_pidpath`). Since macOS 27 the table shows other
+   processes' sockets only to a binary whose ancestors are all Apple or Developer ID signed, so sysctl runs orphaned
+   (its only ancestor is launchd); `nettop` is the fallback.
+3. **RemoteXPC** (`XPCWire.swift`, `RemoteXPCStream.swift`, `RemoteXPCConnection.swift`). Plain TCP (Network.framework,
+   no Nagle delay) carrying HTTP/2 with XPC messages: the opening frames in devicectl's order, message ids 0, 1, 3,
+   5..., flow control both ways, settings and ping acknowledgements.
+4. **RSD handshake.** Sent with the host remoted's UUID (`remotectl dumpstate`): iOS 27.2 closes every service it
+   advertised when a peer on the tunnel comes back with another one. The answer lists each service and its port.
+5. **Indigo HID.** `IndigoDigitizerEvent` (x and y 0...1, start, position or end, edge, main screen) and
+   `IndigoButtonEvent` (usage page and code, down or up) on `com.apple.coredevice.hid.indigo`. They have no answer, so
+   pings use `com.apple.coredevice.hid.universalhidservice`, opened in the background.
 
-Replies are `{"id":1,"ok":true,"ms":31.8}` or `{"id":1,"ok":false,"error":"..."}`. Events: `{"event":"ready",
-"tunnel_ms":271,"service_ms":62}`, `{"event":"error","error":"..."}` or `{"event":"reconnected","ms":300,"reason":"..."}`.
+| Request (Swift) | Meaning |
+|-----------------|---------|
+| `tap(nx:ny:hold:)` | One finger down and up |
+| `path(_:edge:)` | One finger along a timed path (edge 1 top, 2 left, 3 bottom, 4 right) |
+| `button(_:hold:)` | A HID consumer button (0x40 Menu/home, 0x30 Power/lock, 0xE9/0xEA volume) |
+| `stream(["op": "down", "touch": 1, "x": 0.5, "y": 0.9, "edge": 3])` | Live touch: finger down (no answer) |
+| `stream(["op": "move", "touch": 1, "x": 0.5, "y": 0.6])` | Live touch: finger moves (no answer) |
+| `stream(["op": "up", "touch": 1, "x": 0.5, "y": 0.4])` | Live touch: finger up (no answer) |
+| `stream(["op": "cancel", "touch": 1])` | Live touch: lift at the last position (no answer) |
+| `checkAlive()` | A real round trip to the device; reopens the tunnel when it gets no answer |
 
-Requests run in order on one queue; when moves back up (a slow tunnel), only the newest move of a touch is sent. Pings
-run beside the queue. `--stub SECONDS` runs without a device and prints each HID event with its time
-(`helper/test_hid_helper.py` uses it).
+Requests run in order on one worker; when moves back up (a slow tunnel), only the newest move of a touch is sent. When
+a send fails (Wi-Fi dropped, the Mac slept), the tunnel is opened again once and the event retried; a move becomes a
+down there, because the device forgot the finger. Opening fails: the status says why and it retries after 2, 4, 8 ...
+up to 60 s. Logs: Console, subsystem `DeviceMirroring`, category `input` ("fast touch ready for iPad: tunnel 155 ms,
+service 60 ms", "input tap via coredevice in 31 ms").
 
 ### Live touch
 
@@ -48,42 +65,23 @@ lift-off velocity are the real ones, so paging scroll views (carousels) flip, an
 finger (a long press happens by itself). A click that moved less than 4 points lifts where it went down. Option-drag
 still drags the picture out. A two-finger trackpad scroll becomes a touch drag (down at the pointer, the accumulated
 deltas, up when the fingers lift; momentum events are ignored, the device makes its own); a mouse wheel moves about
-40 points a line. pymobiledevice3 has no HID scroll without a media session. Without fast touch, clicks, holds and drags
-are classified after mouse up and sent through the Agent Bridge as before.
+40 points a line. There is no HID scroll: the universal HID service takes scroll reports only during a media session.
+Without fast touch, clicks, holds and drags are classified after mouse up and sent through the Agent Bridge as before.
 
-While a device window is key the Mac pings the helper every 5 s. No answer within 1 s restarts the helper at once;
-"stale" means the helper is already reopening its tunnel. Tap, button and path requests time out after 1 s (plus the
-gesture's own length) and fall back to the Agent Bridge.
+While a device window is key the Mac pings the device every 5 s (the universal HID service's list of surfaces, about
+45 ms). No answer within 0.7 s means the tunnel is half dead: it is reopened ahead of anything queued. Tap, button and
+path requests time out after 1 s (plus the gesture's own length) and fall back to the Agent Bridge.
 
 Positions are 0...1 in the panel's native portrait orientation. The Mac converts from device points in the current
 orientation (`NativeTouch.normalized` in MirrorKit, tested for all four orientations against the mapping verified on
 the iPad). The Mac app finds the hardware UDID with `xcrun devicectl list devices --json-output`, matching the model
 identifier the device reports.
 
-The Mac app routes touches and buttons through this helper when it is ready (`CompositeBridge`), and falls back to the
+The Mac app routes touches and buttons through fast touch when it is ready (`CompositeBridge`), and falls back to the
 Agent Bridge (WebDriverAgent) otherwise. Text input, the element tree, rotation, clipboard and starting sharing stay on
 WebDriverAgent: keyboard input through HID needs the universal HID service, which only accepts reports while a media
-session is open (pymobiledevice3's `touch_session`).
+session is open.
 
-## Phase 2 (design only): native Swift
-
-Goal: the same input path inside the Mac app, with no Python.
-
-1. **Tunnel.** Ask `remotepairingd` for the device's tunnel the way `NativeRemotedTunnel` does: an XPC connection to
-   the RemotePairing service, request a tunnel (assertion) for the device identifier, receive the tunnel's local
-   address and the RemoteServiceDiscovery (RSD) port. Hold the assertion for as long as the device window is open;
-   release it on close.
-2. **RSD handshake.** Connect to the RSD port over the tunnel (HTTP/2 framing carrying RemoteXPC messages), read the
-   service list (`com.apple.coredevice.hid.indigo` with its port).
-3. **RemoteXPC.** A small encoder and decoder for the XPC wire format (dictionaries, strings, uint64, data, arrays)
-   over HTTP/2 streams, enough for request messages with `messageType`, `payload` and `featureIdentifier`.
-4. **Indigo messages.** `IndigoButtonEvent` (`state`, `usagePage`, `usageCode`) and `IndigoDigitizerEvent` (x and y as
-   0...1, event type start/position/end, optional second finger, edge, target screen), as pymobiledevice3's
-   `build_digitizer_event` builds them.
-5. **Swift shape.** A `CoreDeviceHIDInjector: TouchInjector` actor in the Mac app replaces `HIDHelper`; `CompositeBridge`
-   stays the same. Reconnect on tunnel loss, report readiness, log per-event times.
-6. **Keyboard and scroll.** The universal HID service (`create_keyboard_service`, keyboard and scroll reports) once a
-   media session can be held cheaply (or `viewdevicescreen` replaces ReplayKit, which would open that session anyway).
-
-Risks: these are private, undocumented services; Apple can change them in any release. The Python helper keeps working
-as long as pymobiledevice3 follows those changes, which is why phase 1 ships first.
+Risks: these are private, undocumented services; Apple can change them in any release, and then fast touch reports
+that it can't reach the device while input falls back to the Agent Bridge. Keyboard and scroll through the universal HID
+service need a media session (or `viewdevicescreen` replacing ReplayKit, which would open one anyway).
