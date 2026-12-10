@@ -781,6 +781,18 @@ struct PairingView: View {
     /// "iPad is paired", shown for a moment before the window closes.
     @State private var justPaired: String?
 
+    /// Debug builds only, for screenshots with nothing personal in them: launched with `-DMDemoPairing YES`, the
+    /// window shows a demo Mac ("Studio Mac" at 192.168.1.20) and a fixed code, and the QR code holds only those.
+    private var demo: PairLink? {
+        #if DEBUG
+        guard UserDefaults.standard.bool(forKey: "DMDemoPairing") else { return nil }
+        return PairLink(name: "Studio Mac", id: "00000000-0000-0000-0000-000000000000", code: "246813",
+                        hosts: ["192.168.1.20"], port: 48310)
+        #else
+        return nil
+        #endif
+    }
+
     var body: some View {
         Group {
             if let name = justPaired {
@@ -814,15 +826,23 @@ struct PairingView: View {
             Text("Pair Your iPhone or iPad").font(.title2.bold())
             VStack(alignment: .leading, spacing: 8) {
                 Step(1, Text("On the iPhone or iPad, open \(AppName.inline()) and tap Scan QR Code, or scan the code with the Camera app."))
-                Step(2, Text("Or tap \(MacModel.macName) in the app, or click Pair next to the device below."))
+                Step(2, Text("Or tap \(demo?.name ?? MacModel.macName) in the app, or click Pair next to the device below."))
                 Step(3, Text("When asked, check that both show the same number, then allow it."))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 22) {
-                if let link = model.pairLink { QRCodeView(text: link.url.absoluteString) }
+                if let link = demo ?? model.pairLink { QRCodeView(text: link.url.absoluteString) }
                 codeBox
             }
-            AvailableDevicesList()
+            if demo == nil {
+                AvailableDevicesList()
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Available").font(.headline)
+                    Text("Open \(AppName.inline()) on an iPhone or iPad nearby to see it here.").font(.body).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if isWindow {
                 HStack { Spacer(); Button("Done") { dismissWindow(id: Self.windowID) }.controlSize(.large) }
             }
@@ -842,19 +862,19 @@ struct PairingView: View {
     private var codeBox: some View {
         VStack(spacing: 8) {
             Text("Or enter this code").font(.body).foregroundStyle(.secondary)
-            if let code = model.pairingCode {
+            if let code = demo?.code ?? model.pairingCode {
                 Text(ApprovalPairing.spaced(code))
                     .font(.system(size: 40, weight: .semibold, design: .monospaced))
                     .textSelection(.enabled)
             } else {
                 Text("Too many wrong codes.").font(.body.weight(.semibold))
             }
-            if let expiry = model.pairingExpiry {
+            if let expiry = demo == nil ? model.pairingExpiry : Date().addingTimeInterval(600) {
                 Text("Works once, expires \(expiry, style: .relative).").font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 Button(copied ? "Copied" : "Copy", systemImage: "doc.on.doc") {
-                    if let code = model.pairingCode { copyToPasteboard(code); copied = true }
+                    if let code = demo?.code ?? model.pairingCode { copyToPasteboard(code); copied = true }
                 }
                 .disabled(model.pairingCode == nil)
                 Button("New Code") { model.openPairing(); copied = false }
