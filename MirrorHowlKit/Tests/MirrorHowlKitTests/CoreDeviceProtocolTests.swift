@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 /// Byte fixtures produced by pymobiledevice3 11.72 (create_xpc_wrapper, build_digitizer_event, RemoteXPCConnection's
 /// handshake), so the native client sends exactly what the Python helper sent.
