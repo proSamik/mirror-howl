@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import io.github.prosamik.mirrorhowl.protocol.PairLink
 import io.github.prosamik.mirrorhowl.service.ControlService
 import io.github.prosamik.mirrorhowl.service.MirrorEngine
 import io.github.prosamik.mirrorhowl.service.MirrorService
@@ -29,12 +30,12 @@ class MainActivity : ComponentActivity() {
         MirrorEngine.init(this)
         askPermissions()
         setContent { MirrorTheme { AppScreen(actions) } }
-        handleShare(intent)
+        handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleShare(intent)
+        handleIntent(intent)
     }
 
     override fun onStart() {
@@ -57,8 +58,12 @@ class MainActivity : ComponentActivity() {
         if (wanted.isNotEmpty()) permissions.launch(wanted.toTypedArray())
     }
 
-    /** Photos and files shared from other apps go to the Mac. */
-    private fun handleShare(intent: Intent?) {
+    /** A pairing link (the Mac's QR code, opened by the Camera app or Lens), or photos and files shared from other apps. */
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.dataString?.let(PairLink::parse)?.let(MirrorEngine::openLink)
+            return
+        }
         val uris = when (intent?.action) {
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
