@@ -9,12 +9,7 @@ object MirrorProtocol {
     const val VERSION = 1
     /** NSD service type the Mac advertises (Bonjour `_devmirror._tcp`). */
     const val SERVICE_TYPE = "_devmirror._tcp"
-    /**
-     * Approval pairing hook (not final on the Mac yet): an unpaired device advertises this service, the Mac invites it,
-     * both show the same 6-digit number and one side taps Allow. Types 0x05 to 0x08 are reserved for its messages
-     * (pairApprovalRequest, pairChallenge, pairInvite, pairDecision); add them here and an `Opening` in MirrorConnection
-     * when the layouts are final. See docs/android.md, "Approval pairing".
-     */
+    /** NSD service type an unpaired device advertises so a Mac can invite it (pairing by approval). */
     const val DEVICE_SERVICE_TYPE = "_mirrorhowl-dev._tcp"
     const val MAX_FRAME_LENGTH = 8 * 1024 * 1024
     const val MAX_FILE_SIZE = 2L * 1024 * 1024 * 1024
@@ -30,9 +25,10 @@ enum class Channel(val id: Int) {
     }
 }
 
-/** Message types. 0x60 to 0x67 are the Android additions (docs/android.md); 0x05 to 0x08 stay free for approval pairing. */
+/** Message types. 0x05 to 0x08 are pairing by approval; 0x60 to 0x67 are the Android additions (docs/android.md). */
 enum class MessageType(val code: Int) {
     HELLO(0x01), PAIR_REQUEST(0x02), PAIR_RESULT(0x03), AUTH_RESULT(0x04),
+    PAIR_APPROVAL_REQUEST(0x05), PAIR_CHALLENGE(0x06), PAIR_INVITE(0x07), PAIR_DECISION(0x08),
     VIDEO_CONFIG(0x10), VIDEO_FRAME(0x11),
     DEVICE_INFO(0x20),
     PING(0x30), PONG(0x31),
