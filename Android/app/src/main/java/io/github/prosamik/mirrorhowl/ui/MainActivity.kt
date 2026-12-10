@@ -1,0 +1,92 @@
+package io.github.prosamik.mirrorhowl.ui
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import io.github.prosamik.mirrorhowl.service.ControlService
+import io.github.prosamik.mirrorhowl.service.MirrorEngine
+import io.github.prosamik.mirrorhowl.service.MirrorService
+
+class MainActivity : ComponentActivity() {
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        MirrorEngine.finder.refresh()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        MirrorEngine.init(this)
+        askPermissions()
+        setContent { MirrorTheme { AppScreen(actions) } }
+        handleShare(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShare(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        MirrorEngine.setInFront(true)
+        MirrorService.refresh(this) // start the foreground service while the app is visible
+    }
+
+    override fun onStop() {
+        MirrorEngine.setInFront(false)
+        super.onStop()
+    }
+
+    /** Notifications (the connection notice) and, on Android 17, local network access. Asked once. */
+    private fun askPermissions() {
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT >= 37) add("android.permission.ACCESS_LOCAL_NETWORK")
+        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (wanted.isNotEmpty()) permissions.launch(wanted.toTypedArray())
+    }
+
+    /** Photos and files shared from other apps go to the Mac. */
+    private fun handleShare(intent: Intent?) {
+        val uris = when (intent?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> emptyList()
+        }
+        if (uris.isNotEmpty()) MirrorEngine.sendFiles(uris)
+    }
+
+    private val actions = object : AppActions {
+        override fun openAccessibilitySettings() {
+            val component = ComponentName(this@MainActivity, ControlService::class.java).flattenToString()
+            // Straight to this service's page where Android has it, else the list.
+            val details = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+            runCatching { startActivity(details) }.onFailure { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+
+        override fun openAppInfo() {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
+
+        override fun open(uri: Uri, mimeType: String?) {
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeType ?: "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching { startActivity(view) }.onFailure { share(uri, mimeType) }
+        }
+
+        override fun share(uri: Uri, mimeType: String?) {
+            val send = Intent(Intent.ACTION_SEND).setType(mimeType ?: "*/*").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(send, null))
+        }
+    }
+}
