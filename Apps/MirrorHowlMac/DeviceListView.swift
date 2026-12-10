@@ -1,0 +1,311 @@
+import AppKit
+import SwiftUI
+import MirrorHowlKit
+
+/// The main window with no device in it: every paired device with its state and quick actions, like a control
+/// center, then the devices nearby that can be paired. Device windows open only from here (Open), the menu bar or
+/// the Device menu; closing one does not disconnect the device.
+struct DeviceListView: View {
+    @Environment(MacModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Image(decorative: "AppLogo").resizable().frame(width: 34, height: 34)
+                Text("Mirror Howl").font(.title2.weight(.semibold))
+                Spacer()
+                OpenPairingButton().buttonStyle(.bordered)
+                Button { openSettings() } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("Settings")
+                    .buttonStyle(.bordered)
+                    .help("Settings  ⌘,")
+            }
+            if model.pairedDevices.isEmpty {
+                ScrollView { PairingView(isWindow: false).frame(maxWidth: 520).frame(maxWidth: .infinity) }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(model.pairedDevices) { paired in DeviceRow(paired: paired) }
+                        Divider().padding(.vertical, 8)
+                        AvailableDevicesList()
+                    }
+                }
+                Text("Devices connect by themselves when \(AppName.inline()) is open on them and both are on the same Wi-Fi.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(24)
+    }
+}
+
+/// One paired device: symbol, name, family, state, the webcam switch, Start or Stop Sharing, Open, and Forget.
+struct DeviceRow: View {
+    @Environment(MacModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    let paired: PairedDevice
+    @State private var confirmForget = false
+    @State private var hovering = false
+    @State private var renaming = false
+    @State private var newName = ""
+
+    var body: some View {
+        let device = model.device(paired.deviceId)
+        let connected = device?.isConnected == true
+        let family = model.family(of: paired.deviceId)
+        let name = model.displayName(paired.deviceId)
+        HStack(spacing: 14) {
+            Image(systemName: family?.symbol ?? "ipad.and.iphone")
+                .font(.system(size: 30, weight: .thin))
+                .frame(width: 40)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.headline).lineLimit(1)
+                Text("\(family?.name ?? "iPhone or iPad") Device").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Circle().fill(connected ? Color.green : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
+                    Text(device.map(Self.status) ?? "Not connected").font(.caption).foregroundStyle(.secondary)
+                    if connected { windowBadge }
+                }
+            }
+            Spacer(minLength: 12)
+            if let device, connected {
+                Toggle("Webcam", isOn: webcamBinding(device))
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .help("Use this \(device.family.name) as Mirror Howl Camera in other Mac apps")
+                ShareButton(device: device, opensWindow: true)
+            }
+            Button("Open") { open() }
+                .buttonStyle(.borderedProminent)
+                .fixedSize()
+                .disabled(!connected)
+            Button { confirmForget = true } label: { Image(systemName: "trash") }
+                .buttonStyle(.borderless)
+                .help("Forget This Device")
+                .accessibilityLabel("Forget \(name)")
+        }
+        .padding(14)
+        .background(hovering && connected ? AnyShapeStyle(.background.tertiary) : AnyShapeStyle(.background.secondary),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        // The whole row opens the device, like Open (its buttons keep their own clicks).
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onHover { hovering = $0 }
+        .pointerStyle(connected ? .link : nil)
+        .onTapGesture { if connected { open() } }
+        .help(connected ? "Open \(name)" : "")
+        .contextMenu {
+            Button("Open") { open() }.disabled(!connected)
+            Button("Rename…") { newName = name; renaming = true }
+            Divider()
+            Button("Forget…", role: .destructive) { confirmForget = true }
+        }
+        .alert("Rename \(name)", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+            Button("Rename") { model.rename(paired.deviceId, to: newName) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Shown on this Mac and to agents. Leave it empty to use the device's own name.")
+        }
+        .confirmationDialog("Forget \(name)?", isPresented: $confirmForget, titleVisibility: .visible) {
+            Button("Forget", role: .destructive) { model.forget(paired.deviceId) }
+        } message: {
+            Text("It disconnects now. To use it again, pair it again.")
+        }
+    }
+
+    private func open() { model.showWindow(of: paired.deviceId) { openWindow(value: $0) } }
+
+    /// "Showing" while its window is open, else "Window closed".
+    @ViewBuilder private var windowBadge: some View {
+        if model.shownDevices.contains(paired.deviceId) {
+            Text("Showing")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(Color.accentColor.opacity(0.2), in: Capsule())
+                .foregroundStyle(Color.accentColor)
+        } else {
+            Text("Window closed").font(.caption).foregroundStyle(.tertiary)
+        }
+    }
+
+    /// "Sharing its screen, camera on" in plain words.
+    static func status(_ d: DeviceController) -> String {
+        guard d.isConnected else { return "Not connected" }
+        var parts = [d.hasScreen ? "Sharing its screen" : "Connected"]
+        if d.cameraOn { parts.append("camera on") }
+        if d.isLocked { parts.append("locked") }
+        return parts.joined(separator: ", ")
+    }
+
+    private func webcamBinding(_ device: DeviceController) -> Binding<Bool> {
+        let cam = model.macCamera
+        return Binding(get: { cam.enabled && cam.sourceDeviceId == device.id }, set: { on in
+            if on { cam.sourceDeviceId = device.id; cam.enabled = true } else { cam.enabled = false }
+        })
+    }
+}
+
+/// Start Sharing; "Sharing" with a spinner (disabled) while it starts; Stop Sharing while shared. The width stays the
+/// same in every state. Starting from the list also opens the device's window, like Open.
+struct ShareButton: View {
+    @Environment(MacModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    let device: DeviceController
+    var opensWindow = false
+    var prominent = false
+
+    var body: some View {
+        let button = Button {
+            if device.hasScreen {
+                model.run(on: device) { try await device.stopScreenShare() }
+            } else {
+                if opensWindow { model.showWindow(of: device.id) { openWindow(value: $0) } }
+                model.run(on: device) { try await device.startScreenShare() }
+            }
+        } label: {
+            ZStack {
+                Text("Start Sharing").hidden() // the widest state keeps the width
+                if device.hasScreen {
+                    Text("Stop Sharing")
+                } else if device.isStartingShare {
+                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Sharing") }
+                } else {
+                    Text("Start Sharing")
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, prominent ? 6 : 0)
+        }
+        .fixedSize()
+        // Android can start without control (the person taps Start); iPhone and iPad need fast touch.
+        .disabled(device.isStartingShare || (!device.hasScreen && device.family.isApple && !device.fastTouchReady))
+        .help(device.hasScreen ? "Stop sharing the screen"
+              : !device.family.isApple ? "Asks the phone to start sharing"
+              : device.fastTouchReady ? "Opens the sharing sheet on the device and taps Start Sharing" : "Needs fast touch (Settings, Control)")
+        if prominent { button.buttonStyle(.borderedProminent) } else { button }
+    }
+}
+
+/// "Available": devices nearby with the app open and not paired (like Bluetooth's list), each with Pair.
+struct AvailableDevicesList: View {
+    @Environment(MacModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("Available").font(.headline)
+                ProgressView().controlSize(.mini)
+            }
+            if model.availableUnpaired.isEmpty {
+                Text("Open \(AppName.inline()) on an iPhone or iPad nearby to see it here.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(model.availableUnpaired) { device in AvailableRow(device: device) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct AvailableRow: View {
+    @Environment(MacModel.self) private var model
+    let device: AvailableDevice
+
+    var body: some View {
+        let invite = model.invites[device.id]
+        HStack(spacing: 14) {
+            Image(systemName: device.family?.symbol ?? "ipad.and.iphone")
+                .font(.system(size: 24, weight: .thin))
+                .frame(width: 40)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.displayName(unpairedId: device.id, name: device.name, model: device.model)).font(.headline).lineLimit(1)
+                Text(detail(invite)).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            switch invite {
+            case .connecting:
+                ProgressView().controlSize(.small)
+                Button("Cancel") { model.cancelInvite(device.id) }
+            case .waiting(let number):
+                Text(ApprovalPairing.spaced(number)).font(.title3.monospacedDigit().weight(.semibold))
+                Button("Cancel") { model.cancelInvite(device.id) }
+            default:
+                Button("Pair") { model.invite(device) }.fixedSize()
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private func detail(_ invite: OutgoingInvite?) -> String {
+        switch invite {
+        case .connecting: "Asking \(device.name)"
+        case .waiting: "Make sure \(device.name) shows this number, then tap Allow on it."
+        case .failed(let message): message
+        case nil: "\(device.family?.name ?? "iPhone or iPad") Device"
+        }
+    }
+}
+
+/// The menu bar icon. It is always on screen, so it also opens the pairing window when a device asks to pair (no
+/// other view may be open then).
+struct MenuBarLabel: View {
+    @Environment(MacModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Image(systemName: "ipad.and.iphone")
+            .accessibilityLabel("Mirror Howl")
+            .onChange(of: model.incomingApproval?.id) { _, id in
+                guard id != nil else { return }
+                NSApp.activate()
+                openWindow(id: PairingView.windowID)
+            }
+            .onChange(of: model.windowRequest?.at) { _, _ in
+                guard let id = model.windowRequest?.deviceId else { return }
+                model.showWindow(of: id) { openWindow(value: $0) }
+            }
+    }
+}
+
+/// The menu bar menu: every paired device (Open), all devices, Pair New Device and Settings.
+struct MirrorHowlMenu: View {
+    @Environment(MacModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        ForEach(model.pairedDevices) { paired in
+            let device = model.device(paired.deviceId)
+            Button {
+                model.showWindow(of: paired.deviceId) { openWindow(value: $0) }
+            } label: {
+                Label("Open \(model.displayName(paired.deviceId)) (\(device.map(DeviceRow.status) ?? "Not connected"))",
+                      systemImage: model.family(of: paired.deviceId)?.symbol ?? "ipad.and.iphone")
+            }
+            .disabled(device?.isConnected != true)
+            if let device, device.isConnected {
+                // Menus show no spinner: "Sharing…" while it starts.
+                if device.hasScreen {
+                    Button("Stop Sharing") { model.run(on: device) { try await device.stopScreenShare() } }
+                } else if device.isStartingShare {
+                    Button("Sharing…") {}.disabled(true)
+                } else if !device.family.isApple || device.fastTouchReady {
+                    Button("Start Sharing") {
+                        model.showWindow(of: device.id) { openWindow(value: $0) }
+                        model.run(on: device) { try await device.startScreenShare() }
+                    }
+                }
+            }
+        }
+        if model.pairedDevices.isEmpty { Text("No paired devices") }
+        Divider()
+        Button("Show All Devices") { model.showList { openWindow(id: MainWindow.listWindowID) } }
+        Button("Pair New Device") { NSApp.activate(); openWindow(id: PairingView.windowID) }
+        Button("Settings…") { NSApp.activate(); openSettings() }
+        Divider()
+        Button("Quit Mirror Howl") { NSApp.terminate(nil) }
+    }
+}
