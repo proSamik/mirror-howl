@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 @Suite("Device frame")
 struct DeviceFrameTests {
