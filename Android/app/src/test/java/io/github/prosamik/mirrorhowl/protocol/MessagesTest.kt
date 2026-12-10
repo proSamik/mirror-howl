@@ -61,16 +61,21 @@ class MessagesTest {
     @Test
     fun deviceInfoHasEveryFieldTheMacReadsInSortedOrder() {
         val info = DeviceInfo(
-            appBundleId = "io.github.prosamik.mirrorhowl", deviceFamily = "android", deviceId = "6F1C", displayCornerRadius = 24.0,
+            appBundleId = "io.github.prosamik.mirrorhowl", cornerRadii = listOf(30.0, 30.0, 30.0, 30.0),
+            cutout = Cutout("M 0.5 0 L 0.52 0.01 Z", listOf(listOf(0.45, 0.0, 0.1, 0.03))), deviceFamily = "android", deviceId = "6F1C", displayCornerRadius = 24.0,
             model = "RMX3761", name = "realme", orientation = 1, scale = 2.0, screenHeightPixels = 1600, screenHeightPoints = 800.0,
             screenWidthPixels = 720, screenWidthPoints = 360.0, systemName = "Android", systemVersion = "15",
         )
         val s = WireJson.encodeToString(DeviceInfo.serializer(), info)
         val k = keys(s)
         assertEquals(k.sorted(), k)
-        assertEquals(listOf("appBundleId", "deviceFamily", "deviceId", "displayCornerRadius", "model", "name", "orientation", "scale",
+        assertEquals(listOf("appBundleId", "cornerRadii", "cutout", "deviceFamily", "deviceId", "displayCornerRadius", "model", "name", "orientation", "scale",
             "screenHeightPixels", "screenHeightPoints", "screenWidthPixels", "screenWidthPoints", "systemName", "systemVersion"), k)
         assertEquals("android", Json.parseToJsonElement(s).jsonObject["deviceFamily"].toString().trim('"'))
+        assertTrue(s.contains(""""cornerRadii":[30.0,30.0,30.0,30.0],"cutout":{"path":"M 0.5 0 L 0.52 0.01 Z","rects":[[0.45,0.0,0.1,0.03]]}"""))
+        // No cutout: the key is left out; a cutout without an outline (Android 10 and 11) has rects only.
+        assertFalse(WireJson.encodeToString(DeviceInfo.serializer(), info.copy(cutout = null)).contains("cutout"))
+        assertEquals("""{"rects":[[0.0,0.0,1.0,0.05]]}""", WireJson.encodeToString(Cutout.serializer(), Cutout(null, listOf(listOf(0.0, 0.0, 1.0, 0.05)))))
     }
 
     @Test
