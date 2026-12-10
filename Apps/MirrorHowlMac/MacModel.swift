@@ -1,16 +1,24 @@
 import AppKit
 import Foundation
+import Network
 import Observation
-import MirrorKit
+import MirrorHowlKit
 
 /// The Mac app's state: pairing, connected iPads and the MCP server.
 @MainActor
 @Observable
 final class MacModel {
     static let macName = Host.current().localizedName ?? "Mac"
+    /// A random id made once, in the pairing link and the Bonjour advert.
+    static let macId: String = {
+        if let id = UserDefaults.standard.string(forKey: "macId") { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: "macId")
+        return id
+    }()
 
     var listenerStatus = "Starting"
-    private(set) var pairing: PairingBook
+    var pairing: PairingBook
     var devices: [DeviceController] = []
     var selectedDeviceId: String?
     var showPairing = false
@@ -40,6 +48,14 @@ final class MacModel {
         }
     }
 
+    /// Settings, Devices, Appearance: every window follows it (the device frame and its toolbar stay black).
+    var appearance: AppAppearance = UserDefaults.standard.string(forKey: "appearance").flatMap(AppAppearance.init(rawValue:)) ?? .system {
+        didSet {
+            UserDefaults.standard.set(appearance.rawValue, forKey: "appearance")
+            appearance.apply()
+        }
+    }
+
     @ObservationIgnored private var server: MirrorServer?
     @ObservationIgnored private let udpVideo = UDPVideoServer()
     @ObservationIgnored private var peers: [UUID: PeerConnection] = [:]
@@ -47,19 +63,87 @@ final class MacModel {
     init() {
         let saved = UserDefaults.standard.data(forKey: "pairedDevices").flatMap { try? JSONDecoder().decode([PairedDevice].self, from: $0) } ?? []
         pairing = PairingBook(devices: saved)
+        refreshNames()
     }
 
-    // MARK: Windows (one per device, opened when it connects)
+    // MARK: Pairing by approval (ApprovalPairingHost.swift)
 
-    @ObservationIgnored private var windowCounts: [String: Int] = [:]
-    @ObservationIgnored private var requestedWindows: Set<String> = []
+    /// A device that picked this Mac and waits for the user's Allow.
+    var incomingApproval: IncomingApproval?
+    /// Devices open nearby and not paired (their `_mirrorhowl-dev._tcp` adverts).
+    var available: [AvailableDevice] = []
+    /// Invites this Mac sent, by device id.
+    var invites: [String: OutgoingInvite] = [:]
+    @ObservationIgnored var approvalGate = ApprovalGate()
+    @ObservationIgnored var availableEndpoints: [String: NWEndpoint] = [:]
+    @ObservationIgnored var inviteConnections: [String: FrameConnection] = [:]
+    @ObservationIgnored let availableBrowser = AvailableBrowser()
+
     @ObservationIgnored private var started = false
 
-    func windowOpened(_ id: String) { windowCounts[id, default: 0] += 1; requestedWindows.remove(id) }
-    func windowClosed(_ id: String) { windowCounts[id] = max(0, (windowCounts[id] ?? 1) - 1) }
-    func windowRequested(_ id: String) { requestedWindows.insert(id) }
-    /// A connected device with no window and none on the way.
-    func needsWindow(_ id: String) -> Bool { (windowCounts[id] ?? 0) == 0 && !requestedWindows.contains(id) }
+    // MARK: Device windows (opened only on Open; closing one keeps the device connected)
+
+    /// The device paired last and when (any way: code, QR, approval), so the pairing window can close; re-pairing a
+    /// known device does not change the device count.
+    private(set) var lastPaired: (name: String, at: Date)?
+    /// A device window to open, picked up by a view that can open windows (MenuBarLabel).
+    var windowRequest: (deviceId: String, at: Date)?
+    /// Devices just paired: their window opens when they first share the screen.
+    @ObservationIgnored var openWhenSharing: Set<String> = []
+
+    /// Called on every successful pairing.
+    func notePaired(_ device: PairedDevice) {
+        lastPaired = (device.name, Date())
+        openWhenSharing.insert(device.deviceId)
+    }
+
+    /// The device's screen arrived: open its window if it was just paired.
+    func sharingStarted(_ deviceId: String) {
+        guard openWhenSharing.remove(deviceId) != nil else { return }
+        windowRequest = (deviceId, Date())
+    }
+
+    /// Devices whose mirror window is open (the list says "Showing").
+    private(set) var shownDevices: Set<String> = []
+    @ObservationIgnored private var deviceWindows: [String: WeakWindow] = [:]
+
+    /// The device list window, if one is open (so "show the list" focuses it instead of opening another).
+    @ObservationIgnored weak var listWindow: NSWindow?
+
+    /// The device list in front: the open one, else a new one (`create` is SwiftUI's openWindow).
+    func showList(create: () -> Void) {
+        NSApp.activate()
+        guard let window = listWindow, window.isVisible || window.isMiniaturized else { create(); return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowAppeared(_ window: NSWindow, deviceId: String) {
+        deviceWindows[deviceId] = WeakWindow(window: window)
+        shownDevices.insert(deviceId)
+    }
+
+    func windowClosed(deviceId: String, window: NSWindow) {
+        guard deviceWindows[deviceId]?.window === window else { return }
+        deviceWindows[deviceId] = nil
+        shownDevices.remove(deviceId)
+    }
+
+    /// Open: the device's window in front of everything on the current Space, restored if minimized, created if it
+    /// was closed (`create` is SwiftUI's openWindow).
+    func showWindow(of deviceId: String, create: (String) -> Void) {
+        NSApp.activate()
+        guard let window = deviceWindows[deviceId]?.window, window.isVisible || window.isMiniaturized else {
+            create(deviceId)
+            return
+        }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        // Bring it to this Space only for this call; normally a window stays on its own Space.
+        let behavior = window.collectionBehavior
+        window.collectionBehavior.insert(.moveToActiveSpace)
+        window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { window.collectionBehavior = behavior }
+    }
 
     var selectedDevice: DeviceController? {
         devices.first { $0.id == selectedDeviceId } ?? devices.first
@@ -70,7 +154,7 @@ final class MacModel {
     func start() {
         guard !started else { return } // every window calls this
         started = true
-        let server = MirrorServer(serviceName: Self.macName)
+        let server = MirrorServer(serviceName: Self.macName, macId: Self.macId)
         server.onStateChange = { status in Task { @MainActor in self.listenerStatus = status } }
         server.onNewPeer = { [weak self] peer in
             peer.onFrame = { [weak self] peer, frame in self?.route(peer, frame) }
@@ -87,13 +171,15 @@ final class MacModel {
             self.server = server
         } catch {
             networkLog.error("listener: \(error.localizedDescription, privacy: .public)")
-            listenerStatus = "Devices can't find this Mac right now. Restart Device Mirroring."
+            listenerStatus = "Devices can't find this Mac right now. Restart Mirror Howl."
         }
+        appearance.apply()
         appLock.start()
         macCamera.start(model: self)
         mcp.onToolCall = { [weak self] tool in self?.noteAgentTool(tool) }
         mcp.start(hub: MacDeviceHub(model: self))
         loadReceived()
+        startBrowsingAvailable()
         #if DEBUG
         MainThreadWatchdog.shared.start()
         #endif
@@ -105,11 +191,34 @@ final class MacModel {
         guard let folder = try? MacFolders.received(),
               let urls = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
                                                                        options: [.skipsHiddenFiles]) else { return }
-        received = urls.compactMap { url in
+        let hidden = Set(UserDefaults.standard.stringArray(forKey: Self.hiddenRecentKey) ?? [])
+        received = urls.filter { !hidden.contains($0.path) }.compactMap { url in
             let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             return ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: Int64(v?.fileSize ?? 0),
                                     receivedAt: v?.contentModificationDate ?? .distantPast, from: "")
         }.sorted { $0.receivedAt > $1.receivedAt }
+    }
+
+    /// Paths taken off the Recent list (the files stay in the folder).
+    private static let hiddenRecentKey = "hiddenRecentFiles"
+
+    /// Takes files off the Recent list only; they stay in Downloads.
+    func removeFromRecent(_ files: [ReceivedFileInfo]) {
+        let paths = Set(files.map(\.path))
+        var hidden = UserDefaults.standard.stringArray(forKey: Self.hiddenRecentKey) ?? []
+        hidden.append(contentsOf: paths)
+        UserDefaults.standard.set(hidden, forKey: Self.hiddenRecentKey)
+        received.removeAll { paths.contains($0.path) }
+    }
+
+    /// Moves a received file to the Trash (the user confirmed) and off the list.
+    func trash(_ file: ReceivedFileInfo) {
+        do {
+            try FileManager.default.trashItem(at: URL(fileURLWithPath: file.path), resultingItemURL: nil)
+            received.removeAll { $0.path == file.path }
+        } catch {
+            toast = FriendlyError.text(for: error, device: "Mac", context: "move to Trash")
+        }
     }
 
     private func fileEvent(_ event: FileReceiver.Event, deviceId: String) {
@@ -130,6 +239,12 @@ final class MacModel {
     // MARK: Pairing
 
     var pairingCode: String? { pairing.code }
+
+    /// The QR code's link for the current code: this Mac's name, id, addresses and port (docs/protocol.md).
+    var pairLink: PairLink? {
+        guard let code = pairing.code else { return nil }
+        return PairLink(name: Self.macName, id: Self.macId, code: code, hosts: NetworkAddresses.localIPv4(), port: server?.port)
+    }
     var pairingExpiry: Date? { pairing.codeExpiry }
     var pairedDevices: [PairedDevice] { pairing.devices }
 
@@ -156,7 +271,8 @@ final class MacModel {
         }
     }
 
-    private func savePairing() {
+    func savePairing() {
+        refreshNames()
         if let data = try? JSONEncoder().encode(pairing.devices) { UserDefaults.standard.set(data, forKey: "pairedDevices") }
     }
 
@@ -173,6 +289,10 @@ final class MacModel {
                 guard let request = try? frame.decodeJSON(PairRequest.self) else { networkLog.error("bad pairRequest, closing"); peer.close(); return }
                 networkLog.info("pairRequest from \(request.deviceName, privacy: .public) at \(peer.remoteHost ?? "?", privacy: .public)")
                 Task { @MainActor in self.pair(request, from: peer) }
+            case .pairApprovalRequest:
+                guard let request = try? frame.decodeJSON(PairApprovalRequest.self) else { networkLog.error("bad pairApprovalRequest, closing"); peer.close(); return }
+                networkLog.info("pairApprovalRequest from \(request.deviceName, privacy: .public) at \(peer.remoteHost ?? "?", privacy: .public)")
+                Task { @MainActor in self.approvalRequested(request, from: peer) }
             default:
                 networkLog.info("ignored \(String(describing: frame.type), privacy: .public) before authentication")
             }
@@ -200,12 +320,24 @@ final class MacModel {
             if let status = try? frame.decodeJSON(ExtensionStatus.self), let id = peer.deviceId {
                 Task { @MainActor in self.device(id)?.extensionStatusChanged(status) }
             }
+        case .confirmBroadcastSheet:
+            if let id = peer.deviceId { Task { @MainActor in self.device(id)?.confirmSheetOpenedByApp() } }
+        case .controlResult, .uiTree:
+            if let id = peer.deviceId { Task { @MainActor in self.device(id)?.android.handle(frame) } }
+        case .controlState:
+            if let state = try? frame.decodeJSON(AndroidControlState.self), let id = peer.deviceId {
+                Task { @MainActor in self.device(id)?.controlStateChanged(state) }
+            }
+        case .broadcastSheetShown:
+            if let sheet = try? frame.decodeJSON(SheetFrame.self), let id = peer.deviceId {
+                Task { @MainActor in self.device(id)?.sheetShown(sheet) }
+            }
         case .appState:
             if let state = try? frame.decodeJSON(AppState.self), let id = peer.deviceId {
                 Task { @MainActor in self.device(id)?.appStateChanged(state) }
             }
         case .fileBegin, .fileChunk, .fileEnd, .fileCancel:
-            guard peer.role == .app, let id = peer.deviceId else { return }
+            guard peer.role == .app || peer.role == .share, let id = peer.deviceId else { return }
             if peer.fileReceiver == nil, let folder = try? MacFolders.received() {
                 peer.setFileReceiver(FileReceiver(directory: folder))
             }
@@ -240,27 +372,34 @@ final class MacModel {
         }
         guard let paired = pairing.authenticate(hello) else {
             networkLog.error("rejected hello from \(hello.deviceName, privacy: .public): unknown device or token")
-            peer.sendAndClose(.json(.authResult, AuthResult(ok: false, error: "This Mac does not know this device any more. Forget the Mac in Device Mirroring on the device and pair again.")))
+            peer.sendAndClose(.json(.authResult, AuthResult(ok: false, error: "This Mac does not know this device any more. Forget the Mac in Mirror Howl on the device and pair again.")))
             return
         }
         attach(peer, deviceId: paired.deviceId, name: hello.deviceName, role: hello.role)
-        peer.send(.json(.authResult, AuthResult(ok: true, macName: Self.macName, connection: connectionMode)))
-        offerUDP(peer, token: paired.token, deviceId: paired.deviceId, role: hello.role)
+        peer.send(.json(.authResult, AuthResult(ok: true, macName: Self.macName, connection: connectionMode, features: MirrorProtocol.features)))
+        // The share extension only sends files: no video, so no UDP.
+        if hello.role != .share { offerUDP(peer, token: paired.token, deviceId: paired.deviceId, role: hello.role) }
     }
 
     private func pair(_ request: PairRequest, from peer: PeerConnection) {
         switch pairing.pair(request) {
         case .paired(let device):
-            networkLog.info("paired \(device.name, privacy: .public)")
-            savePairing()
-            showPairing = false
-            attach(peer, deviceId: device.deviceId, name: device.name, role: .app)
-            peer.send(.json(.pairResult, PairResult(ok: true, token: device.token, macName: Self.macName)))
-            offerUDP(peer, token: device.token, deviceId: device.deviceId, role: .app)
+            completePairing(device, over: peer)
         case .rejected(let reason):
             networkLog.error("pairing rejected for \(request.deviceName, privacy: .public): \(reason, privacy: .public)")
             peer.sendAndClose(.json(.pairResult, PairResult(ok: false, error: reason)))
         }
+    }
+
+    /// A device is now paired (typed code or approval) on this connection: it is trusted and stays open as the app's.
+    func completePairing(_ device: PairedDevice, over peer: PeerConnection) {
+        networkLog.info("paired \(device.name, privacy: .public)")
+        savePairing()
+        notePaired(device)
+        showPairing = false
+        attach(peer, deviceId: device.deviceId, name: device.name, role: .app)
+        peer.send(.json(.pairResult, PairResult(ok: true, token: device.token, macName: Self.macName, features: MirrorProtocol.features)))
+        offerUDP(peer, token: device.token, deviceId: device.deviceId, role: .app)
     }
 
     private func attach(_ peer: PeerConnection, deviceId: String, name: String, role: PeerRole) {
@@ -277,6 +416,9 @@ final class MacModel {
         if selectedDeviceId == nil { selectedDeviceId = deviceId }
         peer.authenticate(deviceId: deviceId, role: role, screen: controller.screenDecoder, camera: controller.cameraDecoder)
         controller.reofferUDP = { [weak self] peer in self?.reofferUDP(peer) }
+        controller.onSharingStarted = { [weak self] in self?.sharingStarted(deviceId) }
+        controller.onIdentityChange = { [weak self] in self?.refreshNames() }
+        refreshNames()
         controller.attach(peer, role: role)
     }
 
@@ -295,12 +437,59 @@ final class MacModel {
 
     private func peerClosed(_ peer: PeerConnection) {
         udpVideo.remove(peer: peer)
+        if incomingApproval?.peer === peer { incomingApproval = nil } // the device gave up waiting
         peers.removeValue(forKey: peer.id)
         guard let id = peer.deviceId, let controller = device(id) else { return }
         controller.detach(peer)
     }
 
     func device(_ id: String) -> DeviceController? { devices.first { $0.id == id } }
+
+    /// iPhone or iPad: from the connected device, else as remembered from its last connection (nil if never seen).
+    func family(of id: String) -> DeviceFamily? {
+        if let info = device(id)?.info { return info.family }
+        return UserDefaults.standard.string(forKey: Self.familyKey(id)).flatMap(DeviceFamily.init(rawValue:))
+    }
+
+    /// Where a device's family is remembered (set when it connects, or from its advert when it pairs).
+    static func familyKey(_ id: String) -> String { "deviceFamily.\(id)" }
+    static func modelKey(_ id: String) -> String { "deviceModel.\(id)" }
+    static func customNameKey(_ id: String) -> String { "customName.\(id)" }
+
+    // MARK: Names people see
+
+    /// Display name per paired device: same names told apart by model, else by a piece of the id (DeviceNames).
+    private(set) var displayNames: [String: String] = [:]
+
+    func displayName(_ id: String) -> String {
+        displayNames[id] ?? device(id)?.reportedName ?? pairing.devices.first { $0.deviceId == id }?.name ?? "Device"
+    }
+
+    private func nameEntry(id: String, name: String, model: String? = nil) -> DeviceNames.Entry {
+        DeviceNames.Entry(id: id, name: device(id)?.reportedName ?? name,
+                          model: model ?? device(id)?.info?.model ?? UserDefaults.standard.string(forKey: Self.modelKey(id)) ?? "",
+                          custom: UserDefaults.standard.string(forKey: Self.customNameKey(id)))
+    }
+
+    /// Recomputes every display name (a device connected, changed its name, was renamed, paired or forgotten).
+    func refreshNames() {
+        displayNames = DeviceNames.display(pairing.devices.map { nameEntry(id: $0.deviceId, name: $0.name) })
+        for d in devices { d.name = displayNames[d.id] ?? d.reportedName }
+    }
+
+    /// Rename on the Mac (empty: the device's own name again). Used everywhere, MCP included.
+    func rename(_ id: String, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(trimmed.isEmpty ? nil : trimmed, forKey: Self.customNameKey(id))
+        refreshNames()
+    }
+
+    /// A device not paired yet (Available, an approval prompt), told apart from the paired ones.
+    func displayName(unpairedId id: String, name: String, model: String) -> String {
+        let entries = pairing.devices.filter { $0.deviceId != id }.map { nameEntry(id: $0.deviceId, name: $0.name) }
+            + [DeviceNames.Entry(id: id, name: name, model: model)]
+        return DeviceNames.display(entries)[id] ?? name
+    }
 
     // MARK: For agents
 
@@ -393,5 +582,25 @@ struct MacDeviceHub: DeviceHub {
 
     func receivedFiles() async -> [ReceivedFileInfo] {
         await model.received
+    }
+}
+
+/// A window known by device id without keeping it alive.
+struct WeakWindow {
+    weak var window: NSWindow?
+}
+
+/// System, Light or Dark for the app's windows.
+enum AppAppearance: String, CaseIterable {
+    case system, light, dark
+
+    var title: String { rawValue.capitalized }
+
+    @MainActor func apply() {
+        switch self {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
     }
 }
