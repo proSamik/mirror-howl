@@ -17,8 +17,6 @@ public enum MirrorProtocol {
     public static let maxFrameLength = 8 * 1024 * 1024
     /// Default port of the MCP server inside the Mac app (bound to 127.0.0.1).
     public static let defaultMCPPort: UInt16 = 48300
-    /// Port WebDriverAgent listens on, on the iPad.
-    public static let agentBridgePort = 8100
     /// Largest file that can be sent either way.
     public static let maxFileSize: Int64 = 2 * 1024 * 1024 * 1024
     /// File data is sent in chunks of this size.
@@ -79,6 +77,11 @@ public enum MessageType: UInt8, Sendable, CaseIterable {
     /// Broadcast extension → Mac, JSON `ExtensionStatus`: paused or resumed by ReplayKit (the device locked), and its
     /// memory every 5 s (the extension is killed near 50 MB).
     case extensionStatus = 0x4B
+    /// Mac → device app, no payload: open the broadcast picker (the system's Start Sharing sheet). The app must be in
+    /// front; the Mac brings it there first.
+    case openBroadcastPicker = 0x4C
+    /// Device app → Mac, JSON `AppState`: the app came to the front or left it.
+    case appState = 0x4D
     /// Either way, JSON `FileBegin`: a file is coming.
     case fileBegin = 0x50
     /// Either way, binary: u32 transfer id, then file bytes.
@@ -249,6 +252,13 @@ public enum ConnectionMode: String, Codable, Sendable, CaseIterable {
     public var title: String { self == .direct ? "Direct (recommended)" : "Router" }
 }
 
+/// Whether the device app is in front (not in the background; a system sheet or alert over it still counts), so the
+/// Mac knows whether to go back to another app after it brought this one forward.
+public struct AppState: Codable, Sendable, Equatable {
+    public var inFront: Bool
+    public init(inFront: Bool) { self.inFront = inFront }
+}
+
 public struct ExtensionStatus: Codable, Sendable, Equatable {
     public var paused: Bool?
     public var memoryMB: Int?
@@ -301,9 +311,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
     public var screenHeightPixels: Int
     public var scale: Double
     public var orientation: DeviceOrientation
-    /// The iPad's IPv4 address on Wi-Fi, where the Agent Bridge (WebDriverAgent) listens on port 8100.
-    public var wifiAddress: String?
-    /// Bundle id of the iPad app, so the Mac can bring it to the front through the Agent Bridge.
+    /// Bundle id of the device app, so the Mac can bring it to the front.
     public var appBundleId: String?
     /// iphone or ipad. Older apps do not send it; use `family` to read it.
     public var deviceFamily: DeviceFamily?
@@ -315,7 +323,7 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
 
     public init(deviceId: String, name: String, model: String, systemName: String, systemVersion: String,
                 screenWidthPoints: Double, screenHeightPoints: Double, screenWidthPixels: Int, screenHeightPixels: Int,
-                scale: Double, orientation: DeviceOrientation, wifiAddress: String? = nil, appBundleId: String? = nil,
+                scale: Double, orientation: DeviceOrientation, appBundleId: String? = nil,
                 deviceFamily: DeviceFamily? = nil, displayCornerRadius: Double? = nil) {
         self.deviceId = deviceId
         self.name = name
@@ -328,7 +336,6 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
         self.screenHeightPixels = screenHeightPixels
         self.scale = scale
         self.orientation = orientation
-        self.wifiAddress = wifiAddress
         self.appBundleId = appBundleId
         self.deviceFamily = deviceFamily
         self.displayCornerRadius = displayCornerRadius
