@@ -11,8 +11,16 @@ import kotlinx.coroutines.flow.update
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 
-/** A Mac found on the local network; the address is known once its service is resolved. */
-data class DiscoveredMac(val name: String, val address: InetSocketAddress? = null)
+/**
+ * A Mac found on the local network; the address and id (TXT `id`, also in its pairing link) are known once its service
+ * is resolved. [extra] are more addresses to try, from a pairing link or typed in.
+ */
+data class DiscoveredMac(
+    val name: String,
+    val address: InetSocketAddress? = null,
+    val id: String? = null,
+    val extra: List<InetSocketAddress> = emptyList(),
+)
 
 /**
  * Finds Macs advertising `_devmirror._tcp` with NSD (mDNS). Each found service is resolved for its address; NSD
@@ -61,6 +69,10 @@ class MacFinder(context: Context) {
 
     fun addressOf(name: String): InetSocketAddress? = _macs.value.firstOrNull { it.name == name }?.address
 
+    /** The Mac with this id (a pairing link's), else the one with this name. */
+    fun find(id: String, name: String): DiscoveredMac? =
+        _macs.value.firstOrNull { id.isNotEmpty() && it.id == id } ?: _macs.value.firstOrNull { it.name == name }
+
     @Synchronized
     private fun enqueue(info: NsdServiceInfo) {
         toResolve.addLast(info)
@@ -80,9 +92,10 @@ class MacFinder(context: Context) {
 
             override fun onServiceResolved(resolved: NsdServiceInfo) {
                 val host = preferredHost(resolved)
+                val id = resolved.attributes["id"]?.decodeToString()
                 if (host != null) {
                     val address = InetSocketAddress(host, resolved.port)
-                    _macs.update { list -> list.map { if (it.name == resolved.serviceName) it.copy(address = address) else it } }
+                    _macs.update { list -> list.map { if (it.name == resolved.serviceName) it.copy(address = address, id = id) else it } }
                 }
                 resolveNext()
             }
