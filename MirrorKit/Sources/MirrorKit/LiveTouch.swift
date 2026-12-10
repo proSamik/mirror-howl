@@ -91,7 +91,7 @@ public struct MouseTouchTracker: Sendable {
     }
 }
 
-/// Mac scrolling to a touch drag (pymobiledevice3 has no HID scroll without a media session).
+/// Mac scrolling to a touch drag (fast touch has no HID scroll: the universal HID service needs a media session).
 /// Trackpad: the finger goes down at the pointer when the two-finger scroll begins, follows the accumulated deltas,
 /// and lifts when the fingers do; momentum events are ignored (the device makes its own from the lift-off speed), so a
 /// flick pages a carousel. Mouse wheels (line deltas): about 40 points a line, lifted after a short pause.
@@ -172,7 +172,7 @@ public struct ScrollTouchSynth: Sendable {
     }
 }
 
-/// Moves held back while the helper is busy: only the newest position of a touch matters, the rest of the order stays.
+/// Moves held back while fast touch is busy: only the newest position of a touch matters, the rest of the order stays.
 public enum TouchQueue {
     public static func coalesce(_ events: [LiveTouchEvent]) -> [LiveTouchEvent] {
         var out: [LiveTouchEvent] = []
@@ -183,7 +183,8 @@ public enum TouchQueue {
     }
 }
 
-/// Live touch events to the helper's JSON lines, positions in the panel's native 0...1 space.
+/// Live touch events as fast touch requests (the Mac app's CoreDeviceHID.stream), positions in the panel's native
+/// 0...1 space.
 public enum LiveTouchWire {
     public static func body(_ e: LiveTouchEvent, touch: Int, size: CGSizeValue, orientation: InterfaceOrientation) -> [String: JSONValue]? {
         func pos(_ x: Double, _ y: Double) -> (Double, Double) {
