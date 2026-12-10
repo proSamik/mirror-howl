@@ -143,9 +143,11 @@ public struct ScreenShareAutomation: Sendable {
             try? await Task.sleep(for: quickRetryInterval)
             if await isStreaming() { break }
             guard clock.now - lastTap >= quickTapSettle else { continue }
+            // A read takes about 1 s on an iPhone before the broadcast runs (a CoreDevice screenshot and text
+            // recognition): one that started inside the window still counts.
             let items = (try? await readScreen()) ?? []
             if Self.sheetButton(Self.stopLabels, in: items) != nil { break }
-            guard Self.sheetButton(Self.startLabels, in: items) != nil, clock.now < until, !(await isStreaming()) else { continue }
+            guard Self.sheetButton(Self.startLabels, in: items) != nil, !(await isStreaming()) else { continue }
             try? await control.tap(x: point.x, y: point.y)
             lastTap = clock.now
             retaps += 1
