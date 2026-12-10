@@ -3,14 +3,14 @@ import CoreGraphics
 /// Maps between the Mac mirror view and the iPad's screen.
 ///
 /// The mirrored picture is drawn "aspect fit" inside the view (letterboxed). A point in the view becomes a
-/// position in the picture (0...1 on each axis), then a point in the iPad's coordinate space, which is what
-/// WebDriverAgent expects (points, origin top left, in the current orientation).
+/// position in the picture (0...1 on each axis), then a point in the device's coordinate space, which is what
+/// input uses (points, origin top left, in the current orientation).
 public struct CoordinateMapper: Sendable, Equatable {
     /// Size of the view the picture is drawn into (any unit, origin top left).
     public var viewSize: CGSize
     /// Size of the upright picture (after applying the orientation), in pixels or any unit with the right aspect.
     public var contentSize: CGSize
-    /// Size of the iPad screen in points, in the current orientation (WebDriverAgent window size).
+    /// Size of the device screen in points, in the current orientation.
     public var deviceSize: CGSize
 
     public init(viewSize: CGSize, contentSize: CGSize, deviceSize: CGSize) {
