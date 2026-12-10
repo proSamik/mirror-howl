@@ -88,6 +88,10 @@ data class ExtensionStatus(val memoryMB: Int? = null, val paused: Boolean? = nul
 @Serializable
 data class DeviceInfo(
     val appBundleId: String? = null,
+    /** Corner radii in dp, [topLeft, topRight, bottomRight, bottomLeft] of the upright screen (docs/android.md). */
+    val cornerRadii: List<Double>? = null,
+    /** The notch or punch hole of the upright screen; absent when there is none. */
+    val cutout: Cutout? = null,
     /** "android" (docs/android.md). */
     val deviceFamily: String,
     val deviceId: String,
@@ -103,6 +107,10 @@ data class DeviceInfo(
     val systemName: String,
     val systemVersion: String,
 )
+
+/** A display cutout, as fractions 0 to 1 of the upright screen: [x, y, w, h] rectangles, and its outline (API 31+). */
+@Serializable
+data class Cutout(val path: String? = null, val rects: List<List<Double>>)
 
 @Serializable
 data class UdpOffer(val port: Int, val salt: String, val sessionId: Long)
