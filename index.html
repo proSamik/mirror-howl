@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mirror Howl: mirror and control your iPhone or iPad from your Mac</title>
+<meta name="description" content="Mirror Howl mirrors your iPhone or iPad to your Mac over a direct peer-to-peer Wi-Fi link. Control it with the mouse and keyboard, use its camera as a Mac webcam, and let AI agents use it through a built-in MCP server. Open source, AGPL-3.0.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d0f14" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" href="assets/icon.png">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<meta property="og:title" content="Mirror Howl">
+<meta property="og:description" content="Mirror and control your iPhone or iPad from your Mac over a direct peer-to-peer Wi-Fi link. Open source.">
+<meta property="og:image" content="https://prosamik.github.io/mirror-howl/assets/icon.png">
+<meta property="og:url" content="https://prosamik.github.io/mirror-howl/">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/icon.png" alt="" width="32" height="32">Mirror Howl</a>
+    <nav aria-label="Sections">
+      <ul>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#screenshots">Screenshots</a></li>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#setup">Run it yourself</a></li>
+        <li><a href="#privacy">Privacy</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top" aria-labelledby="title">
+    <div class="wrap">
+      <img class="icon" src="assets/icon.png" alt="Mirror Howl app icon: a silver wolf howling on a dark background" width="128" height="128">
+      <h1 id="title">Mirror Howl</h1>
+      <p class="pitch">Mirror your iPhone or iPad on your Mac over a direct Wi-Fi link, like AirDrop. Control it with the mouse and keyboard, use its camera as a webcam, and let AI agents use it too.</p>
+      <div class="buttons">
+        <a class="btn primary" href="https://github.com/proSamik/mirror-howl">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+          View on GitHub</a>
+        <a class="btn" href="https://github.com/proSamik/mirror-howl/releases">Releases</a>
+        <a class="btn" href="https://github.com/sponsors/prosamik">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14.25.345 6.595a4.25 4.25 0 0 1 6.01-6.01L8 2.23l1.645-1.645a4.25 4.25 0 0 1 6.01 6.01z"/></svg>
+          Sponsor</a>
+      </div>
+      <p class="note">For iPhone and iPad with iOS or iPadOS 26 or later, and a Mac with macOS 26 or later. Free and open source. Not on the App Store: you build it with Xcode. Android is in progress.</p>
+    </div>
+  </section>
+
+  <section class="alt" id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <h2 id="features-title">What it does</h2>
+      <p class="lead">One Mac app and one app on each iPhone or iPad. Several devices can be connected at once.</p>
+      <ul class="cards">
+        <li class="card">
+          <h3>Live mirror</h3>
+          <p>Each device gets its own window, shaped like the device, at real size. The window turns when the device turns.</p>
+        </li>
+        <li class="card">
+          <h3>Control from the Mac</h3>
+          <p>Click to tap, drag to swipe, hold to long press, and type on the Mac keyboard. With fast touch a tap arrives in about 30 ms.</p>
+        </li>
+        <li class="card">
+          <h3>Starts by itself</h3>
+          <p>The Mac can start the screen broadcast on its own when the device app connects.</p>
+        </li>
+        <li class="card">
+          <h3>Camera with full control</h3>
+          <p>Front, wide, ultra wide and telephoto. Zoom, Cinematic blur, Center Stage, manual ISO, shutter, focus and white balance.</p>
+        </li>
+        <li class="card">
+          <h3>Mac webcam</h3>
+          <p>Pick "Mirror Howl Camera" in FaceTime, Zoom, OBS, browsers and other apps, at 720p or 1080p.</p>
+        </li>
+        <li class="card">
+          <h3>Files and clipboard</h3>
+          <p>Drop files on a device window to send them. Send files and photos back. Share the clipboard both ways. Screenshots land in your Mac's screenshot folder.</p>
+        </li>
+        <li class="card">
+          <h3>AI agents</h3>
+          <p>A built-in MCP server lets agents take screenshots, read the text on screen, tap, swipe, type, open apps and send files.</p>
+        </li>
+        <li class="card">
+          <h3>Local only</h3>
+          <p>No cloud service, no account and no analytics. Only devices you pair are accepted.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="screenshots" aria-labelledby="shots-title">
+    <div class="wrap">
+      <h2 id="shots-title">Screenshots</h2>
+      <p class="lead">Move the pointer to the top of a window for the toolbar: Home, App Switcher, Spotlight, Rotate, Screenshot and the Screen or Camera switch.</p>
+      <div class="shots">
+        <figure>
+          <div class="frame"><img src="assets/mac-ipad-window.png" width="1400" height="977" loading="lazy" alt="The iPad mirrored on the Mac in a window shaped like the iPad, with rounded screen corners and a slim black bezel"></div>
+          <figcaption>An iPad mirrored on the Mac, in a window shaped like the iPad.</figcaption>
+        </figure>
+        <figure>
+          <div class="frame"><img src="assets/mac-ipad-portrait.png" width="900" height="1331" loading="lazy" alt="The iPad in portrait on the Mac with the toolbar shown: Home, App Switcher, Spotlight, Rotate, Screenshot, Screen or Camera, and more"></div>
+          <figcaption>The iPad in portrait, with the toolbar shown.</figcaption>
+        </figure>
+        <figure>
+          <div class="frame"><img src="assets/mac-iphone-window.png" width="718" height="1521" loading="lazy" alt="The iPhone mirrored on the Mac in a window shaped like the iPhone, with the Dynamic Island and a slim black bezel"></div>
+          <figcaption>An iPhone mirrored on the Mac, with its Dynamic Island.</figcaption>
+        </figure>
+        <figure>
+          <div class="frame"><img src="assets/iphone-app.png" width="718" height="1521" loading="lazy" alt="The Mirror Howl app on iPhone showing the paired Mac, the Share Screen button, the camera and files"></div>
+          <figcaption>The device app on iPhone, still under its old name here.</figcaption>
+        </figure>
+        <figure>
+          <div class="frame"><img src="assets/mac-settings-devices.png" width="1127" height="1144" loading="lazy" alt="Mac Settings, Devices: a paired iPad and iPhone, connection set to Direct (peer-to-peer), and start sharing automatically turned on"></div>
+          <figcaption>Mac Settings, Devices: paired devices and the Direct connection.</figcaption>
+        </figure>
+        <figure>
+          <div class="frame"><img src="assets/mac-settings-control.png" width="1264" height="1280" loading="lazy" alt="Mac Settings, Control: fast touch is ready for the iPad"></div>
+          <figcaption>Mac Settings, Control: fast touch is ready.</figcaption>
+        </figure>
+        <figure>
+          <div class="frame"><img src="assets/ipad-app.png" width="1400" height="977" loading="lazy" alt="The Mirror Howl app on iPad showing the paired Mac, the Share Screen button, the camera and files"></div>
+          <figcaption>The device app on iPad, still under its old name here.</figcaption>
+        </figure>
+        <figure>
+          <div class="frame"><img src="assets/mac-pair.png" width="1010" height="732" loading="lazy" alt="Pair New Device on the Mac: open Mirror Howl on the device, pick this Mac and enter the 6-digit code"></div>
+          <figcaption>Pairing: the Mac shows a 6-digit code to enter on the device.</figcaption>
+        </figure>
+      </div>
+      <p class="fineprint">Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16 and a MacBook Air. Personal names are blurred. Some were taken before the rename and still show the old name, Device Mirroring.</p>
+    </div>
+  </section>
+
+  <section class="alt" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <h2 id="how-title">How it works</h2>
+      <p class="lead">The device finds the Mac on your network, pairs once with a 6-digit code, and then sends its screen over a direct peer-to-peer Wi-Fi link. The diagrams were drawn when the project was called Device Mirroring, so they still use that name. Click or tap a diagram to open it at full size.</p>
+
+      <figure class="diagram">
+        <a href="assets/architecture.png"><img src="assets/architecture.png" width="2400" height="824" loading="lazy" alt="Architecture diagram. On the iPhone or iPad: the device app, the broadcast extension, the Agent Bridge and the CoreDevice HID service. On the Mac: the connection server, the UDP video receiver, hardware decode, one window per device, the input router, fast touch, the MCP server and the camera extension. Other apps on the Mac: FaceTime, Zoom, OBS and browsers use the camera; AI agents use the MCP server."></a>
+        <figcaption>The parts on the device, on the Mac, and the other Mac apps that use them.</figcaption>
+      </figure>
+
+      <ol class="steps">
+        <li><strong>The device app</strong> finds the Mac with Bonjour, pairs with a 6-digit code, starts and stops sharing, streams the camera on request, and sends and receives files.</li>
+        <li><strong>The broadcast extension</strong> encodes every screen frame in hardware (HEVC, or H.264 when HEVC can't start) and sends it straight to the Mac.</li>
+        <li><strong>The direct link.</strong> The device talks to the Mac over peer-to-peer Wi-Fi (AWDL, the link AirDrop uses), not through your router. Video goes over UDP in signed datagrams. TCP carries control and is the fallback.</li>
+        <li><strong>The Mac app</strong> decodes the video in hardware, shows the newest frame at once, and runs the MCP server on <code>127.0.0.1:48300</code>.</li>
+        <li><strong>Fast touch</strong> sends touches, buttons and keys through iOS 27's CoreDevice HID service, over the tunnel macOS already keeps to paired devices.</li>
+        <li><strong>The camera extension</strong> inside the Mac app makes the device camera show up as a webcam.</li>
+      </ol>
+
+      <h3>Direct link vs router</h3>
+      <p>Most screen sharing tools go through your Wi-Fi router, so every frame crosses the air twice and waits in the router's queue. Mirror Howl uses one direct hop. Measured on the same devices and network, 40 seconds of non-stop swiping, glass to glass:</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Device</th><th scope="col">Direct, typical (p50)</th><th scope="col">Direct, worst 5% (p95)</th><th scope="col">Router, typical (p50)</th><th scope="col">Router, worst 5% (p95)</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">iPad Pro 11-inch (M4)</th><td class="num good">17 ms</td><td class="num good">26 ms</td><td class="num">24 ms</td><td class="num">98 ms</td></tr>
+            <tr><th scope="row">iPhone 16</th><td class="num good">21 ms</td><td class="num good">34 ms</td><td class="num">34 ms</td><td class="num">110 ms</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="fineprint">Lower is better. p50 is the typical frame, p95 is the worst 5% of frames.</p>
+      <p>Through the router the typical delay is about 1.5 times higher and the worst frames are about 4 times later. That shows up as stutter while scrolling. The router is still used as a fallback when the direct link is not ready within 3 seconds.</p>
+
+      <figure class="diagram">
+        <a href="assets/network-paths.png"><img src="assets/network-paths.png" width="2400" height="1402" loading="lazy" alt="Diagram comparing the two network paths: one hop from the device to the Mac over peer-to-peer Wi-Fi, or two hops through the Wi-Fi router with its queue"></a>
+        <figcaption>One direct hop, or two hops through the router.</figcaption>
+      </figure>
+
+      <h3>The video path</h3>
+      <p>Each frame goes from ReplayKit to the hardware encoder, is split into signed datagrams and crosses the direct link. The Mac checks each signature, decodes in hardware and shows the newest frame. Lost data gets a fresh keyframe, and the bit rate follows the loss the Mac reports every second.</p>
+      <figure class="diagram">
+        <a href="assets/video-path.png"><img src="assets/video-path.png" width="2400" height="888" loading="lazy" alt="Video path diagram: ReplayKit, hardware encoder, signed UDP datagrams over AWDL, the Mac's receiver, hardware decode, newest frame shown"></a>
+        <figcaption>From the device screen to the Mac window.</figcaption>
+      </figure>
+
+      <h3>The control path</h3>
+      <p>Clicks and keys in a window, and the tools an agent calls, go to one input router per device. Touches, buttons and typing go through fast touch. Apps, screenshots, the clipboard, the lock state and rotation use other CoreDevice services on the same tunnel. Agents read the screen with text recognition on the newest picture.</p>
+      <figure class="diagram">
+        <a href="assets/control-path.png"><img src="assets/control-path.png" width="2400" height="916" loading="lazy" alt="Control path diagram: you and AI agents send input to the input router, which uses fast touch first and the Agent Bridge otherwise"></a>
+        <figcaption>How your clicks and an agent's tool calls reach the device.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="setup" aria-labelledby="setup-title">
+    <div class="wrap">
+      <h2 id="setup-title">Run it yourself</h2>
+      <p class="lead">Mirror Howl is not on the App Store. You build both apps with Xcode and sign them with your own team.</p>
+
+      <h3>What you need</h3>
+      <ul class="req">
+        <li>A Mac with macOS 26 or later and Xcode 26 or later.</li>
+        <li>An iPhone or iPad with iOS or iPadOS 26 or later. Fast touch, typing and the agent tools need iOS or iPadOS 27 with Developer Mode.</li>
+        <li>An Apple ID signed in to Xcode. A free Personal Team works, but apps it signs stop working after 7 days. Rebuild to renew them.</li>
+        <li>Wi-Fi on for both, on the same network. Pairing and fast touch use it.</li>
+        <li><a href="https://github.com/yonaskolb/XcodeGen">XcodeGen</a> to generate the Xcode project.</li>
+      </ul>
+
+      <h3>1. Get the code and generate the project</h3>
+      <div class="code"><pre><code>git clone https://github.com/proSamik/mirror-howl.git
+cd mirror-howl
+brew install xcodegen          # if you do not have it
+cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig</code></pre></div>
+      <p>Edit <code>Config/Signing.local.xcconfig</code>. Set <code>DEVELOPMENT_TEAM</code> to your Team ID and <code>BUNDLE_ID_PREFIX</code> to your own prefix, for example <code>com.yourname</code>. Git ignores this file. Then:</p>
+      <div class="code"><pre><code>xcodegen generate
+open DeviceMirroring.xcodeproj</code></pre></div>
+
+      <h3>2. Build the Mac app</h3>
+      <p>Pick the <strong>MirrorMac</strong> scheme and <strong>My Mac</strong>, then Run. Allow Local Network access when macOS asks.</p>
+
+      <h3>3. Build the device app</h3>
+      <p>On the iPhone or iPad, turn on Developer Mode (Settings, Privacy &amp; Security, Developer Mode) and connect it to the Mac by cable once. Pick the <strong>MirrorPad</strong> scheme and your device, then Run. With a free account, trust yourself on the device in Settings, General, VPN &amp; Device Management.</p>
+
+      <h3>4. Pair</h3>
+      <p>The Mac shows a 6-digit code. On the device, open Mirror Howl, allow Local Network access, pick your Mac and enter the code. You pair once per device. After that it connects by itself when the app is open.</p>
+
+      <h3>5. Share the screen</h3>
+      <p>The Mac can start sharing by itself when the device app connects (Settings, Devices, Start sharing automatically). Or tap <strong>Start Sharing</strong> in the device app. Fast touch needs nothing extra: the Mac app starts it for each device on iOS or iPadOS 27 with Developer Mode.</p>
+
+      <h3>6. Use the device as a Mac camera (optional)</h3>
+      <p>Move Mirror Howl to the Applications folder. In Settings, Mac Camera, click <strong>Install Camera Extension</strong> and approve it in System Settings. Then pick "Mirror Howl Camera" in any app. Installing it needs a paid developer account.</p>
+
+      <h3>7. Connect an AI agent (optional)</h3>
+      <p>Settings, Agent, in the Mac app has a ready-to-paste command with your token. For Claude Code it looks like this:</p>
+      <div class="code"><pre><code>claude mcp add --transport http device-mirroring http://127.0.0.1:48300/mcp --header "Authorization: Bearer &lt;token&gt;"</code></pre></div>
+      <p>For MCP clients that only speak stdio, there is a small proxy with no dependencies (Node 18 or later):</p>
+      <div class="code"><pre><code>claude mcp add device-mirroring -e DEVICE_MIRRORING_TOKEN=&lt;token&gt; -- node /path/to/mirror-howl/mcp/device-mirroring-mcp.mjs</code></pre></div>
+
+      <h3>Android (in progress)</h3>
+      <p>The Android app is still being built. It needs Android 10 or later, and you build it without Android Studio, using JDK 21 and the Android SDK command-line tools. The script builds the app and installs it with adb:</p>
+      <div class="code"><pre><code>scripts/install-android.sh                 # debug build, pick a device, install, launch
+scripts/install-android.sh --release       # self-signed release build
+scripts/install-android.sh --device ID     # use this adb device
+scripts/install-android.sh --build-only    # build the APK only</code></pre></div>
+      <p>See <a href="https://github.com/proSamik/mirror-howl/blob/main/Android/README.md">Android/README.md</a> for the full steps.</p>
+
+      <div class="callout">
+        <p>The full guide, with debugging tips and command-line builds and tests, is in the <a href="https://github.com/proSamik/mirror-howl#setup">README</a>. The MCP tools are listed in <a href="https://github.com/proSamik/mirror-howl/blob/main/docs/mcp-tools.md">docs/mcp-tools.md</a>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="alt" id="privacy" aria-labelledby="privacy-title">
+    <div class="wrap">
+      <h2 id="privacy-title">Privacy and security</h2>
+      <ul class="req">
+        <li>Everything stays on your local network. There is no cloud service, no account and no analytics.</li>
+        <li>The screen and camera go straight from the device to your Mac, not through your router, unless you pick Router or the direct link is not available.</li>
+        <li>Only paired devices are accepted. Pairing uses a one-time 6-digit code and gives the device a long random token.</li>
+        <li>The Mac window locks at launch and after 15 minutes idle. Unlock it with Touch ID or your Mac login.</li>
+        <li>The MCP server only listens on <code>127.0.0.1</code>, and agents need the token.</li>
+        <li>The video is signed but not encrypted. Someone nearby who captures the Wi-Fi traffic could see it. Use it where you trust the people around you.</li>
+        <li>Control uses private developer services of iOS 27. Apple can change them. Without them the Mac still mirrors the screen but cannot control it.</li>
+      </ul>
+
+      <h3>License</h3>
+      <p>Mirror Howl is free and open source under the <a href="https://github.com/proSamik/mirror-howl/blob/main/LICENSE">GNU AGPL-3.0</a>. Contributions are welcome: see <a href="https://github.com/proSamik/mirror-howl/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a>.</p>
+    </div>
+  </section>
+
+  <section id="also" aria-labelledby="also-title">
+    <div class="wrap">
+      <h2 id="also-title">Also by the same author</h2>
+      <div class="also">
+        <img src="assets/panda-stream-icon.png" alt="Panda Stream app icon: a panda holding a microphone over an iPad" width="72" height="72" loading="lazy">
+        <div>
+          <h3><a href="https://prosamik.github.io/panda-stream/">Panda Stream</a></h3>
+          <p>Turn an iPad Pro into a live-streaming studio. Your Mac sends its screen, the iPad mixes the scenes and streams to Twitch, YouTube or any RTMPS server.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <ul>
+      <li><a href="https://github.com/proSamik/mirror-howl">Source on GitHub</a></li>
+      <li><a href="https://github.com/proSamik/mirror-howl/releases">Releases</a></li>
+      <li><a href="https://github.com/proSamik/mirror-howl/issues">Issues</a></li>
+      <li><a href="https://github.com/sponsors/prosamik">Sponsor</a></li>
+    </ul>
+    <p>Mirror Howl by <a href="https://github.com/proSamik">proSamik</a>. GNU AGPL-3.0. This site has no cookies and no tracking.</p>
+  </div>
+</footer>
+
+<script>
+  document.querySelectorAll('.code').forEach(function (box) {
+    if (!navigator.clipboard) return;
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Copy';
+    button.setAttribute('aria-label', 'Copy code');
+    button.addEventListener('click', function () {
+      navigator.clipboard.writeText(box.querySelector('code').innerText).then(function () {
+        button.textContent = 'Copied';
+        setTimeout(function () { button.textContent = 'Copy'; }, 1500);
+      });
+    });
+    box.appendChild(button);
+  });
+</script>
+</body>
+</html>
