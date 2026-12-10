@@ -1,4 +1,4 @@
-# Fast touch through CoreDevice HID
+# Fast touch and the other CoreDevice services
 
 iOS and iPadOS 27 expose developer services for input over CoreDevice, the same ones Xcode's Device Hub uses:
 `com.apple.coredevice.feature.remote.hid.digitizer`, `.hid.button`, `.hid.keyboard`, `.hid.scroll`, `.universalhid`
@@ -15,7 +15,6 @@ Measured over Wi-Fi on an iPad Pro 11" (M4) and an iPhone, iOS/iPadOS 27.2.1, in
 | Button down and up (50 ms hold) | 50 to 54 ms |
 | Tap with a 30 ms hold | 30 to 33 ms |
 | Reopen after the connection dropped | 220 to 550 ms |
-| Same tap through WebDriverAgent | 1200 to 1450 ms |
 
 ## How it works
 
@@ -66,22 +65,47 @@ finger (a long press happens by itself). A click that moved less than 4 points l
 still drags the picture out. A two-finger trackpad scroll becomes a touch drag (down at the pointer, the accumulated
 deltas, up when the fingers lift; momentum events are ignored, the device makes its own); a mouse wheel moves about
 40 points a line. There is no HID scroll: the universal HID service takes scroll reports only during a media session.
-Without fast touch, clicks, holds and drags are classified after mouse up and sent through the Agent Bridge as before.
+Until fast touch is ready, clicks, holds and drags are classified after mouse up and sent as whole gestures once it is.
 
 While a device window is key the Mac pings the device every 5 s (the universal HID service's list of surfaces, about
 45 ms). No answer within 0.7 s means the tunnel is half dead: it is reopened ahead of anything queued. Tap, button and
-path requests time out after 1 s (plus the gesture's own length) and fall back to the Agent Bridge.
+path requests time out after 1 s (plus the gesture's own length) and report that fast touch did not answer.
 
 Positions are 0...1 in the panel's native portrait orientation. The Mac converts from device points in the current
 orientation (`NativeTouch.normalized` in MirrorKit, tested for all four orientations against the mapping verified on
 the iPad). The Mac app finds the hardware UDID with `xcrun devicectl list devices --json-output`, matching the model
 identifier the device reports.
 
-The Mac app routes touches and buttons through fast touch when it is ready (`CompositeBridge`), and falls back to the
-Agent Bridge (WebDriverAgent) otherwise. Text input, the element tree, rotation, clipboard and starting sharing stay on
-WebDriverAgent: keyboard input through HID needs the universal HID service, which only accepts reports while a media
-session is open.
+## Keyboard
+
+Text and shortcuts are `IndigoButtonEvent`s on the HID keyboard usage page (0x07) through the same Indigo service:
+modifiers down (0xE1 Shift, 0xE3 Command...), the key down, a 12 ms hold, the key up, the modifiers up, then 8 ms.
+Measured on iPadOS and iOS 27.2: they type into the focused field with no media session (the universal HID service's
+virtual keyboard needs one). 25 characters take about 0.6 s. The device reads the keys with its hardware keyboard
+layout, so `HIDKeyboard` in MirrorKit maps text with the US layout and refuses other characters with a message (paste
+them instead).
+
+## The other services
+
+`Apps/MirrorMac/CoreDeviceServices.swift` uses the tunnel fast touch keeps open. Each request opens its own connection
+to the service's port (from the RSD answer) and closes it after the answer. The messages are in MirrorKit's
+`CoreDeviceRequests.swift`, tested byte for byte against pymobiledevice3.
+
+| Need | Service | Request | Time (iPad, Wi-Fi) |
+|------|---------|---------|--------------------|
+| Open an app or bring it forward | `com.apple.coredevice.appservice` | `launchapplication`, `terminateExisting` false | 150 to 270 ms |
+| Installed apps | `com.apple.coredevice.appservice` | `streamapplist` (side channel), with `listprocesses` for "running" | 150 to 500 ms |
+| Screenshot | `com.apple.coredevice.screencaptureservice` | `capturescreenshot` (PNG, upright) | 0.3 s; 1 to 5 s on iPhone |
+| Clipboard | `com.apple.coredevice.pasteboardservice` | `PULL` (first type of each item only), `SET` | 150 ms |
+| Lock state | `com.apple.mobile.notification_proxy.remote` | `GetNotificationState` of `com.apple.springboard.lockstate` (iOS 27.2) | 50 ms |
+| Interface orientation | `com.apple.springboardservices.shim.remote` | lockdown plists: `RSDCheckin`, then `getInterfaceOrientation` | 15 to 100 ms |
+| Device orientation | `com.apple.coredevice.deviceinfo` | `getdisplayinfo` | 90 to 190 ms |
+| Rotate | `com.apple.coredevice.devicecontrol` | `OrientationRequest` rotate left or right (turns even with Rotation Lock on) | 180 ms |
+
+CoreDevice's own `getlockstate` answers "not implemented" on iOS 27.2, hence the notification state. While a device is
+connected the Mac asks for the lock state and the interface orientation every 5 s (10 s while the user is clicking),
+and for the orientation again when the picture turns between portrait and landscape.
 
 Risks: these are private, undocumented services; Apple can change them in any release, and then fast touch reports
-that it can't reach the device while input falls back to the Agent Bridge. Keyboard and scroll through the universal HID
-service need a media session (or `viewdevicescreen` replacing ReplayKit, which would open one anyway).
+that it can't reach the device. Scroll through the universal HID service needs a media session (or `viewdevicescreen`
+replacing ReplayKit, which would open one anyway).
