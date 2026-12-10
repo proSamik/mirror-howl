@@ -32,29 +32,27 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 
 ## Screenshots
 
-![The iPad mirrored on the Mac: a window shaped like the iPad, with its rounded screen and slim black bezel](docs/images/mac-ipad-window.png)
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/mac-pair.png" height="360" alt="Pair New Device on the Mac"><br><sub>Mac: pairing</sub></td>
+    <td align="center" valign="top"><img src="docs/images/iphone-app.png" height="360" alt="The Mirror Howl app on iPhone"><br><sub>iPhone app</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/ipad-app.png" height="360" alt="The Mirror Howl app on iPad"><br><sub>iPad app</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-iphone-window.png" height="360" alt="The iPhone mirrored on the Mac, shaped like the iPhone"><br><sub>iPhone mirrored</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/mac-ipad-window.png" height="360" alt="The iPad mirrored on the Mac with the toolbar"><br><sub>iPad mirrored with the toolbar</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-ipad-portrait.png" height="360" alt="The iPad in portrait on the Mac"><br><sub>iPad in portrait</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/mac-settings-devices.png" height="360" alt="Mac Settings, Devices"><br><sub>Settings: Devices</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-settings-control.png" height="360" alt="Mac Settings, Control: fast touch ready"><br><sub>Settings: Control</sub></td>
+  </tr>
+</table>
 
-<p align="center">
-  <img src="docs/images/mac-ipad-portrait.png" width="420" alt="The iPad in portrait on the Mac, with the toolbar shown: Home, App Switcher, Spotlight, Rotate, Screenshot, Screen or Camera, and more">
-</p>
-
-<p align="center"><sub>Move the pointer to the top of a window for the toolbar. The window turns with the device.</sub></p>
-
-<p align="center">
-  <img src="docs/images/mac-iphone-window.png" width="300" alt="The iPhone mirrored on the Mac: a window shaped like the iPhone, with the Dynamic Island and a slim black bezel">
-  &nbsp;&nbsp;
-  <img src="docs/images/iphone-app.png" width="300" alt="The Mirror Howl app on iPhone: paired Mac, Share Screen, camera and files">
-</p>
-
-<p align="center">
-  <img src="docs/images/mac-settings-devices.png" width="400" alt="Mac Settings, Devices: paired iPad and iPhone, connection Direct (peer-to-peer), start sharing automatically">
-  &nbsp;
-  <img src="docs/images/mac-settings-control.png" width="400" alt="Mac Settings, Control: fast touch ready for the iPad">
-</p>
-
-![The Mirror Howl app on iPad: paired Mac, Share Screen, camera and files](docs/images/ipad-app.png)
-
-<sub>Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16 and a MacBook Air. Personal names are blurred.</sub>
+<p align="center"><sub>Move the pointer to the top of a device window for the toolbar. Real screenshots from an iPad Pro 11-inch (M4),
+an iPhone 16 and a MacBook Air. Personal names are blurred.</sub></p>
 
 ## What it does
 
