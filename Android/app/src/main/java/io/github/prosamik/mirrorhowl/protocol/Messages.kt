@@ -62,6 +62,8 @@ data class AuthResult(
     /** The Mac's Connection setting, "direct" or "router". */
     val connection: String? = null,
     val error: String? = null,
+    /** What the Mac understands beyond protocol version 1, such as "androidControl" (0x60 to 0x67). Absent: an older Mac. */
+    val features: List<String>? = null,
     val macName: String? = null,
     val ok: Boolean,
 )
