@@ -1,8 +1,8 @@
 import Foundation
 import os
-import MirrorKit
+import MirrorHowlKit
 
-let hidLog = Logger(subsystem: "DeviceMirroring", category: "input")
+let hidLog = Logger(subsystem: "MirrorHowl", category: "input")
 
 /// Finds a device's hardware UDID (what CoreDevice uses) with `xcrun devicectl list devices`.
 /// Our protocol has its own device id; we match by model ("iPad16,3"), and by name when two have the same model.
