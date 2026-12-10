@@ -14,16 +14,16 @@ control a connected iPhone or iPad.
 Claude Code, over HTTP (copy the exact line from Settings, Agent; it has your token):
 
 ```sh
-claude mcp add --transport http device-mirroring http://127.0.0.1:48300/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http mirror-howl http://127.0.0.1:48300/mcp --header "Authorization: Bearer <token>"
 ```
 
-Clients that only speak stdio can use the zero-dependency proxy in `mcp/device-mirroring-mcp.mjs` (Node 18+):
+Clients that only speak stdio can use the zero-dependency proxy in `mcp/mirror-howl-mcp.mjs` (Node 18+):
 
 ```sh
-claude mcp add device-mirroring -e DEVICE_MIRRORING_TOKEN=<token> -- node /path/to/device-mirroring/mcp/device-mirroring-mcp.mjs
+claude mcp add mirror-howl -e MIRROR_HOWL_TOKEN=<token> -- node /path/to/mirror-howl/mcp/mirror-howl-mcp.mjs
 ```
 
-Set `DEVICE_MIRRORING_URL` if you changed the port.
+Set `MIRROR_HOWL_URL` if you changed the port.
 
 ## Several devices
 
@@ -86,7 +86,7 @@ Everything goes through iOS 27's CoreDevice developer services over the tunnel m
 | `stop_camera` | none | Turns it off | the device app |
 | `get_clipboard` | none | Plain text on the device clipboard | pasteboard service |
 | `set_clipboard` | `text` | Puts text on the device clipboard | pasteboard service |
-| `send_file_to_ipad` | `path`, or `name` + `content_base64` (up to 20 MB) | Sends a file to the device app (Files, Device Mirroring, Received) | the device app (opened with the app service if needed) |
+| `send_file_to_ipad` | `path`, or `name` + `content_base64` (up to 20 MB) | Sends a file to the device app (Files, Mirror Howl, Received) | the device app (opened with the app service if needed) |
 | `list_received_files` | none | Files the devices sent to the Mac, newest first | the Mac |
 | `wait` | `ms` (max 10000) | Text | the Mac |
 
@@ -121,13 +121,20 @@ Notes:
 - `list_apps` lists the installed apps that are not hidden, by name, each with `running` when one of its processes
   runs now.
 - `start_screen_share`: notes whether the device app is in front, opens it (app service) and has it open its broadcast
-  picker (the system sheet, Device Mirroring chosen), reads the screen with text recognition until it finds the
+  picker (the system sheet, Mirror Howl chosen). When the app reports the sheet's frame and the Start button's spot on
+  this model is known, it taps that spot at once (a second or less). Otherwise it reads the screen with text
+  recognition until it finds the
   sheet's Start Sharing (the nearest one under its "Screen Sharing" title, so the app's own button is never taken),
   taps it with fast touch, taps it again if the sheet is still up 3 s later, waits for the picture, closes the leftover
-  sharing panel by tapping its dimmed background, and when the app was not in front, goes back with the swipe along the
+  sharing panel by tapping its dimmed background (Home when the panel ignores that tap, seen on iPhone), and when the app was not in front, goes back with the swipe along the
   bottom edge (iOS's gesture for the previous app; from the Home Screen that is the app used last). A leftover "Live
   Broadcast ... has stopped" alert is accepted with OK, or with Home when it ignores the tap. The whole flow gives up
   after 30 s.
+  The same flow runs when the user taps Start Sharing in the device app (it tells the Mac with
+  `confirmBroadcastSheet`, see docs/protocol.md): the sheet is already opening, so the Mac only taps its Start Sharing.
+  The spot where text recognition found the button is remembered per model and orientation for the fast path.
+- Files that users share from the device (Share, Mirror Howl in Photos, Files or any app) arrive through the share
+  extension's own connection and are listed by `list_received_files` like the others.
 - `send_file_to_ipad` works for iPhone too. `path` must be readable by the Mac app. Files up to 2 GB.
 - Locked device: tools that need the screen say "The device is locked. Unlock it with Face ID, Touch ID or the
   passcode; mirroring resumes on its own." The lock state comes from SpringBoard (iOS 27.2 or later). The Mac never
@@ -137,7 +144,7 @@ Notes:
 
 Problems come back as a normal tool result with `isError: true` and a sentence that says what to do, for example:
 
-- `No device is connected. On the iPhone or iPad, open Device Mirroring and pair with this Mac.`
+- `No device is connected. On the iPhone or iPad, open Mirror Howl and pair with this Mac.`
 - `The device is connected but no screen picture has arrived yet. Call start_screen_share ...`
 - `Fast touch isn't ready for iPad: Connecting to iPad`
 
