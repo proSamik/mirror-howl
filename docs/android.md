@@ -27,13 +27,30 @@ effect; `connectionMode` is ignored). UDP video works as documented: the phone d
 channel 0 every 200 ms, switches to UDP on `udpReady`, adapts to `videoFeedback` and falls back to TCP after two silent
 feedbacks or 2.5 s without one.
 
-## Approval pairing (hook, not final)
+## Pairing
 
-The Mac is adding pairing without typing a code: an unpaired device advertises `_mirrorhowl-dev._tcp`, both sides show
-the same 6-digit number and the person taps Allow on one side. Types `0x05` to `0x08` are kept free for it
-(`pairApprovalRequest`, `pairChallenge`, `pairInvite`, `pairDecision`). The Android app has the hook
-(`MirrorProtocol.DEVICE_SERVICE_TYPE`, a new `MirrorConnection.Opening`) but does not implement it until the Mac's
-layouts are final. Typing the code always works.
+The phone pairs the three ways the iPhone and iPad app does ([protocol.md](protocol.md), "Pairing", "Pairing link" and
+"Pairing by approval"). The first screen offers them in this order:
+
+1. **Scan QR Code.** The app registers `mirrorhowl://pair` (an intent filter with `BROWSABLE`), so the Camera app or
+   Google Lens opens it; the app's own scanner uses CameraX and ML Kit's bundled barcode model (QR only, no Google Play
+   services needed). After "Pair with (Mac)?" the app sends `pairRequest` with the link's `code`, trying `hosts` with
+   `port` first, then the Mac NSD found with the link's `id` (TXT `id`), else its `name`.
+2. **Macs nearby.** Tapping a Mac sends `pairApprovalRequest` (`deviceFamily` `android`, `model` from `Build.MODEL`, a
+   16-byte nonce). On `pairChallenge` both show the 6-digit number; `pairResult` comes once the Mac's user allows it
+   (the 8-second answer timeout is off while the Mac waits for its user; the app gives up after 70 seconds).
+3. **Enter a Code**, the fallback: the typed-code `pairRequest`. With no Mac found, the app asks for `address:port`.
+
+While the app is in front and not paired it advertises `_mirrorhowl-dev._tcp` (service name: the phone's name; TXT `id`,
+`name`, `family` `android`, `model`, `pv` `1`) on a listener of its own. A Mac's `pairInvite` gets the phone's
+`pairChallenge` and the prompt "Pair with (Mac)? Make sure both show 482 913." with Allow and Don't Allow; Allow sends
+`pairDecision` with the phone's id, name, family and model, and the token from `pairResult` is stored with the invite's
+`serviceName`, then the phone connects with `hello` as usual. A phone that is paired, pairing or already showing a prompt
+answers `pairDecision` `{"allow": false}` at once. Pings on these connections are answered.
+
+This follows the Mac's current implementation (MirrorHowlKit `ApprovalPairing.swift` and `PairLink.swift`, still being
+finished at the time of writing); check it again once that work is pushed. The JVM tests pin the number to the vector in
+protocol.md (`040554`) and two more made with Python's hashlib.
 
 ## Device info
 
@@ -209,6 +226,9 @@ sharing starts or stops: `{"accessibility": true, "screenSharing": false}`.
 ## Test vectors
 
 `Android/app/src/test` checks every layout here and these values made with CryptoKit on the Mac:
+
+- Approval number: device nonce 16 bytes of `01`, Mac nonce 16 bytes of `02`: `040554`; nonces `00` to `0f` and `10`
+  to `1f`: `705918`; 16 bytes of `ff` and 16 bytes of `00`: `119354` (the last two from Python's hashlib).
 
 - Key: token `0123456789abcdef`, salt bytes `00` to `1f`, device `6F1C-DEVICE`, role `broadcast`:
   `4852fddc68fa1a8f7abf0a0f3f4ee4ba76c2e3880dd82566a18c526d1845799d`.
