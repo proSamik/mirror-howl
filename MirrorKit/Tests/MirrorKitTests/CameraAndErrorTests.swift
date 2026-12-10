@@ -49,7 +49,7 @@ struct FriendlyErrorTests {
     @Test func everyKindHasAShortPlainSentence() {
         let kinds: [FriendlyError.Kind] = [.localNetworkBlocked, .macNotFound, .wrongCode, .pairingClosed, .notPaired, .versionMismatch, .cameraDenied,
                                            .cameraBusy, .photosDenied, .noSpace(device: "iPhone"), .fileTooBig, .broadcastStopped, .stoppedFromMac,
-                                           .agentBridgeUnreachable, .locked(device: "iPad"), .cameraPaused,
+                                           .locked(device: "iPad"), .cameraPaused,
                                            .cameraPausedOnMac(device: "iPhone"), .unknown]
         for k in kinds {
             let m = FriendlyError.message(k)
@@ -90,31 +90,51 @@ struct FriendlyErrorTests {
 
 @Suite("Rotation and camera tools")
 struct RotationTests {
-    @Test func wdaNamesRoundTrip() {
-        for o in InterfaceOrientation.allCases {
-            #expect(InterfaceOrientation(wdaValue: o.wdaValue) == o)
-            #expect(InterfaceOrientation(toolName: o.toolName) == o)
-        }
+    @Test func namesFromSpringBoardAndTheDevice() {
+        for o in InterfaceOrientation.allCases { #expect(InterfaceOrientation(toolName: o.toolName) == o) }
+        // UIInterfaceOrientation numbers, and device names crossed with interface names for landscape.
+        #expect(InterfaceOrientation(springBoard: 3) == .landscapeRight && InterfaceOrientation(springBoard: 4) == .landscapeLeft)
+        #expect(InterfaceOrientation(springBoard: 1) == .portrait && InterfaceOrientation(springBoard: 0) == nil)
+        #expect(InterfaceOrientation(deviceOrientation: "landscapeLeft") == .landscapeRight)
+        #expect(InterfaceOrientation(deviceOrientation: "faceUp") == nil)
         #expect(Rotation.toggled(.portrait) == .landscapeRight && Rotation.toggled(.landscapeLeft) == .portrait && Rotation.toggled(nil) == .landscapeRight)
     }
 
+    @Test func fewestSteps() {
+        // One left step: portrait to device landscapeLeft, which is interface landscapeRight (measured on the iPad).
+        #expect(Rotation.steps(from: .portrait, to: .landscapeRight) == [.left])
+        #expect(Rotation.steps(from: .portrait, to: .landscapeLeft) == [.right])
+        #expect(Rotation.steps(from: .landscapeRight, to: .landscapeLeft) == [.left, .left])
+        #expect(Rotation.steps(from: .landscapeRight, to: .portrait) == [.right])
+        #expect(Rotation.steps(from: .portrait, to: .portrait).isEmpty)
+    }
+
     @Test func outcomes() async throws {
-        let b = RecordingBridge()
-        await b.set(window: CGSizeValue(width: 1032, height: 1376), orientation: .portrait)
-        #expect(try await Rotation.rotate(to: nil, bridge: b, settle: .zero) == .rotated(.landscapeRight))
-        #expect(await b.calls == ["orientation LANDSCAPE"])
-        #expect(try await Rotation.rotate(to: .landscapeRight, bridge: b, settle: .zero) == .unchanged(.landscapeRight))
-        await b.set(rotationAllowed: false)
-        #expect(try await Rotation.rotate(to: .portrait, bridge: b, settle: .zero) == .appDoesNotRotate)
+        let s = FakeServices()
+        #expect(try await Rotation.rotate(to: nil, services: s, settle: .zero) == .rotated(.landscapeRight))
+        #expect(await s.log == ["rotate left"])
+        #expect(try await Rotation.rotate(to: .landscapeRight, services: s, settle: .zero) == .unchanged(.landscapeRight))
+        // The app stays in landscape: the device is turned back so it matches the screen again.
+        await s.set(appRotates: false)
+        #expect(try await Rotation.rotate(to: .portrait, services: s, settle: .zero) == .appDoesNotRotate)
+        #expect(await s.log.suffix(2) == ["rotate right", "rotate left"])
+        #expect(await s.device.orientation == .landscapeRight)
+        // Rotation Lock: the device turns, the screen does not.
+        await s.set(interface: .portrait, device: DeviceOrientationState(orientation: .portrait, rotationLocked: true))
+        await s.set(appRotates: true)
+        #expect(try await Rotation.rotate(to: .landscapeLeft, services: s, settle: .zero) == .rotationLocked)
         #expect(Rotation.Outcome.rotationLocked.message == "Turn off Rotation Lock in Control Center.")
         #expect(Rotation.Outcome.appDoesNotRotate.message == "This app doesn't rotate.")
     }
 
     @Test func tools() async {
-        let b = RecordingBridge()
-        let box = AgentToolbox(hub: OneDeviceHub(bridge: b), settleDelay: .zero)
+        let hub = OneDeviceHub()
+        let box = AgentToolbox(hub: hub, settleDelay: .zero)
         #expect(await box.call("get_orientation", arguments: [:]) == .text("portrait"))
         #expect(await box.call("set_orientation", arguments: ["orientation": "sideways"]).isError)
+        guard case .text(let turned) = await box.call("set_orientation", arguments: ["orientation": "landscape_left"]).content.first else { Issue.record("text"); return }
+        #expect(turned.hasPrefix("Rotated to landscape left."))
+        #expect(await box.call("get_orientation", arguments: [:]) == .text("landscape_left"))
         let set = await box.call("set_camera", arguments: ["zoom": 2])
         guard case .text(let t) = set.content.first else { Issue.record("text"); return }
         #expect(!set.isError && t.contains("\"zoom\" : 2"))
@@ -213,28 +233,5 @@ struct ProCameraTests {
         #expect(p.iso == 400 && p.exposureMode == "manual" && p.temperature == 4300 && p.zoom == 2 && p.colorSpace == "sRGB")
         let data = try JSONEncoder().encode(["Studio": p])
         #expect(try JSONDecoder().decode([String: CameraSettings].self, from: data)["Studio"] == p)
-    }
-}
-
-@Suite("Input backend")
-struct InputBackendTests {
-    actor Recorder: InputBackend {
-        nonisolated var backendName: String { "test" }
-        var calls: [String] = []
-        func tap(x: Double, y: Double) async throws { calls.append("tap") }
-        func doubleTap(x: Double, y: Double) async throws {}
-        func longPress(x: Double, y: Double, seconds: Double) async throws {}
-        func drag(fromX: Double, fromY: Double, toX: Double, toY: Double, seconds: Double) async throws { calls.append("drag \(fromX),\(fromY) to \(toX),\(toY)") }
-        func scroll(atX x: Double, y: Double, dx: Double, dy: Double) async throws { try await scrollByDragging(atX: x, y: y, dx: dx, dy: dy) }
-        func typeText(_ text: String) async throws {}
-        func press(_ button: DeviceButton) async throws {}
-        func pressShortcut(key: String, modifiers: [KeyModifier]) async throws {}
-    }
-
-    @Test func scrollingDownDragsUp() async throws {
-        let r = Recorder()
-        try await r.scroll(atX: 100, y: 500, dx: 0, dy: 200)
-        #expect(await r.calls == ["drag 100.0,500.0 to 100.0,300.0"])
-        #expect(WDAClient(baseURL: URL(string: "http://127.0.0.1:1")!).backendName == "WebDriverAgent")
     }
 }
