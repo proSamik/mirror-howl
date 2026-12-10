@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import MirrorKit
+import MirrorHowlKit
 
 /// Camera Settings: full control of the device camera, like the camera app. Only controls the active camera supports
 /// are shown (the device reports them after every change). Opened from the strip's "…" menu, the gear on the camera
@@ -151,7 +151,7 @@ struct CameraPanel: View {
                     if device.isAppConnected {
                         ProgressView("Asking the camera")
                     } else {
-                        Text("Open Device Mirroring on \(device.name) to change its camera.").foregroundStyle(.secondary)
+                        Text("Open Mirror Howl on \(device.name) to change its camera.").foregroundStyle(.secondary)
                     }
                 }
             }
