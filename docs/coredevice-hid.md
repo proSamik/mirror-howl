@@ -18,8 +18,8 @@ Measured over Wi-Fi on an iPad Pro 11" (M4) and an iPhone, iOS/iPadOS 27.2.1, in
 
 ## How it works
 
-Everything runs inside the Mac app (`Apps/MirrorMac/CoreDeviceHID.swift`), one `CoreDeviceHID` per device. The
-protocol knowledge comes from pymobiledevice3 (GPL-3.0, credited in NOTICE); the pure parts live in MirrorKit and are
+Everything runs inside the Mac app (`Apps/MirrorHowlMac/CoreDeviceHID.swift`), one `CoreDeviceHID` per device. The
+protocol knowledge comes from pymobiledevice3 (GPL-3.0, credited in NOTICE); the pure parts live in MirrorHowlKit and are
 tested byte for byte against what pymobiledevice3 sends.
 
 1. **Tunnel** (`CoreDeviceTunnel.swift`). libxpc to `com.apple.CoreDevice.remotepairingd`: a `BrowseRequest` lists
@@ -53,7 +53,7 @@ tested byte for byte against what pymobiledevice3 sends.
 Requests run in order on one worker; when moves back up (a slow tunnel), only the newest move of a touch is sent. When
 a send fails (Wi-Fi dropped, the Mac slept), the tunnel is opened again once and the event retried; a move becomes a
 down there, because the device forgot the finger. Opening fails: the status says why and it retries after 2, 4, 8 ...
-up to 60 s. Logs: Console, subsystem `DeviceMirroring`, category `input` ("fast touch ready for iPad: tunnel 155 ms,
+up to 60 s. Logs: Console, subsystem `MirrorHowl`, category `input` ("fast touch ready for iPad: tunnel 155 ms,
 service 60 ms", "input tap via coredevice in 31 ms").
 
 ### Live touch
@@ -72,7 +72,7 @@ While a device window is key the Mac pings the device every 5 s (the universal H
 path requests time out after 1 s (plus the gesture's own length) and report that fast touch did not answer.
 
 Positions are 0...1 in the panel's native portrait orientation. The Mac converts from device points in the current
-orientation (`NativeTouch.normalized` in MirrorKit, tested for all four orientations against the mapping verified on
+orientation (`NativeTouch.normalized` in MirrorHowlKit, tested for all four orientations against the mapping verified on
 the iPad). The Mac app finds the hardware UDID with `xcrun devicectl list devices --json-output`, matching the model
 identifier the device reports.
 
@@ -82,13 +82,13 @@ Text and shortcuts are `IndigoButtonEvent`s on the HID keyboard usage page (0x07
 modifiers down (0xE1 Shift, 0xE3 Command...), the key down, a 12 ms hold, the key up, the modifiers up, then 8 ms.
 Measured on iPadOS and iOS 27.2: they type into the focused field with no media session (the universal HID service's
 virtual keyboard needs one). 25 characters take about 0.6 s. The device reads the keys with its hardware keyboard
-layout, so `HIDKeyboard` in MirrorKit maps text with the US layout and refuses other characters with a message (paste
+layout, so `HIDKeyboard` in MirrorHowlKit maps text with the US layout and refuses other characters with a message (paste
 them instead).
 
 ## The other services
 
-`Apps/MirrorMac/CoreDeviceServices.swift` uses the tunnel fast touch keeps open. Each request opens its own connection
-to the service's port (from the RSD answer) and closes it after the answer. The messages are in MirrorKit's
+`Apps/MirrorHowlMac/CoreDeviceServices.swift` uses the tunnel fast touch keeps open. Each request opens its own connection
+to the service's port (from the RSD answer) and closes it after the answer. The messages are in MirrorHowlKit's
 `CoreDeviceRequests.swift`, tested byte for byte against pymobiledevice3.
 
 | Need | Service | Request | Time (iPad, Wi-Fi) |
