@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 /// Numbers from the device: iPad in landscape, 1408 x 970 pt.
 let landscapeScreen = CGSizeValue(width: 1408, height: 970)
@@ -67,7 +67,7 @@ actor SharingDevice {
     func set(stoppedAlert: Bool, ignoresTaps: Bool = false) { self.stoppedAlert = stoppedAlert; alertIgnoresTaps = ignoresTaps }
     func home() { log.append("home"); stoppedAlert = false }
     func screen() -> [ScreenTextItem] {
-        if stoppedAlert { return [ScreenTextItem(text: "Live Broadcast to Device Mirroring has stopped", x: 500, y: 440, width: 400, height: 30), ok] }
+        if stoppedAlert { return [ScreenTextItem(text: "Live Broadcast to Mirror Howl has stopped", x: 500, y: 440, width: 400, height: 30), ok] }
         // The app's own buttons have the same words; they must never be taken for the sheet's.
         let own = ScreenTextItem(text: panelUp ? "Stop Sharing" : "Start Sharing", x: 100, y: 100, width: 150, height: 20)
         let title = ScreenTextItem(text: "Screen Sharing", x: 420, y: pickerOpen ? 520 : 40, width: 160, height: 30)
