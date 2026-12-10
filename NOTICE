@@ -1,5 +1,5 @@
-Device Mirroring
-Copyright 2026 The Device Mirroring Authors
+Mirror Howl
+Copyright 2026 The Mirror Howl Authors
 
 This product is licensed under the GNU Affero General Public License v3.0 (see LICENSE).
 
@@ -13,6 +13,6 @@ Protocol knowledge used in this repository:
   table scan that reach macOS's own device tunnel, the Indigo HID messages, the CoreDevice action envelope and the app
   service, screen capture, device info, devicecontrol orientation and pasteboard requests, the notification proxy's
   notification state, and the lockdown check-in and SpringBoard interface orientation over the tunnel
-  (MirrorKit/Sources/MirrorKit/XPCWire.swift, RemoteXPCStream.swift, CoreDeviceProtocol.swift, CoreDeviceRequests.swift,
-  HIDKeyboard.swift; Apps/MirrorMac/CoreDeviceTunnel.swift, RemoteXPCConnection.swift, CoreDeviceHID.swift,
+  (MirrorHowlKit/Sources/MirrorHowlKit/XPCWire.swift, RemoteXPCStream.swift, CoreDeviceProtocol.swift, CoreDeviceRequests.swift,
+  HIDKeyboard.swift; Apps/MirrorHowlMac/CoreDeviceTunnel.swift, RemoteXPCConnection.swift, CoreDeviceHID.swift,
   CoreDeviceServices.swift). The unit tests compare its bytes with what pymobiledevice3 produces.
