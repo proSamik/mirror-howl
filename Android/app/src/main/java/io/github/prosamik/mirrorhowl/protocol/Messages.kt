@@ -26,6 +26,37 @@ data class PairRequest(
 @Serializable
 data class PairResult(val error: String? = null, val macName: String? = null, val ok: Boolean, val token: String? = null)
 
+// Pairing by approval (docs/protocol.md): both sides send a 16-byte nonce (base64) and show ApprovalPairing.number.
+
+/** Device to Mac: pair with me; the Mac answers [PairChallenge], then [PairResult] once its user decides. */
+@Serializable
+data class PairApprovalRequest(
+    /** "android". */
+    val deviceFamily: String? = null,
+    val deviceId: String,
+    val deviceName: String,
+    val model: String? = null,
+    val nonce: String,
+    val protocolVersion: Int = MirrorProtocol.VERSION,
+)
+
+@Serializable
+data class PairChallenge(val nonce: String)
+
+/** Mac to device, on the device's advert: the Mac's user clicked Pair. `serviceName` is the Mac's `_devmirror._tcp` name. */
+@Serializable
+data class PairInvite(val macName: String, val nonce: String, val protocolVersion: Int, val serviceName: String)
+
+/** Device to Mac, the answer to an invite; with `allow` the device says who it is. */
+@Serializable
+data class PairDecision(
+    val allow: Boolean,
+    val deviceFamily: String? = null,
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val model: String? = null,
+)
+
 @Serializable
 data class AuthResult(
     /** The Mac's Connection setting, "direct" or "router". */
