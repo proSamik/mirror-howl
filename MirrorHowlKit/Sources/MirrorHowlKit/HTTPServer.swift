@@ -94,7 +94,7 @@ public final class HTTPServer: @unchecked Sendable {
     private let requestedPort: UInt16
     private let handler: @Sendable (HTTPRequest) async -> HTTPResponse
     private var listener: NWListener?
-    private let queue = DispatchQueue(label: "devicemirroring.http-server")
+    private let queue = DispatchQueue(label: "mirrorhowl.http-server")
 
     /// The port actually bound (useful when 0 was requested).
     public private(set) var port: UInt16 = 0
