@@ -1071,10 +1071,20 @@ final class DeviceController: Identifiable {
               let data = UserDefaults.standard.data(forKey: sheetTapKey), let tap = try? JSONDecoder().decode(SheetTap.self, from: data),
               let control = try? control() else { return nil }
         let p = tap.point(in: sheet.frame)
+        // The app reports the sheet once it takes touches (measured on iPhone 16, iOS 27: a tap 7 to 14 ms later took).
+        // A delay is only for tuning on other models.
+        let delay = Self.sheetTapDelay()
+        let wait = delay - Date().timeIntervalSince(sheet.at)
+        if wait > 0 { try? await Task.sleep(for: .milliseconds(Int(wait * 1000))) }
         let waited = Int(Date().timeIntervalSince(sheet.at) * 1000)
         guard (try? await control.tap(x: p.x, y: p.y)) != nil else { return nil }
         agentLog.info("\(self.name, privacy: .public): sheet up after \(Int(sheet.at.timeIntervalSince(start) * 1000)) ms, tapped the learned Start spot \(waited) ms after it came up")
         return p
+    }
+
+    /// Seconds from the sheet's report to the tap, 0 unless set (`defaults write <bundle id> DMSheetTapDelayMs 100`).
+    nonisolated static func sheetTapDelay() -> Double {
+        Double(UserDefaults.standard.integer(forKey: "DMSheetTapDelayMs")) / 1000
     }
 
     private func learnSheetTap(x: Double, y: Double, since start: Date) {
