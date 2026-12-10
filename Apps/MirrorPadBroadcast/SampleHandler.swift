@@ -24,11 +24,18 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     private var lastPixelSize: CGSize?
     private var configSent = false
     private var finished = false
+    /// The app's Stop Sharing button.
+    private var stopObserver: BroadcastSignal.Observer?
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         guard let token = settings.token, settings.isPaired else {
             finish("Pair with your Mac first: open Device Mirroring and enter the code shown on the Mac.")
             return
+        }
+        setBroadcasting(true)
+        stopObserver = BroadcastSignal.observe(BroadcastSignal.stop) { [weak self] in
+            guard let self else { return }
+            self.finish("Sharing stopped on the \(self.settings.family.name).")
         }
         let hello = Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .broadcast)
         let client = MirrorClient(opening: .hello(hello))
@@ -127,6 +134,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
 
     override func broadcastFinished() {
         stateLock.withLock { finished = true }
+        setBroadcasting(false)
         client?.onStateChange = nil
         client?.close(reason: "Sharing stopped on the \(settings.family.name).")
         client = nil
@@ -136,7 +144,14 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     private func finish(_ message: String) {
         let already = stateLock.withLock { () -> Bool in defer { finished = true }; return finished }
         guard !already else { return }
+        setBroadcasting(false)
         let error = NSError(domain: "DeviceMirroring", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
         DispatchQueue.main.async { self.finishBroadcastWithError(error) }
+    }
+
+    /// Tells the app (its Start/Stop Sharing button) whether the screen is shared.
+    private func setBroadcasting(_ on: Bool) {
+        settings.isBroadcasting = on
+        BroadcastSignal.post(BroadcastSignal.changed)
     }
 }
