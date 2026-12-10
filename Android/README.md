@@ -7,6 +7,12 @@ receives files. Phones and tablets, Android 10 or later. No developer options or
 The wire protocol is in [../docs/protocol.md](../docs/protocol.md); what Android adds is in
 [../docs/android.md](../docs/android.md).
 
+<p>
+  <img src="../docs/images/android-pair.png" width="260" alt="Not paired: Scan QR Code, Macs nearby, Enter a Code">
+  <img src="../docs/images/android-app.png" width="260" alt="Paired: the Mac, Start Sharing, Control from the Mac">
+  <img src="../docs/images/android-files.png" width="260" alt="Camera and Files: Send to Mac with Files and Photos">
+</p>
+
 ## Run it yourself
 
 You build the app from source and install it on your own device. No Android Studio needed.
