@@ -323,12 +323,15 @@ On the device, the app's Start Sharing button opens the same sheet (iOS always a
 `confirmBroadcastSheet` on the app connection. When fast touch is ready, the Mac then reads the screen and taps the sheet's
 Start Sharing for the user, as above but without opening the picker again; otherwise the user taps it.
 
-Whenever the app opens the sheet (either way), it sends `broadcastSheetShown` once the sheet is up: the sheet belongs
-to the system, so the app sees it as becoming inactive, waits 800 ms for the slide-in (until the sheet takes touches) and sends the whole screen as the
-frame (as the screen is held). The first time on a device model and orientation, the Mac finds Start Sharing by reading the
+Whenever the app opens the sheet (either way), it sends `broadcastSheetShown` the moment the sheet starts to come up:
+the sheet belongs to the system, so the app sees it as resigning active (`willResignActiveNotification`) and sends the
+whole screen as the frame (as the screen is held) at once. Measured on an iPhone 16 with iOS 27, the sheet takes a tap as
+soon as the Mac hears of it. The first time on a device model and orientation, the Mac finds Start Sharing by reading the
 screen and remembers where it is as a fraction of the sheet's frame; later it taps that spot as soon as the frame
-arrives and reads the screen only if no picture follows within 5 s (iOS counts down 3, 2, 1 after Start). Reading the screen before the broadcast runs
-needs a CoreDevice screenshot, which takes seconds on an iPhone. The broadcast extension writes whether it is sharing
+arrives. It then reads the screen every 100 ms for 1.5 s and taps again only while the sheet still shows Start Sharing:
+the button turns into Stop Sharing at once, and a second tap there would cancel. If no picture follows within 5 s (iOS
+counts down about 3 s after Start), it falls back to reading the screen. Reading the screen before the broadcast runs
+needs a CoreDevice screenshot (about 0.3 s on an iPhone) and text recognition, so each check takes longer than 100 ms. The broadcast extension writes whether it is sharing
 to the App Group (`broadcasting`) and posts the Darwin notification `<app group>.broadcastChanged`; the app's button
 reads it and says Stop Sharing while it is on. Stop Sharing posts `<app group>.stopBroadcast`, and the extension ends
 the broadcast ("Sharing stopped on the iPad."). iOS then shows its own "Live Broadcast ... has stopped" alert; an
