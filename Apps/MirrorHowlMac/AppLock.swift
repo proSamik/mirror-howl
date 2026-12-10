@@ -1,7 +1,7 @@
 import AppKit
 import LocalAuthentication
 import Observation
-import MirrorKit
+import MirrorHowlKit
 
 /// Locks the mirror window on the Mac (at launch and after idle time) until Touch ID or the Mac login password,
 /// so nobody at an unattended Mac can drive the iPad. Agents keep working through the token-protected MCP server.
@@ -64,7 +64,7 @@ final class AppLock {
         let context = LAContext()
         context.localizedFallbackTitle = "Use Password…"
         do {
-            if try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "unlock Device Mirroring") {
+            if try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "unlock Mirror Howl") {
                 isLocked = false
                 message = nil
                 lastActivity = Date()
