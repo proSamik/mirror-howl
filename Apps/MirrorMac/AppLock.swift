@@ -8,7 +8,15 @@ import MirrorKit
 @MainActor
 @Observable
 final class AppLock {
-    var requireUnlock: Bool = UserDefaults.standard.object(forKey: "requireUnlock") as? Bool ?? true {
+    /// Debug builds (run from Xcode while developing) do not lock unless turned on in Settings: a developer sits at
+    /// the Mac, and an idle lock would interrupt long test runs. Release builds lock by default.
+    #if DEBUG
+    static let lockByDefault = false
+    #else
+    static let lockByDefault = true
+    #endif
+
+    var requireUnlock: Bool = UserDefaults.standard.object(forKey: "requireUnlock") as? Bool ?? AppLock.lockByDefault {
         didSet {
             UserDefaults.standard.set(requireUnlock, forKey: "requireUnlock")
             if !requireUnlock { isLocked = false }
@@ -27,7 +35,7 @@ final class AppLock {
     @ObservationIgnored private var timer: Timer?
 
     init() {
-        isLocked = UserDefaults.standard.object(forKey: "requireUnlock") as? Bool ?? true
+        isLocked = UserDefaults.standard.object(forKey: "requireUnlock") as? Bool ?? AppLock.lockByDefault
         #if DEBUG
         // The demo device (input self-test) runs without a person at the Mac.
         if UserDefaults.standard.string(forKey: "DMDemoBridge") != nil { isLocked = false }
