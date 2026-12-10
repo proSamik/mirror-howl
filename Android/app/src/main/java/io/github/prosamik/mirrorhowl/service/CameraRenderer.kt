@@ -36,6 +36,8 @@ class CameraRenderer {
     private val st = FloatArray(16)
     private val mvp = FloatArray(16)
     @Volatile var rotationDegrees = 0
+    /** Mirror left to right before turning (undoes the front camera's mirrored preview transform). */
+    @Volatile var flip = false
     lateinit var surfaceTexture: SurfaceTexture
         private set
     lateinit var inputSurface: Surface
@@ -105,6 +107,7 @@ class CameraRenderer {
         GLES20.glUseProgram(program)
         // Turn the picture clockwise by rotationDegrees (GL's y points up, so the angle is negative).
         Matrix.setRotateM(mvp, 0, -rotationDegrees.toFloat(), 0f, 0f, 1f)
+        if (flip) Matrix.scaleM(mvp, 0, -1f, 1f, 1f) // applied before the turn
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uMvp"), 1, false, mvp, 0)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uSt"), 1, false, st, 0)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
