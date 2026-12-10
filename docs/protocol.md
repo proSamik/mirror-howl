@@ -1,28 +1,49 @@
 # Wire protocol (version 1)
 
 This is how the iPhone or iPad ("the device") talks to the Mac. It is small on purpose. The code is in
-`MirrorKit/Sources/MirrorKit/WireProtocol.swift`, and the tests in `MirrorKit/Tests` show every message.
+`MirrorHowlKit/Sources/MirrorHowlKit/WireProtocol.swift`, and the tests in `MirrorHowlKit/Tests` show every message.
 
 ## Finding the Mac
 
-- The Mac app advertises a Bonjour service of type `_devmirror._tcp`. The service name is the Mac's name.
+- The Mac app advertises a Bonjour service of type `_devmirror._tcp`. The service name is the Mac's name; the TXT
+  record has `id`, the Mac's id (see Pairing link).
 - The device app browses for `_devmirror._tcp`. The device app and the broadcast extension both list it in
   `NSBonjourServices` and have an `NSLocalNetworkUsageDescription`, as Apple's TN3179 requires.
 - After pairing, the device also remembers the Mac's last IP address and port, and tries them if the
-  Bonjour lookup fails.
+  Bonjour lookup fails. The Mac listens on port 48301 when it is free (any free port otherwise), so the remembered
+  port stays right across relaunches.
+
+## Finding devices (not paired yet)
+
+While the device app is open and not paired, it advertises `_mirrorhowl-dev._tcp` (the service name is the device's
+name) and accepts connections on it, so a Mac can list it under Available and invite it (see Pairing by approval).
+The TXT record:
+
+| Key | Value |
+|-----|-------|
+| `id` | the device's `deviceId` |
+| `name` | the device's name |
+| `family` | `iphone`, `ipad` or `android` |
+| `model` | model identifier, for example `iPhone17,3` |
+| `pv` | protocol version, `1` |
+
+A Mac ignores adverts without `id` or with another `pv`. The device stops advertising once it is paired. Both apps
+list `_mirrorhowl-dev._tcp` in `NSBonjourServices`.
 
 Everything is plain TCP on the local network. Nothing goes through the internet.
 
 ## Connections
 
-The device opens up to two TCP connections to the Mac:
+The device opens up to three TCP connections to the Mac:
 
 | Opened by               | Role        | Carries                                  |
 |-------------------------|-------------|------------------------------------------|
 | The device app          | `app`       | pairing, device info, camera (channel 2), files (channel 3) |
 | The broadcast extension | `broadcast` | device info, screen (channel 1)          |
+| The share extension     | `share`     | files (channel 3), only while it sends   |
 
-They are separate because the broadcast extension is its own process. The Mac groups connections by `deviceId`.
+They are separate because each extension is its own process. A `share` connection never replaces the app's
+connection, gets no UDP offer and does not count as the device being connected. The Mac groups connections by `deviceId`.
 
 ## Frames
 
@@ -56,6 +77,10 @@ Message types:
 | `0x02` | pairRequest   | device to Mac | JSON `PairRequest`          |
 | `0x03` | pairResult    | Mac to device | JSON `PairResult`           |
 | `0x04` | authResult    | Mac to device | JSON `AuthResult`           |
+| `0x05` | pairApprovalRequest | device to Mac | JSON `PairApprovalRequest`: pair by approval |
+| `0x06` | pairChallenge | the asked side to the asking side | JSON `PairChallenge`: its nonce |
+| `0x07` | pairInvite    | Mac to device (on the device's advert) | JSON `PairInvite`: the Mac asks to pair |
+| `0x08` | pairDecision  | device to Mac (on the invite connection) | JSON `PairDecision`: allowed or not |
 | `0x10` | videoConfig   | device to Mac | binary, see below           |
 | `0x11` | videoFrame    | device to Mac | binary, see below           |
 | `0x20` | deviceInfo    | device to Mac | JSON `DeviceInfo`           |
@@ -75,13 +100,18 @@ Message types:
 | `0x4B` | extensionStatus | Broadcast extension to Mac | JSON `ExtensionStatus` `{"paused"}` when ReplayKit pauses or resumes (device locked), `{"memoryMB", "peakMB"}` every 5 s |
 | `0x4C` | openBroadcastPicker | Mac to device app | none: open the broadcast picker (the app is in front) |
 | `0x4D` | appState      | device app to Mac | JSON `AppState` `{"inFront": true}` |
+| `0x4E` | confirmBroadcastSheet | device app to Mac | none: the user tapped Start Sharing in the app; tap the sheet's Start Sharing |
+| `0x4F` | broadcastSheetShown | device app to Mac | JSON `SheetFrame` `{"x", "y", "width", "height"}`: the sharing sheet is up; the area it is in, in screen points |
 | `0x50` | fileBegin     | both        | JSON `FileBegin`            |
 | `0x51` | fileChunk     | both        | u32 transfer id, then bytes |
 | `0x52` | fileEnd       | both        | JSON `FileEnd`              |
 | `0x53` | fileAck       | both        | JSON `FileAck` (receiver to sender) |
 | `0x54` | fileCancel    | both        | JSON `FileEnd`: the sender gave up |
 
-An unknown type or channel closes the connection.
+Before a connection is trusted (`hello` or pairing accepted), an unknown type or channel closes it. After that, both
+sides skip frames of types or channels they do not know (the Mac logs each new type once), so a newer app can add
+messages, for example Android's `0x60` to `0x67` (see docs/android.md). A device should still send optional messages
+only when the Mac lists their feature in `authResult` (below).
 
 ## Pairing
 
@@ -96,7 +126,7 @@ An unknown type or channel closes the connection.
 3. The Mac answers `pairResult`:
 
    ```json
-   {"ok": true, "token": "64 hex characters", "macName": "Studio Mac"}
+   {"ok": true, "token": "64 hex characters", "macName": "Studio Mac", "features": ["androidControl"]}
    ```
 
    or `{"ok": false, "error": "Wrong code. ..."}` and closes the connection.
@@ -104,6 +134,94 @@ An unknown type or channel closes the connection.
    paired devices (id, name, token). After a successful pairing, the same connection is trusted and stays open.
 
 `deviceId` is a random UUID the device makes once and keeps in the App Group.
+
+The typed code is the fallback (Use a Code Instead on the Mac, Enter a Code Instead on the device). Pairing by
+approval, below, is the default.
+
+## Pairing link (QR code)
+
+Pair New Device on the Mac shows a QR code next to the 6-digit code. It holds a link:
+
+```
+mirrorhowl://pair?v=1&name=<Mac name>&id=<Mac id>&code=<one-time code>&hosts=<IP,IP>&port=<port>
+```
+
+| Key | Value |
+|-----|-------|
+| `v` | link version, `1`; readers ignore other versions |
+| `name` | the Mac's name, which is also its `_devmirror._tcp` service name |
+| `id` | a random id the Mac makes once; its `_devmirror._tcp` advert carries it as `id` in the TXT record |
+| `code` | the same one-time code the Mac shows (one use, 5 minutes, 5 wrong tries) |
+| `hosts` | the Mac's IPv4 addresses, comma-separated (may be empty) |
+| `port` | the TCP port of the Mac's listener (may be empty) |
+
+Values are percent-encoded (`%20` for a space, `%2B` for `+`, `%26` for `&`). The device app registers the `mirrorhowl`
+URL scheme, so the Camera app's banner opens it; the app's own Scan QR Code reads the same link. After the user confirms
+"Pair with (name)?", the device sends the usual `pairRequest` with `code`, trying the Mac found over Bonjour whose `id`
+matches (else the service named `name`), then `hosts` with `port`. New Code on the Mac makes a new code and a new QR
+code; a code that expires while the window is open is replaced by itself.
+
+## Pairing by approval
+
+Like Bluetooth's numeric comparison: either side starts, both screens show the same 6-digit number made from a random
+nonce of each side, and the user allows it on the side that was asked. Allow issues the token exactly as the typed
+code does.
+
+**The number.** Each side makes a nonce of 16 random bytes and sends it as base64. The number is SHA-256 over the
+ASCII bytes `mirrorhowl-pair-v1`, then the device's 16 nonce bytes, then the Mac's 16 nonce bytes; the first 4 bytes
+of the digest as a big-endian unsigned integer, modulo 1,000,000, written as 6 digits with leading zeros. Screens show
+it as two groups of three ("482 913"). Test vector: device nonce 16 bytes of `0x01` and Mac nonce 16 bytes of `0x02`
+give `040554`.
+
+**The device asks** (the user taps the Mac in the device app). On a connection to the Mac's `_devmirror._tcp`:
+
+1. Device to Mac, `pairApprovalRequest` (instead of `pairRequest`):
+
+   ```json
+   {"protocolVersion": 1, "deviceId": "6F1C...", "deviceName": "iPad", "deviceFamily": "ipad", "model": "iPad16,3",
+    "nonce": "base64 of 16 bytes"}
+   ```
+
+2. Mac to device, `pairChallenge` `{"nonce": "base64 of 16 bytes"}`. Both now show the number. The device says "Make
+   sure (Mac) shows 482 913, then click Allow on the Mac"; the Mac shows "Pair iPad? Make sure both show 482 913" with
+   Allow and Don't Allow.
+3. Mac to device, `pairResult`: `{"ok": true, "token": "...", "macName": "..."}` after Allow, as for a typed code (the
+   connection is then trusted and stays open as the app's), or `{"ok": false, "error": "... did not allow pairing."}`
+   and close.
+
+The Mac answers `pairResult` with `ok: false` at once when another request is waiting for its user, after 5 requests
+in 5 minutes (like the 5 wrong codes), and for another protocol version or a bad nonce. The prompt gives up after 60
+seconds (`ok: false`). The Mac keeps pinging the waiting connection and the device answers, as on any connection.
+
+**The Mac asks** (the user clicks Pair next to a device under Available). The Mac connects to the device's
+`_mirrorhowl-dev._tcp` advert:
+
+1. Mac to device, `pairInvite`:
+
+   ```json
+   {"protocolVersion": 1, "macName": "Studio Mac", "serviceName": "Studio Mac", "nonce": "base64 of 16 bytes"}
+   ```
+
+   `serviceName` is the Mac's `_devmirror._tcp` service name, where the device connects after pairing.
+2. Device to Mac, `pairChallenge` `{"nonce": "..."}`. Both show the number; the device shows "Pair with Studio Mac?
+   Make sure both show 482 913." with Allow and Don't Allow. A device that is paired, pairing or already showing a
+   prompt answers `pairDecision` `{"allow": false}` at once and closes.
+3. Device to Mac, `pairDecision`:
+
+   ```json
+   {"allow": true, "deviceId": "6F1C...", "deviceName": "iPad", "deviceFamily": "ipad", "model": "iPad16,3"}
+   ```
+
+   or `{"allow": false}` and close.
+4. After `allow`, Mac to device, `pairResult` `{"ok": true, "token": "...", "macName": "..."}`, then the Mac closes.
+   The device keeps the token, stops advertising and connects to `serviceName` with a `hello` as usual.
+
+The Mac's Cancel sends `goodbye` on the invite connection and closes it; the device then drops its prompt. Either
+side gives up after 60 seconds. The invite connection carries only these frames (no pings).
+
+Optional keys may be missing: `deviceFamily` and `model` in the request, everything but `allow` in the decision. JSON
+is sent with sorted keys; readers must not depend on the order. The number only shows that the user approves the
+device they meant: the connection is plain TCP on the local network, like the rest of the protocol.
 
 ## Hello
 
@@ -113,10 +231,14 @@ Every later connection starts with `hello`:
 {"protocolVersion": 1, "deviceId": "6F1C...", "deviceName": "iPad", "token": "...", "role": "broadcast"}
 ```
 
-The Mac answers `authResult` `{"ok": true, "macName": "...", "connection": "direct"}` (`connection` is the Mac's
-Connection setting, `direct` or `router`). If the token or the protocol version is wrong it answers
+`role` is `app`, `broadcast` or `share`.
+
+The Mac answers `authResult` `{"ok": true, "macName": "...", "connection": "direct", "features": ["androidControl"]}`
+(`connection` is the Mac's Connection setting, `direct` or `router`; `features` lists what the Mac supports beyond this
+document: `"androidControl"` means it handles Android's control messages `0x60` to `0x67`, docs/android.md. Missing
+means none). If the token or the protocol version is wrong it answers
 `{"ok": false, "error": "..."}` and closes. Before a connection is trusted, the Mac ignores everything except
-`hello` and `pairRequest`.
+`hello`, `pairRequest` and `pairApprovalRequest`.
 
 ## Device info
 
@@ -128,7 +250,7 @@ Sent by the app after it connects, and by the broadcast extension whenever the o
   "screenWidthPoints": 1032, "screenHeightPoints": 1376,
   "screenWidthPixels": 2064, "screenHeightPixels": 2752,
   "scale": 2, "orientation": 1,
-  "appBundleId": "com.yourname.MirrorPad", "deviceFamily": "ipad", "displayCornerRadius": 18
+  "appBundleId": "com.yourname.MirrorHowl", "deviceFamily": "ipad", "displayCornerRadius": 18
 }
 ```
 
@@ -138,7 +260,7 @@ Sent by the app after it connects, and by the broadcast extension whenever the o
 - `appBundleId` lets the Mac bring the device app to the front (CoreDevice app service). Older apps also send
   `wifiAddress`; the Mac ignores it.
 - `displayCornerRadius` is the screen's real corner radius in points, so the Mac window has the exact shape.
-- `deviceFamily` is `iphone` or `ipad`. Older apps leave it out; the Mac then uses the model (`iPhone...` is an iPhone).
+- `deviceFamily` is `iphone`, `ipad` or `android`. Older apps leave it out; the Mac then uses the model (`iPhone...` is an iPhone).
 - On iOS 27 the broadcast buffers can arrive already rotated and marked upright, so the Mac takes the real interface
   orientation from SpringBoard (CoreDevice, see docs/coredevice-hid.md) when it needs it (camera dot, Dynamic Island).
 
@@ -168,7 +290,9 @@ u64 pts (microseconds) | u8 flags | u8 orientation | AVCC data
 
 - `pts` is the capture time on the device's monotonic clock, in µs. With the clock offset from ping/pong (the sample
   with the smallest round trip), the Mac computes glass-to-glass latency.
-- `flags` bit 0 is set for keyframes (IDR).
+- `flags` bit 0 is set for keyframes (IDR). Bit 1 marks a refresh: when the screen stops changing, the device sends
+  its last picture once more as a sharp keyframe 250 ms later (and right away after `requestKeyframe`); the Mac leaves
+  it out of latency figures.
 - `orientation` is the same number as in device info.
 - AVCC data is one or more NAL units, each preceded by its length as a 4-byte big-endian integer. This is
   exactly what VideoToolbox produces, so the device sends it as is.
@@ -190,12 +314,21 @@ The Mac sends `stopBroadcast` `{"reason": "Sharing was stopped from the Mac."}` 
 extension ends the broadcast with that message.
 
 Starting a broadcast needs the system sheet. The Mac brings the device app to the front, then sends `openBroadcastPicker`
-on the app connection; the app opens its broadcast picker as a tap on its button would (Device Mirroring is preselected),
+on the app connection; the app opens its broadcast picker as a tap on its button would (Mirror Howl is preselected),
 and the Mac taps the sheet's Start Sharing (see docs/mcp-tools.md, start_screen_share). The app sends `appState`
 `{"inFront": true}` when it connects and whenever it comes to the front or goes to the background (a system sheet or
 alert over it still counts as in front), so the Mac knows whether to go back to another app afterwards.
 
-On the device, the app's Start Sharing button opens the same sheet. The broadcast extension writes whether it is sharing
+On the device, the app's Start Sharing button opens the same sheet (iOS always asks there) and sends
+`confirmBroadcastSheet` on the app connection. When fast touch is ready, the Mac then reads the screen and taps the sheet's
+Start Sharing for the user, as above but without opening the picker again; otherwise the user taps it.
+
+Whenever the app opens the sheet (either way), it sends `broadcastSheetShown` once the sheet is up: the sheet belongs
+to the system, so the app sees it as becoming inactive, waits 800 ms for the slide-in (until the sheet takes touches) and sends the whole screen as the
+frame (as the screen is held). The first time on a device model and orientation, the Mac finds Start Sharing by reading the
+screen and remembers where it is as a fraction of the sheet's frame; later it taps that spot as soon as the frame
+arrives and reads the screen only if no picture follows within 5 s (iOS counts down 3, 2, 1 after Start). Reading the screen before the broadcast runs
+needs a CoreDevice screenshot, which takes seconds on an iPhone. The broadcast extension writes whether it is sharing
 to the App Group (`broadcasting`) and posts the Darwin notification `<app group>.broadcastChanged`; the app's button
 reads it and says Stop Sharing while it is on. Stop Sharing posts `<app group>.stopBroadcast`, and the extension ends
 the broadcast ("Sharing stopped on the iPad."). iOS then shows its own "Live Broadcast ... has stopped" alert; an
@@ -215,7 +348,8 @@ wire; the Mac mirrors only its own preview of the front camera.
 
 ## Files
 
-Files go both ways on channel 3 of the app connection, up to 2 GB each, in 256 KB chunks:
+Files go both ways on channel 3 of the app connection (device to Mac also on a `share` connection: Share, Mirror Howl
+in Photos, Files or any app sends the items without the app being open), up to 2 GB each, in 256 KB chunks:
 
 1. `fileBegin` `{"transferId": 7, "name": "photo.png", "size": 700000, "contentType": "public.png"}`
 2. `fileChunk` frames: u32 transfer id, then the bytes, in order.
@@ -225,7 +359,7 @@ Files go both ways on channel 3 of the app connection, up to 2 GB each, in 256 K
 The sender waits until the network takes each chunk before reading the next, so memory use stays flat. If it gives
 up, it sends `fileCancel`. The receiver writes to a hidden partial file and renames it only when every byte arrived;
 names are cleaned (no folders, no hidden files) and never overwrite an existing file ("photo 2.png").
-The Mac saves into `~/Downloads/Device Mirroring`; the device saves into Documents/Received (visible in Files).
+The Mac saves into `~/Downloads/Mirror Howl`; the device saves into Documents/Received (visible in Files).
 
 ## Keep-alive and clocks
 
@@ -283,5 +417,5 @@ latency p50 and p95 per transport, and the Debug overlay shows which one the scr
 
 ## Versioning
 
-`protocolVersion` is in `hello` and `pairRequest`. The Mac refuses versions it does not speak, with a message that
+`protocolVersion` is in `hello`, `pairRequest`, `pairApprovalRequest`, `pairInvite` and the device advert (`pv`). The Mac refuses versions it does not speak, with a message that
 says to update both apps. New message types get new numbers; existing layouts do not change within a version.
