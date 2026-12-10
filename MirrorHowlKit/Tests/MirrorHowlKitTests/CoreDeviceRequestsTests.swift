@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 /// Byte fixtures produced by pymobiledevice3 (create_xpc_wrapper with message id 1 and wanting_reply, fixed UUIDs), so
 /// the app, screenshot, clipboard, lock state and rotation requests are exactly what pymobiledevice3 sends.
