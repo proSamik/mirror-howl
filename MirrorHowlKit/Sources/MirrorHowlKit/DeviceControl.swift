@@ -20,7 +20,7 @@ public struct InstalledApp: Codable, Sendable, Equatable {
     public init(bundleId: String, name: String, running: Bool) { self.bundleId = bundleId; self.name = name; self.running = running }
 }
 
-/// The device's CoreDevice services other than touch, over the same tunnel (Apps/MirrorMac/CoreDeviceServices.swift).
+/// The device's CoreDevice services other than touch, over the same tunnel (Apps/MirrorHowlMac/CoreDeviceServices.swift).
 public protocol DeviceServices: Sendable {
     /// Opens the app, or brings it to the front.
     func launchApp(bundleId: String) async throws
@@ -134,6 +134,18 @@ public struct DeviceControl: Sendable {
         try await injector().button(HIDButton(button), hold: 0.05)
     }
 
+    /// An action the platform does itself (Android). False on iPhone and iPad.
+    public func globalAction(_ name: String) async throws -> Bool {
+        guard let touch, await touch.isReady() else { return false }
+        return try await touch.globalAction(name)
+    }
+
+    /// The real elements on screen when the platform has them (Android), else nil.
+    public func accessibilityItems() async throws -> [ScreenTextItem]? {
+        guard let touch, await touch.isReady() else { return nil }
+        return try await touch.accessibilityItems()
+    }
+
     /// The side (power) button: locks the device.
     public func lock() async throws {
         try await injector().button(.lock, hold: 0.05)
@@ -141,6 +153,9 @@ public struct DeviceControl: Sendable {
 
     /// Types into the focused field as hardware key presses. "\n" is Return, "\t" Tab, "\u{8}" Delete.
     public func typeText(_ text: String) async throws {
+        // Android types text itself; a "\n" at the end presses the keyboard's action key.
+        let submit = text.hasSuffix("\n")
+        if try await injector().inputText(submit ? String(text.dropLast()) : text, submit: submit) { return }
         let strokes = try HIDKeyboard.strokes(for: text)
         try await injector().keys(strokes)
     }
