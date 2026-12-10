@@ -57,38 +57,56 @@ struct CoordinateMapperTests {
     }
 }
 
-@Suite("UI tree trimming")
-struct UITreeTests {
-    let source: JSONValue = [
-        "type": "XCUIElementTypeApplication", "name": "Settings", "label": "Settings", "rect": ["x": 0, "y": 0, "width": 1032, "height": 1376],
-        "isVisible": "1", "isEnabled": "1",
-        "children": [
-            ["type": "Window", "rect": ["x": 0, "y": 0, "width": 1032, "height": 1376], "isVisible": "1", "children": [
-                ["type": "Button", "label": "General", "name": "com.apple.settings.general", "rect": ["x": 10, "y": 100, "width": 300, "height": 44], "isVisible": "1", "isEnabled": "1"],
-                ["type": "Other", "rect": ["x": 0, "y": 0, "width": 10, "height": 10], "isVisible": "1"],
-                ["type": "StaticText", "label": "Hidden", "rect": ["x": 0, "y": 0, "width": 10, "height": 10], "isVisible": "0"],
-                ["type": "Switch", "label": "Wi-Fi", "value": "1", "rect": ["x": 10, "y": 200, "width": 51, "height": 31], "isVisible": "1", "isEnabled": "0"],
-            ]],
-        ],
-    ]
+@Suite("Screen text")
+struct ScreenTextTests {
+    let screen = CGSizeValue(width: 1000, height: 500)
 
-    @Test func keepsVisibleUsefulElements() {
-        let els = UITreeTrimmer.elements(from: source)
-        #expect(els.map(\.type) == ["Button", "Switch"])
-        #expect(els[0].text == "General | com.apple.settings.general")
-        #expect(els[0].centerX == 160 && els[0].centerY == 122)
-        #expect(els[1].enabled == false)
+    @Test func visionBoxesBecomePointsFromTheTop() {
+        // Vision's origin is the bottom left: a box at the top left corner.
+        let e = ScreenText.item(text: "General", confidence: 1, box: CGRect(x: 0.1, y: 0.8, width: 0.2, height: 0.1), screen: screen)
+        #expect(abs(e.x - 100) < 1e-9 && abs(e.y - 50) < 1e-9 && abs(e.width - 200) < 1e-9 && abs(e.height - 50) < 1e-9)
+        #expect(abs(e.centerX - 200) < 1e-9 && abs(e.centerY - 75) < 1e-9)
+    }
+
+    @Test func matchesWholeTextThenWordsThenAnywhere() {
+        let items = [
+            ScreenTextItem(text: "General Info", x: 0, y: 100, width: 120, height: 20),
+            ScreenTextItem(text: "Generally", x: 0, y: 200, width: 90, height: 20),
+            ScreenTextItem(text: "General >", x: 0, y: 300, width: 90, height: 20),
+        ]
+        #expect(ScreenText.find("general", in: items).map(\.text) == ["General >", "General Info", "Generally"])
+        // A word inside a longer line is narrowed to that word.
+        let info = ScreenText.find("Info", in: items)[0]
+        #expect(abs(info.x - 80) < 1e-9 && abs(info.width - 40) < 1e-9)
+        #expect(ScreenText.find("Bluetooth", in: items).isEmpty)
+        #expect(ScreenText.find("  ", in: items).isEmpty)
+    }
+
+    @Test func readingOrderKeepsRowsTogether() {
+        let items = [
+            ScreenTextItem(text: "right", x: 500, y: 102, width: 50, height: 20),
+            ScreenTextItem(text: "below", x: 0, y: 200, width: 50, height: 20),
+            ScreenTextItem(text: "left", x: 10, y: 100, width: 50, height: 20),
+        ]
+        #expect(ScreenText.readingOrder(items).map(\.text) == ["left", "right", "below"])
     }
 
     @Test func renderIsCompactAndCapped() {
-        let text = UITreeTrimmer.render(source)
-        #expect(text.contains("Button \"General | com.apple.settings.general\" frame=(10,100,300,44) center=(160,122)"))
-        #expect(text.contains("Switch \"Wi-Fi | 1\""))
-        #expect(text.contains("disabled"))
-        #expect(!text.contains("Hidden"))
-        let capped = UITreeTrimmer.render(source, maxElements: 1)
-        #expect(capped.contains("1 more elements not shown"))
-        #expect(UITreeTrimmer.render(.object([:])).hasPrefix("No visible elements"))
+        let items = [ScreenTextItem(text: "General", x: 10, y: 100, width: 300, height: 44), ScreenTextItem(text: "Wi-Fi", x: 10, y: 200, width: 51, height: 31)]
+        let text = ScreenText.render(items)
+        #expect(text.contains("\"General\" frame=(10,100,300,44) center=(160,122)"))
+        #expect(ScreenText.render(items, maxElements: 1).contains("1 more not shown"))
+        #expect(ScreenText.render([]).hasPrefix("No text found"))
+    }
+
+    @Test func recognizesDrawnText() async throws {
+        let png = TextPicture.png(width: 800, height: 400, lines: [("Bluetooth", 100, 100, 48), ("Airplane Mode", 100, 250, 48)])
+        let items = try await ScreenText.recognize(image: png, screen: CGSizeValue(width: 400, height: 200))
+        let bt = try #require(ScreenText.find("Bluetooth", in: items).first)
+        // Drawn from (100, 100) px, 48 px tall: about (50, 50) pt with a 24 pt line.
+        #expect(abs(bt.x - 50) < 6 && abs(bt.centerY - 62) < 8)
+        #expect(ScreenText.find("Airplane Mode", in: items).count == 1)
+        await #expect(throws: HubError.self) { try await ScreenText.recognize(image: Data([1, 2, 3]), screen: screen) }
     }
 }
 
