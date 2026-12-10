@@ -37,20 +37,27 @@ enum DeviceDirectory {
 }
 
 
+/// Where a device's other CoreDevice services listen: the tunnel's address and each service's port (from RSD).
+struct CoreDeviceEndpoint: Sendable {
+    let address: String
+    let ports: [String: Int]
+}
+
 /// The open path to one device's HID service: the tunnel assertion, the RSD connection that listed the services,
-/// the Indigo HID service that takes touches and buttons, and the universal HID service, used only to ping.
+/// the Indigo HID service that takes touches, buttons and keys, and the universal HID service, used only to ping.
 private final class HIDLink: Sendable {
     let id: Int
     let tunnel: CoreDeviceTunnel
     let rsd: RemoteXPCConnection
     let indigo: RemoteXPCConnection
+    let ports: [String: Int]
     let tunnelMs: Int, serviceMs: Int
     /// Opened in the background (it takes up to 0.6 s and only pings need it); nil until then, or after close.
     private let probeSlot = Locked<(probe: RemoteXPCConnection?, closed: Bool)>((nil, false))
     var probe: RemoteXPCConnection? { probeSlot.value.probe }
 
-    private init(id: Int, tunnel: CoreDeviceTunnel, rsd: RemoteXPCConnection, indigo: RemoteXPCConnection, tunnelMs: Int, serviceMs: Int) {
-        self.id = id; self.tunnel = tunnel; self.rsd = rsd; self.indigo = indigo
+    private init(id: Int, tunnel: CoreDeviceTunnel, rsd: RemoteXPCConnection, indigo: RemoteXPCConnection, ports: [String: Int], tunnelMs: Int, serviceMs: Int) {
+        self.id = id; self.tunnel = tunnel; self.rsd = rsd; self.indigo = indigo; self.ports = ports
         self.tunnelMs = tunnelMs; self.serviceMs = serviceMs
     }
 
@@ -67,7 +74,7 @@ private final class HIDLink: Sendable {
             }
             let indigo = RemoteXPCConnection(host: tunnel.address, port: port, name: "indigo HID")
             do { try await indigo.open() } catch { rsd.close(); throw error }
-            let link = HIDLink(id: id, tunnel: tunnel, rsd: rsd, indigo: indigo,
+            let link = HIDLink(id: id, tunnel: tunnel, rsd: rsd, indigo: indigo, ports: ports,
                                tunnelMs: (t1 - t0).milliseconds, serviceMs: (clock.now - t1).milliseconds)
             if let p = ports[CoreDeviceProtocol.universalHIDService] { link.openProbe(port: p) }
             return link
@@ -125,8 +132,8 @@ private final class HIDLink: Sendable {
 }
 
 /// Fast touch for one device, inside the app: keeps the CoreDevice tunnel and the Indigo HID service open, so a tap
-/// takes about 30 ms instead of about 1.3 s through WebDriverAgent. Reports "not ready" while it connects, so input
-/// falls back to the Agent Bridge, and reconnects (with backoff) when the tunnel drops.
+/// takes about 30 ms. Reports "not ready" while it connects, and reconnects (with backoff) when the tunnel drops. The
+/// other CoreDevice services (CoreDeviceServices.swift) ride on the same tunnel.
 ///
 /// Requests run in order on one worker. Live touches (`stream`) need no answer; when moves back up, only the newest
 /// move of a touch is sent. Positions are 0...1 in the panel's native portrait orientation.
@@ -139,6 +146,7 @@ final class CoreDeviceHID: TouchInjector, @unchecked Sendable {
         case tap(x: Double, y: Double, hold: Double)
         case path([NativeTouch.Point], edge: Int)
         case button(page: Int, code: Int, hold: Double)
+        case keys([KeyStroke])
         case down(touch: Int, x: Double, y: Double, edge: Int)
         case move(touch: Int, x: Double, y: Double)
         case up(touch: Int, x: Double, y: Double)
@@ -150,6 +158,7 @@ final class CoreDeviceHID: TouchInjector, @unchecked Sendable {
             case .tap: "tap"
             case .path: "path"
             case .button: "button"
+            case .keys: "keys"
             case .down: "down"
             case .move: "move"
             case .up: "up"
@@ -186,6 +195,12 @@ final class CoreDeviceHID: TouchInjector, @unchecked Sendable {
     }
 
     func isReady() async -> Bool { lock.withLock { ready } }
+
+    /// The open tunnel and its service ports, for the other CoreDevice services.
+    func endpoint() throws -> CoreDeviceEndpoint {
+        guard let l = currentLink, lock.withLock({ ready }) else { throw HubError(lock.withLock { status }) }
+        return CoreDeviceEndpoint(address: l.tunnel.address, ports: l.ports)
+    }
 
     func start() {
         let begin = lock.withLock { () -> Bool in
@@ -351,6 +366,20 @@ final class CoreDeviceHID: TouchInjector, @unchecked Sendable {
             try await l.indigo.send(CoreDeviceProtocol.button(page: page, code: code, state: .down))
             try await Task.sleep(for: .seconds(hold))
             try await l.indigo.send(CoreDeviceProtocol.button(page: page, code: code, state: .up))
+        case .keys(let strokes):
+            // Keys are Indigo button events on the keyboard page. A short hold, like a finger on a key, so fast
+            // repeats of one letter are not merged.
+            func key(_ usage: Int, _ state: CoreDeviceProtocol.ButtonState) async throws {
+                try await l.indigo.send(CoreDeviceProtocol.button(page: HIDKeyboard.usagePage, code: usage, state: state))
+            }
+            for k in strokes {
+                for m in k.modifiers { try await key(m, .down) }
+                try await key(k.usage, .down)
+                try await Task.sleep(for: .milliseconds(Self.keyHoldMs))
+                try await key(k.usage, .up)
+                for m in k.modifiers.reversed() { try await key(m, .up) }
+                try await Task.sleep(for: .milliseconds(Self.keyGapMs))
+            }
         case .down(let t, let x, let y, let edge):
             touches[t] = (x, y, edge)
             try await finger(x, y, .start, edge: edge)
@@ -423,6 +452,13 @@ final class CoreDeviceHID: TouchInjector, @unchecked Sendable {
 
     func button(_ name: HIDButton, hold: Double) async throws {
         try await request(.button(page: name.usage.page, code: name.usage.code, hold: hold), timeout: hold + 1)
+    }
+
+    static let keyHoldMs = 12, keyGapMs = 8
+
+    func keys(_ strokes: [KeyStroke]) async throws {
+        let seconds = Double(strokes.count * (Self.keyHoldMs + Self.keyGapMs)) / 1000
+        try await request(.keys(strokes), timeout: seconds + 1)
     }
 }
 
