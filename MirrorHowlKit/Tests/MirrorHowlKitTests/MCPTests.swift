@@ -3,7 +3,7 @@ import CoreText
 import Foundation
 import ImageIO
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 /// A hub with nothing connected, like the Mac app right after launch.
 struct EmptyHub: DeviceHub {
@@ -137,7 +137,7 @@ enum TextPicture {
 }
 
 func makeServer(hub: any DeviceHub, token: String = "secret") -> MCPServer {
-    MCPServer(name: "device-mirroring", title: "Device Mirroring", version: "0.1.0", instructions: AgentToolbox.instructions,
+    MCPServer(name: "mirror-howl", title: "Mirror Howl", version: "0.1.0", instructions: AgentToolbox.instructions,
               token: token, provider: AgentToolbox(hub: hub, settleDelay: .zero))
 }
 
@@ -155,7 +155,7 @@ struct MCPServerTests {
         let json = try JSONValue.decode(res.body)
         #expect(json["id"] == 1)
         #expect(json["result"]?["protocolVersion"] == "2025-11-25")
-        #expect(json["result"]?["serverInfo"]?["name"] == "device-mirroring")
+        #expect(json["result"]?["serverInfo"]?["name"] == "mirror-howl")
         #expect(json["result"]?["capabilities"]?["tools"] != nil)
         #expect(json["result"]?["instructions"]?.stringValue?.contains("screenshot before every action") == true)
         #expect(json["result"]?["instructions"]?.stringValue?.contains("get_ui_tree") == true)
