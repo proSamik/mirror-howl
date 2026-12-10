@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 import os
-import MirrorKit
+import MirrorHowlKit
 
 /// Receives video over UDP (the real-time path), next to each device's TCP control connection.
 ///
@@ -20,7 +20,7 @@ final class UDPVideoServer: @unchecked Sendable {
         init(id: UInt32, key: SymmetricKey, peer: PeerConnection) { self.id = id; self.key = key; self.peer = peer }
     }
 
-    private let queue = DispatchQueue(label: "devicemirroring.udp", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "mirrorhowl.udp", qos: .userInteractive)
     private var listener: NWListener?
     private var timer: DispatchSourceTimer?
     private var ticks = 0
