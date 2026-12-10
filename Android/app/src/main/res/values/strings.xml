@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mirror Howl</string>
+    <string name="accessibility_description">Lets your paired Mac tap, swipe, type and use Home, Back and Recents on this device, read the screen\'s layout for AI agents, and tap Start when the Mac asks to share the screen. Nothing is sent anywhere except your Mac on your local network.</string>
+    <string name="accessibility_summary">Control from your Mac</string>
+    <string name="notification_channel">Connection to your Mac</string>
+</resources>
