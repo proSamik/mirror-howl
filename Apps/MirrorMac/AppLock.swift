@@ -36,10 +36,6 @@ final class AppLock {
 
     init() {
         isLocked = UserDefaults.standard.object(forKey: "requireUnlock") as? Bool ?? AppLock.lockByDefault
-        #if DEBUG
-        // The demo device (input self-test) runs without a person at the Mac.
-        if UserDefaults.standard.string(forKey: "DMDemoBridge") != nil { isLocked = false }
-        #endif
     }
 
     func start() {
