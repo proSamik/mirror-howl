@@ -31,7 +31,7 @@ class CameraStreamer(private val context: Context, private val owner: LifecycleO
     private var provider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var preview: Preview? = null
-    private var renderer: CameraRenderer? = null
+    private var renderer: SurfaceRenderer? = null
     @Volatile private var encoder: VideoEncoder? = null
     @Volatile private var connection: MirrorConnection? = null
     private var bufferSize = Size(1280, 720)
@@ -69,7 +69,7 @@ class CameraStreamer(private val context: Context, private val owner: LifecycleO
         provider = p
         val selector = if (back) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
         if (!p.hasCamera(selector)) error("this phone has no ${if (back) "back" else "front"} camera")
-        val r = renderer ?: CameraRenderer().also { renderer = it }
+        val r = renderer ?: SurfaceRenderer("camera").also { renderer = it }
         val pv = Preview.Builder()
             .setResolutionSelector(
                 ResolutionSelector.Builder()
