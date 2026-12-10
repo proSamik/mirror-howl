@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import MirrorKit
+import MirrorHowlKit
 
 /// Runs the MCP server (Streamable HTTP, JSON responses) on 127.0.0.1 so agents on this Mac can drive the iPad.
 @MainActor
@@ -36,12 +36,12 @@ final class MCPHost {
 
     /// Ready to paste in Terminal.
     var claudeCommand: String {
-        "claude mcp add --transport http device-mirroring \(endpoint) --header \"Authorization: Bearer \(token)\""
+        "claude mcp add --transport http mirror-howl \(endpoint) --header \"Authorization: Bearer \(token)\""
     }
 
     /// For clients that only speak stdio.
     var stdioCommand: String {
-        "claude mcp add device-mirroring -e DEVICE_MIRRORING_URL=\(endpoint) -e DEVICE_MIRRORING_TOKEN=\(token) -- node /path/to/device-mirroring/mcp/device-mirroring-mcp.mjs"
+        "claude mcp add mirror-howl -e MIRROR_HOWL_URL=\(endpoint) -e MIRROR_HOWL_TOKEN=\(token) -- node /path/to/mirror-howl/mcp/mirror-howl-mcp.mjs"
     }
 
     /// Called on the main actor with each tool name an agent calls.
@@ -52,7 +52,7 @@ final class MCPHost {
         http?.stop()
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
         let server = MCPServer(
-            name: "device-mirroring", title: "Device Mirroring (iPhone and iPad)", version: version,
+            name: "mirror-howl", title: "Mirror Howl (iPhone and iPad)", version: version,
             instructions: AgentToolbox.instructions, token: token, provider: AgentToolbox(hub: hub),
             onClientConnected: { [weak self] name in Task { @MainActor in self?.lastClient = name ?? "An MCP client"; self?.lastActivity = Date() } },
             onToolCall: { [weak self] tool in Task { @MainActor in self?.lastTool = tool; self?.lastActivity = Date(); self?.onToolCall?(tool) } })
