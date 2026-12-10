@@ -1,0 +1,17 @@
+# Gradle and Android build outputs
+.gradle/
+build/
+.kotlin/
+*.apk
+*.aab
+captures/
+
+# Machine-specific (SDK path) and secrets: never commit
+local.properties
+keystore.properties
+*.jks
+*.keystore
+
+# IDE
+.idea/
+*.iml
