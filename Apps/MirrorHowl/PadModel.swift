@@ -74,27 +74,46 @@ final class PadModel {
     /// Start Sharing was tapped and the broadcast is not running yet.
     var isStartingShare = false
 
-    /// Opens the sharing sheet and tells the Mac once it is up, so the Mac can tap Start at once. The sheet belongs to
-    /// the system (not this app's views): the app sees it as becoming inactive. The frame sent is the whole screen;
-    /// the Mac remembers the button's spot per model.
+    /// Opens the sharing sheet and tells the Mac the moment it starts to come up, so the Mac can tap Start at once
+    /// (measured on iPhone: the sheet takes a tap as soon as the Mac hears of it). The sheet belongs to the system (not
+    /// this app's views): the app sees it as resigning active. The frame sent is the whole screen; the Mac remembers
+    /// the button's spot per model.
     func openPicker() {
         // Already inactive (an alert such as "Live Broadcast ... has stopped" is up): the picker cannot show, and
         // becoming inactive would not mean the sheet is up.
         let wasActive = UIApplication.shared.applicationState == .active
-        BroadcastPicker.open()
-        guard wasActive else { return }
-        Task { @MainActor in
-            for _ in 0..<60 {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard UIApplication.shared.applicationState == .inactive else { continue }
-                try? await Task.sleep(for: .milliseconds(800)) // the slide-in, until the sheet takes touches
-                let size = settings.screenPoints
-                let landscape = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.effectiveGeometry.interfaceOrientation.isLandscape }.first ?? false
-                let w = landscape ? size.height : size.width, h = landscape ? size.width : size.height
-                control?.send(.json(.broadcastSheetShown, SheetFrame(x: 0, y: 0, width: w, height: h)))
-                return
+        if wasActive {
+            stopWatchingForSheet()
+            sheetObserver = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.sheetCameUp() }
             }
         }
+        BroadcastPicker.open()
+        guard wasActive else { return }
+        // The sheet did not come up (sharing already runs, or the picker was not on screen): stop waiting.
+        sheetWatch += 1
+        let watch = sheetWatch
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            if self.sheetWatch == watch { self.stopWatchingForSheet() }
+        }
+    }
+
+    @ObservationIgnored private var sheetObserver: NSObjectProtocol?
+    @ObservationIgnored private var sheetWatch = 0
+
+    private func stopWatchingForSheet() {
+        if let sheetObserver { NotificationCenter.default.removeObserver(sheetObserver) }
+        sheetObserver = nil
+    }
+
+    private func sheetCameUp() {
+        guard sheetObserver != nil else { return }
+        stopWatchingForSheet()
+        let size = settings.screenPoints
+        let landscape = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.effectiveGeometry.interfaceOrientation.isLandscape }.first ?? false
+        let w = landscape ? size.height : size.width, h = landscape ? size.width : size.height
+        control?.send(.json(.broadcastSheetShown, SheetFrame(x: 0, y: 0, width: w, height: h)))
     }
 
     /// Asks the broadcast extension to end the broadcast, with no system sheet.
