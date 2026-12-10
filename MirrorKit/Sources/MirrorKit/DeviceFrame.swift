@@ -69,9 +69,9 @@ public enum DeviceFrame {
     // MARK: Positions from the interface orientation
 
     /// Where a point of the device's native portrait frame appears on screen for an interface orientation (from
-    /// WebDriverAgent's GET /orientation). The broadcast buffer's orientation cannot be used: on iPadOS 27 the buffer
-    /// arrives already rotated, marked "up".
-    /// landscapeRight ("LANDSCAPE"): the device is turned counter-clockwise, so its right edge is at the top.
+    /// SpringBoard). The broadcast buffer's orientation cannot be used: on iPadOS 27 the buffer arrives already
+    /// rotated, marked "up".
+    /// landscapeRight: the device is turned counter-clockwise, so its right edge is at the top.
     public static func interfacePoint(_ p: CGPoint, _ o: InterfaceOrientation) -> CGPoint {
         switch o {
         case .portrait: return p
