@@ -9,6 +9,8 @@ public enum SystemAction: String, Sendable, CaseIterable, Codable {
     case notificationCenter = "notification_center"
     case spotlight
     case lock
+    /// Back: Android's back action; on iPhone and iPad the swipe from the left edge.
+    case back
 
     public var title: String {
         switch self {
@@ -18,6 +20,7 @@ public enum SystemAction: String, Sendable, CaseIterable, Codable {
         case .notificationCenter: return "Notification Center"
         case .spotlight: return "Spotlight"
         case .lock: return "Lock"
+        case .back: return "Back"
         }
     }
 }
@@ -70,7 +73,7 @@ public enum SystemGestures {
         case .ipad:
             let x = s.width - 58
             return [.move(x: x, y: 2, ms: 0), .down, .move(x: x, y: min(450, s.height - 1), ms: ms), .up]
-        case .iphone:
+        case .iphone, .android:
             let x = s.width - max(24, s.width * 0.08)
             return [.move(x: x, y: 2, ms: 0), .down, .move(x: x, y: s.height * 0.5, ms: ms), .up]
         }
@@ -89,6 +92,11 @@ public enum SystemGestures {
         [.move(x: s.width / 2, y: s.height * 0.35, ms: 0), .down, .move(x: s.width / 2, y: s.height * 0.6, ms: ms), .up]
     }
 
+    /// Swipe right from the left edge, mid height: iOS's back gesture in apps that use it.
+    public static func back(_ s: CGSizeValue) -> [TouchStep] {
+        [.move(x: 1, y: s.height / 2, ms: 0), .down, .move(x: s.width * 0.6, y: s.height / 2, ms: 220), .up]
+    }
+
     /// Swipe right along the bottom edge: iOS's gesture for the app used before the one in front.
     public static func previousApp(_ s: CGSizeValue) -> [TouchStep] {
         [.move(x: s.width * 0.25, y: s.height - 1, ms: 0), .down, .move(x: s.width * 0.75, y: s.height - 1, ms: 200), .up]
@@ -97,6 +105,9 @@ public enum SystemGestures {
     /// Runs a system action. Returns a short description.
     public static func perform(_ action: SystemAction, control: DeviceControl, family: DeviceFamily = .ipad,
                                tuning: FastGestureTuning = .standard) async throws -> String {
+        // Android's accessibility service has these as actions of its own.
+        if let name = AndroidGlobalAction.name(for: action), try await control.globalAction(name) { return "\(action.title) done." }
+        if family == .android, action == .spotlight { throw HubError("Spotlight is not on Android.") }
         switch action {
         case .home:
             try await control.press(.home)
@@ -114,6 +125,8 @@ public enum SystemGestures {
             try await control.press(.home)
             try? await Task.sleep(for: .milliseconds(tuning.homeSettleMs))
             try await control.performTouch(spotlight(await control.screenSize(), ms: tuning.edgeSwipeMs))
+        case .back:
+            try await control.performTouch(back(await control.screenSize()))
         }
         return "\(action.title) done."
     }
