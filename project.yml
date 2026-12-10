@@ -1,5 +1,5 @@
-# Device Mirroring. Generate the Xcode project with:  xcodegen generate
-name: DeviceMirroring
+# Mirror Howl. Generate the Xcode project with:  xcodegen generate
+name: MirrorHowl
 
 options:
   deploymentTarget:
@@ -15,8 +15,8 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "5"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
     IPHONEOS_DEPLOYMENT_TARGET: "26.0"
@@ -41,46 +41,54 @@ settings:
       VALIDATE_PRODUCT: YES
 
 packages:
-  MirrorKit:
-    path: MirrorKit
+  MirrorHowlKit:
+    path: MirrorHowlKit
 
 targets:
-  MirrorPad:
+  MirrorHowl:
     type: application
     platform: iOS
     sources:
-      - Apps/MirrorPad
-      - Apps/PadShared
+      - Apps/MirrorHowl
+      - Apps/MirrorHowlShared
     dependencies:
-      - target: MirrorPadBroadcast
-      - package: MirrorKit
+      - target: MirrorHowlBroadcast
+      - target: MirrorHowlShare
+      - package: MirrorHowlKit
       - sdk: ReplayKit.framework
     settings:
       base:
-        PRODUCT_NAME: MirrorPad
+        PRODUCT_NAME: MirrorHowl
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).MirrorPad
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).mirrorhowl
         SDKROOT: iphoneos
         SUPPORTED_PLATFORMS: iphoneos iphonesimulator
         SUPPORTS_MACCATALYST: NO
         LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks
         TARGETED_DEVICE_FAMILY: "1,2"
-        INFOPLIST_KEY_CFBundleDisplayName: Device Mirroring
+        INFOPLIST_KEY_CFBundleDisplayName: Mirror Howl
         # Hand-written entitlements, picked by ENABLE_MULTITASKING_CAMERA (Config/Signing.xcconfig). xcodegen does not
-        # write these files: MirrorPad.entitlements (default) and MirrorPad+MultitaskingCamera.entitlements.
-        CODE_SIGN_ENTITLEMENTS: Apps/MirrorPad/MirrorPad$(MULTITASKING_CAMERA_SUFFIX).entitlements
+        # write these files: MirrorHowl.entitlements (default) and MirrorHowl+MultitaskingCamera.entitlements.
+        CODE_SIGN_ENTITLEMENTS: Apps/MirrorHowl/MirrorHowl$(MULTITASKING_CAMERA_SUFFIX).entitlements
     info:
-      path: Apps/MirrorPad/Info.plist
+      path: Apps/MirrorHowl/Info.plist
       properties:
-        CFBundleDisplayName: Device Mirroring
+        CFBundleDisplayName: Mirror Howl
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).devicemirroring
-        NSLocalNetworkUsageDescription: Device Mirroring finds your Mac on the local network and sends it this iPad's screen.
+        MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).mirrorhowl
+        NSLocalNetworkUsageDescription: Mirror Howl finds your Mac on the local network and sends it this device's screen.
+        # The Mac's service, and this device's own advert while it is not paired (pairing by approval).
         NSBonjourServices:
           - _devmirror._tcp
-        NSCameraUsageDescription: Device Mirroring can send this camera to your Mac when you turn on Camera.
-        NSPhotoLibraryAddUsageDescription: Device Mirroring can save photos and videos your Mac sends to this iPad.
+          - _mirrorhowl-dev._tcp
+        NSCameraUsageDescription: Mirror Howl scans the pairing QR code your Mac shows, and sends this camera to your Mac when you turn on Camera.
+        # mirrorhowl://pair?... links (the Mac's pairing QR code, scanned with the Camera app) open the app and pair.
+        CFBundleURLTypes:
+          - CFBundleURLName: Mirror Howl pairing link
+            CFBundleURLSchemes:
+              - mirrorhowl
+        NSPhotoLibraryAddUsageDescription: Mirror Howl can save photos and videos your Mac sends to this device.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
@@ -96,20 +104,20 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
 
-  MirrorPadBroadcast:
+  MirrorHowlBroadcast:
     type: app-extension
     platform: iOS
     sources:
-      - Apps/MirrorPadBroadcast
-      - Apps/PadShared
+      - Apps/MirrorHowlBroadcast
+      - Apps/MirrorHowlShared
     dependencies:
-      - package: MirrorKit
+      - package: MirrorHowlKit
       - sdk: ReplayKit.framework
       - sdk: VideoToolbox.framework
     settings:
       base:
-        PRODUCT_NAME: MirrorPadBroadcast
-        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).MirrorPad.Broadcast
+        PRODUCT_NAME: MirrorHowlBroadcast
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).mirrorhowl.broadcast
         SDKROOT: iphoneos
         SUPPORTED_PLATFORMS: iphoneos iphonesimulator
         SUPPORTS_MACCATALYST: NO
@@ -118,18 +126,18 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
     entitlements:
-      path: Apps/MirrorPadBroadcast/MirrorPadBroadcast.entitlements
+      path: Apps/MirrorHowlBroadcast/MirrorHowlBroadcast.entitlements
       properties:
         com.apple.security.application-groups:
-          - group.$(BUNDLE_ID_PREFIX).devicemirroring
+          - group.$(BUNDLE_ID_PREFIX).mirrorhowl
     info:
-      path: Apps/MirrorPadBroadcast/Info.plist
+      path: Apps/MirrorHowlBroadcast/Info.plist
       properties:
-        CFBundleDisplayName: Device Mirroring
+        CFBundleDisplayName: Mirror Howl
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).devicemirroring
-        NSLocalNetworkUsageDescription: Device Mirroring sends this iPad's screen to your Mac on the local network.
+        MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).mirrorhowl
+        NSLocalNetworkUsageDescription: Mirror Howl sends this device's screen to your Mac on the local network.
         NSBonjourServices:
           - _devmirror._tcp
         NSExtension:
@@ -137,20 +145,65 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
           RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
 
-  MirrorCamera:
+  # Share → Mirror Howl in Photos, Files and other apps: sends the items to the Mac over its own short connection.
+  MirrorHowlShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Apps/MirrorHowlShare
+      - Apps/MirrorHowlShared
+    dependencies:
+      - package: MirrorHowlKit
+      - sdk: VideoToolbox.framework
+    settings:
+      base:
+        PRODUCT_NAME: MirrorHowlShare
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).mirrorhowl.share
+        SDKROOT: iphoneos
+        SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+        SUPPORTS_MACCATALYST: NO
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+    entitlements:
+      path: Apps/MirrorHowlShare/MirrorHowlShare.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(BUNDLE_ID_PREFIX).mirrorhowl
+    info:
+      path: Apps/MirrorHowlShare/Info.plist
+      properties:
+        CFBundleDisplayName: Mirror Howl
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).mirrorhowl
+        NSLocalNetworkUsageDescription: Mirror Howl sends what you share to your Mac on the local network.
+        NSBonjourServices:
+          - _devmirror._tcp
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 50
+              NSExtensionActivationSupportsImageWithMaxCount: 50
+              NSExtensionActivationSupportsMovieWithMaxCount: 50
+
+  MirrorHowlCamera:
     type: system-extension
     platform: macOS
     sources:
-      - Apps/MirrorCamera
+      - Apps/MirrorHowlCamera
     dependencies:
-      - package: MirrorKit
+      - package: MirrorHowlKit
       - sdk: CoreMediaIO.framework
     settings:
       base:
         # macOS finds a system extension by its bundle name, which must be its bundle identifier.
-        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).MirrorMac.Camera
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).mirrorhowl.mac.camera
         PRODUCT_NAME: $(PRODUCT_BUNDLE_IDENTIFIER)
-        PRODUCT_MODULE_NAME: MirrorCamera
+        PRODUCT_MODULE_NAME: MirrorHowlCamera
         PRODUCT_TYPE: com.apple.product-type.system-extension
         WRAPPER_EXTENSION: systemextension
         SDKROOT: macosx
@@ -159,46 +212,46 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks
     entitlements:
-      path: Apps/MirrorCamera/MirrorCamera.entitlements
+      path: Apps/MirrorHowlCamera/MirrorHowlCamera.entitlements
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.application-groups:
           - $(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
     info:
-      path: Apps/MirrorCamera/Info.plist
+      path: Apps/MirrorHowlCamera/Info.plist
       properties:
-        CFBundleDisplayName: Device Mirroring Camera
+        CFBundleDisplayName: Mirror Howl Camera
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundlePackageType: SYSX
-        NSSystemExtensionUsageDescription: Shows your iPhone or iPad camera as a webcam named Device Mirroring Camera in any Mac app.
+        NSSystemExtensionUsageDescription: Shows your iPhone or iPad camera as a webcam named Mirror Howl Camera in any Mac app.
         CMIOExtension:
           CMIOExtensionMachServiceName: $(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
 
-  MirrorMac:
+  MirrorHowlMac:
     type: application
     platform: macOS
     sources:
-      - Apps/MirrorMac
+      - Apps/MirrorHowlMac
     dependencies:
-      - package: MirrorKit
-      - target: MirrorCamera
+      - package: MirrorHowlKit
+      - target: MirrorHowlCamera
         embed: true
       - sdk: CoreMediaIO.framework
       - sdk: SystemExtensions.framework
     settings:
       base:
-        PRODUCT_NAME: Device Mirroring
+        PRODUCT_NAME: Mirror Howl
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        PRODUCT_MODULE_NAME: MirrorMac
-        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).MirrorMac
+        PRODUCT_MODULE_NAME: MirrorHowlMac
+        PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).mirrorhowl.mac
         SDKROOT: macosx
         SUPPORTED_PLATFORMS: macosx
         COMBINE_HIDPI_IMAGES: YES
         LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks
         ENABLE_HARDENED_RUNTIME: YES
     entitlements:
-      path: Apps/MirrorMac/MirrorMac.entitlements
+      path: Apps/MirrorHowlMac/MirrorHowlMac.entitlements
       properties:
         # No App Sandbox: this self-installed tool talks to remotepairingd, reads the socket table for the device's
         # tunnel and writes to the Mac's screenshot folder, which the sandbox forbids. The Hardened Runtime stays on.
@@ -206,25 +259,27 @@ targets:
         com.apple.developer.system-extension.install: true
         com.apple.security.device.camera: true
     info:
-      path: Apps/MirrorMac/Info.plist
+      path: Apps/MirrorHowlMac/Info.plist
       properties:
-        CFBundleDisplayName: Device Mirroring
+        CFBundleDisplayName: Mirror Howl
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.developer-tools
-        NSCameraUsageDescription: Device Mirroring sends your iPhone or iPad camera to the Device Mirroring Camera, the webcam other Mac apps can use.
-        NSSystemExtensionUsageDescription: Installs Device Mirroring Camera, a webcam that shows your iPhone or iPad camera.
-        NSLocalNetworkUsageDescription: Device Mirroring receives your device's screen on your local network.
+        NSCameraUsageDescription: Mirror Howl sends your iPhone or iPad camera to the Mirror Howl Camera, the webcam other Mac apps can use.
+        NSSystemExtensionUsageDescription: Installs Mirror Howl Camera, a webcam that shows your iPhone or iPad camera.
+        NSLocalNetworkUsageDescription: Mirror Howl receives your device's screen on your local network.
         NSBonjourServices:
           - _devmirror._tcp
+          - _mirrorhowl-dev._tcp
 
 schemes:
-  MirrorPad:
+  MirrorHowl:
     build:
       targets:
-        MirrorPad: all
-        MirrorPadBroadcast: all
-  MirrorMac:
+        MirrorHowl: all
+        MirrorHowlBroadcast: all
+        MirrorHowlShare: all
+  MirrorHowlMac:
     build:
       targets:
-        MirrorMac: all
+        MirrorHowlMac: all
