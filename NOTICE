@@ -3,21 +3,16 @@ Copyright 2026 The Device Mirroring Authors
 
 This product is licensed under the GNU Affero General Public License v3.0 (see LICENSE).
 
-Third-party software that is NOT included in this repository:
-
-  WebDriverAgent (the "Agent Bridge"), from the Appium project
-  https://github.com/appium/appium-ios/tree/main/packages/webdriveragent
-  Licensed under the BSD 3-Clause License. Copyright (c) 2015-present, Facebook, Inc.
-  and the Appium contributors. scripts/install-agent-bridge.sh downloads it from GitHub
-  and builds it on your Mac; it is not redistributed here.
-
 Protocol knowledge used in this repository:
 
   pymobiledevice3, by doronz88 and contributors
   https://github.com/doronz88/pymobiledevice3
   Licensed under the GNU General Public License v3.0, which may be combined with the AGPL-3.0 (section 13 of each).
-  Fast touch is a Swift implementation of what pymobiledevice3's source documents: the RemoteXPC wire format and its
-  HTTP/2 opening, the Remote Service Discovery handshake, the remotepairingd messages and socket table scan that reach
-  macOS's own device tunnel, and the Indigo HID messages (MirrorKit/Sources/MirrorKit/XPCWire.swift,
-  RemoteXPCStream.swift, CoreDeviceProtocol.swift; Apps/MirrorMac/CoreDeviceTunnel.swift, RemoteXPCConnection.swift,
-  CoreDeviceHID.swift). The unit tests compare its bytes with what pymobiledevice3 produces.
+  Fast touch and device control are a Swift implementation of what pymobiledevice3's source documents: the RemoteXPC
+  wire format and its HTTP/2 opening, the Remote Service Discovery handshake, the remotepairingd messages and socket
+  table scan that reach macOS's own device tunnel, the Indigo HID messages, the CoreDevice action envelope and the app
+  service, screen capture, device info, devicecontrol orientation and pasteboard requests, the notification proxy's
+  notification state, and the lockdown check-in and SpringBoard interface orientation over the tunnel
+  (MirrorKit/Sources/MirrorKit/XPCWire.swift, RemoteXPCStream.swift, CoreDeviceProtocol.swift, CoreDeviceRequests.swift,
+  HIDKeyboard.swift; Apps/MirrorMac/CoreDeviceTunnel.swift, RemoteXPCConnection.swift, CoreDeviceHID.swift,
+  CoreDeviceServices.swift). The unit tests compare its bytes with what pymobiledevice3 produces.
