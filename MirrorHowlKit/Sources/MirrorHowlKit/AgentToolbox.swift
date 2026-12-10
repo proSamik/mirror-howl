@@ -16,25 +16,27 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
     public var orientation: String
     /// Fast touch and the device's CoreDevice services are connected (input, apps, clipboard, rotation...).
     public var controlReady: Bool
-    /// iphone or ipad.
+    /// How input reaches the device: "fast touch (CoreDevice)", "not set up", or "none (Android, coming soon)".
+    public var inputPath: String
+    /// iphone, ipad or android.
     public var family: String
     /// The screen stream as received on the Mac: codec (hevc or h264). Its size is screenWidthPixels x screenHeightPixels.
     public var streamCodec: String?
     /// From SpringBoard's lock state. False when unknown.
     public var isLocked: Bool
-    /// The Device Mirroring app on the device is open and connected (needed for files and the camera).
+    /// The Mirror Howl app on the device is open and connected (needed for files and the camera).
     public var iPadAppConnected: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, name, model, systemVersion, screenStreaming, cameraStreaming, screenWidthPoints, screenHeightPoints
-        case screenWidthPixels, screenHeightPixels, orientation, controlReady, family
+        case screenWidthPixels, screenHeightPixels, orientation, controlReady, inputPath, family
         case isLocked = "is_locked"
         case iPadAppConnected, streamCodec
     }
 
     public init(id: String, name: String, model: String, systemVersion: String, screenStreaming: Bool, cameraStreaming: Bool,
                 screenWidthPoints: Double, screenHeightPoints: Double, screenWidthPixels: Int, screenHeightPixels: Int,
-                orientation: String, controlReady: Bool, isLocked: Bool = false, iPadAppConnected: Bool = false, family: String = "ipad", streamCodec: String? = nil) {
+                orientation: String, controlReady: Bool, inputPath: String? = nil, isLocked: Bool = false, iPadAppConnected: Bool = false, family: String = "ipad", streamCodec: String? = nil) {
         self.id = id
         self.name = name
         self.model = model
@@ -47,6 +49,7 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
         self.screenHeightPixels = screenHeightPixels
         self.orientation = orientation
         self.controlReady = controlReady
+        self.inputPath = inputPath ?? (controlReady ? "fast touch (CoreDevice)" : "not set up")
         self.isLocked = isLocked
         self.iPadAppConnected = iPadAppConnected
         self.family = family
@@ -83,12 +86,12 @@ public struct HubError: Error, LocalizedError, Sendable, Equatable {
     public init(_ message: String) { self.message = message }
     public var errorDescription: String? { message }
 
-    public static let noDevice = HubError("No device is connected. On the iPhone or iPad, open Device Mirroring and pair with this Mac. Call list_devices to check.")
+    public static let noDevice = HubError("No device is connected. On the iPhone or iPad, open Mirror Howl and pair with this Mac. Call list_devices to check.")
     public static func unknownDevice(_ id: String) -> HubError { HubError("No connected device has id \(id). Call list_devices to see the ids.") }
     public static let noScreenFrame = HubError("The device is connected but no screen picture has arrived yet. Call start_screen_share (or tap Start Sharing on the device), then try again.")
     public static let noCameraFrame = HubError("No camera picture has arrived. Call start_camera first (or click Camera in the Mac app), then try again.")
     public static let locked = HubError("The device is locked. Unlock it with Face ID, Touch ID or the passcode; mirroring resumes on its own.")
-    public static let appNotConnected = HubError("The Device Mirroring app on the device did not connect. Open it on the device, then try again.")
+    public static let appNotConnected = HubError("The Mirror Howl app on the device did not connect. Open it on the device, then try again.")
 }
 
 /// The Mac app's view of connected devices. The app implements it; tests use fakes.
@@ -139,7 +142,7 @@ public struct AgentToolbox: MCPToolProvider {
     }
 
     public static let instructions = """
-    You control an iPhone or iPad through Device Mirroring. The Mac receives the device's screen live and drives it through iOS 27's developer services (fast touch).
+    You control an iPhone or iPad through Mirror Howl. The Mac receives the device's screen live and drives it through iOS 27's developer services (fast touch).
     Always look before and after you act: call screenshot before every action and again after it, and check that the screen changed the way you expected. Tool output is not proof that something happened; the screenshot is.
     Coordinates are device points (not pixels), origin at the top left of the screen as it is currently held. get_device_info gives the size in points.
     get_ui_tree lists the text on the screen (read with text recognition) with frames and centres in points; tap_element taps a text by its words. Icons and pictures without text are not listed: tap those by position from a screenshot, converting with points = pixels * (width in points / screenshot width).
@@ -212,17 +215,17 @@ public struct AgentToolbox: MCPToolProvider {
             MCPTool(name: "press_shortcut", description: "Press a hardware-keyboard shortcut on the device, e.g. key v with modifiers [command] to paste, h with [command] for Home. Apps may ignore some; prefer system_action for navigation.",
                     inputSchema: o(["key": s("A single key, e.g. h, or a name: return, tab, space, escape, delete, up, down, left, right"),
                                     "modifiers": ["type": "array", "items": ["type": "string", "enum": ["command", "shift", "option", "control"]], "description": "Modifier keys"]], ["key"])),
-            MCPTool(name: "start_screen_share", description: "Start sharing the device screen with no touch on the device: opens the Device Mirroring app and its broadcast sheet, taps Start Sharing, waits for the picture, then goes back to the previous app.", inputSchema: o([:])),
+            MCPTool(name: "start_screen_share", description: "Start sharing the device screen with no touch on the device: opens the Mirror Howl app and its broadcast sheet, taps Start Sharing, waits for the picture, then goes back to the previous app.", inputSchema: o([:])),
             MCPTool(name: "stop_screen_share", description: "Stop sharing the device screen.", inputSchema: o([:])),
-            MCPTool(name: "start_camera", description: "Turn on the device camera stream (the Device Mirroring app must be open). Then use camera_frame.",
+            MCPTool(name: "start_camera", description: "Turn on the device camera stream (the Mirror Howl app must be open). Then use camera_frame.",
                     inputSchema: o(["position": ["type": "string", "enum": ["front", "back"], "description": "Which camera. Default front."]])),
             MCPTool(name: "stop_camera", description: "Turn off the device camera stream.", inputSchema: o([:])),
             MCPTool(name: "get_clipboard", description: "Plain text on the device's clipboard.", inputSchema: o([:])),
             MCPTool(name: "set_clipboard", description: "Put plain text on the device's clipboard.", inputSchema: o(["text": s("Text to copy")], ["text"])),
-            MCPTool(name: "send_file_to_ipad", description: "Send a file to the device's Device Mirroring app; it is saved in Files, On My iPhone or On My iPad, Device Mirroring, Received. Give a path the Mac app can read, or name plus content_base64 for small files. The Mac opens the app if it is not connected. Max 2 GB.",
+            MCPTool(name: "send_file_to_ipad", description: "Send a file to the device's Mirror Howl app; it is saved in Files, On My iPhone or On My iPad, Mirror Howl, Received. Give a path the Mac app can read, or name plus content_base64 for small files. The Mac opens the app if it is not connected. Max 2 GB.",
                     inputSchema: o(["path": s("Path of the file on this Mac"), "name": s("File name when sending content_base64"),
                                     "content_base64": s("File bytes, base64. For small files (up to 20 MB).")])),
-            MCPTool(name: "list_received_files", description: "Files the device sent to this Mac (saved in ~/Downloads/Device Mirroring), newest first.",
+            MCPTool(name: "list_received_files", description: "Files the device sent to this Mac (saved in ~/Downloads/Mirror Howl), newest first.",
                     inputSchema: ["type": "object", "properties": [:], "required": []]),
             MCPTool(name: "wait", description: "Wait before the next step, for animations or loading. Max 10000 ms.",
                     inputSchema: ["type": "object", "properties": ["ms": ["type": "number", "description": "Milliseconds to wait"]], "required": ["ms"]]),
@@ -239,7 +242,7 @@ public struct AgentToolbox: MCPToolProvider {
             switch name {
             case "list_devices":
                 let devices = await hub.listDevices()
-                if devices.isEmpty { return .text("No device is connected. On the iPhone or iPad, open Device Mirroring and pair with this Mac.") }
+                if devices.isEmpty { return .text("No device is connected. On the iPhone or iPad, open Mirror Howl and pair with this Mac.") }
                 return .text(JSONValue.from(devices).encodedString(pretty: true))
 
             case "get_device_info":
@@ -444,6 +447,10 @@ public struct AgentToolbox: MCPToolProvider {
 
     /// The newest screen picture at full size and the text on it.
     private func readScreen(deviceId: String?, control: DeviceControl) async throws -> (png: Data, items: [ScreenTextItem]) {
+        // Android: the real elements from its accessibility tree (no picture needed); iPhone and iPad: text recognition.
+        if let items = try await control.accessibilityItems() {
+            return ((try? await hub.screenshot(deviceId: deviceId, maxWidth: nil))?.png ?? Data(), items)
+        }
         let shot = try await hub.screenshot(deviceId: deviceId, maxWidth: nil)
         return (shot.png, try await ScreenText.recognize(image: shot.png, screen: await control.screenSize()))
     }
