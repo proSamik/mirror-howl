@@ -214,7 +214,7 @@ targets:
         LSApplicationCategoryType: public.app-category.developer-tools
         NSCameraUsageDescription: Device Mirroring sends your iPhone or iPad camera to the Device Mirroring Camera, the webcam other Mac apps can use.
         NSSystemExtensionUsageDescription: Installs Device Mirroring Camera, a webcam that shows your iPhone or iPad camera.
-        NSLocalNetworkUsageDescription: Device Mirroring receives your iPad's screen and talks to the Agent Bridge on your local network.
+        NSLocalNetworkUsageDescription: Device Mirroring receives your device's screen on your local network.
         NSBonjourServices:
           - _devmirror._tcp
 
