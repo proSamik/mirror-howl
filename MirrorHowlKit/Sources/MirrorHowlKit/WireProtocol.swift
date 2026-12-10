@@ -1,6 +1,6 @@
 import Foundation
 
-/// Device Mirroring wire protocol, version 1. See docs/protocol.md.
+/// Mirror Howl wire protocol, version 1. See docs/protocol.md.
 ///
 /// Every message is one frame:
 ///
@@ -11,10 +11,14 @@ import Foundation
 /// `length` counts the type byte, the channel byte and the payload (so it is payload.count + 2).
 public enum MirrorProtocol {
     public static let version = 1
+    /// Optional features this build understands, sent in `AuthResult.features`: Android control (0x60 to 0x67).
+    public static let features: [String] = ["androidControl"]
     /// Bonjour service type the Mac advertises and the iPad browses.
     public static let bonjourType = "_devmirror._tcp"
     /// Largest frame we accept (a 1080p keyframe is far smaller).
     public static let maxFrameLength = 8 * 1024 * 1024
+    /// The Mac's listener port when it is free (devices remember it with the address); else any free port.
+    public static let defaultListenerPort: UInt16 = 48301
     /// Default port of the MCP server inside the Mac app (bound to 127.0.0.1).
     public static let defaultMCPPort: UInt16 = 48300
     /// Largest file that can be sent either way.
@@ -41,6 +45,15 @@ public enum MessageType: UInt8, Sendable, CaseIterable {
     case pairResult = 0x03
     /// Mac → iPad, JSON `AuthResult`, the answer to `hello`.
     case authResult = 0x04
+    /// Device → Mac, JSON `PairApprovalRequest`: pair by approval (no typed code); the Mac answers `pairChallenge`,
+    /// asks its user, then sends `pairResult`. See ApprovalPairing.
+    case pairApprovalRequest = 0x05
+    /// The side asked to pair → the side that asked, JSON `PairChallenge`: its nonce, so both can show the number.
+    case pairChallenge = 0x06
+    /// Mac → device (to the device's own `_mirrorhowl-dev._tcp` listener), JSON `PairInvite`: the Mac asks to pair.
+    case pairInvite = 0x07
+    /// Device → Mac, JSON `PairDecision`: the device's user allowed or refused the Mac's invite.
+    case pairDecision = 0x08
     /// iPad → Mac, binary `VideoConfig` (SPS/PPS). Sent before the first frame and whenever they change.
     case videoConfig = 0x10
     /// iPad → Mac, binary `VideoFrame` (AVCC NAL units).
@@ -82,6 +95,29 @@ public enum MessageType: UInt8, Sendable, CaseIterable {
     case openBroadcastPicker = 0x4C
     /// Device app → Mac, JSON `AppState`: the app came to the front or left it.
     case appState = 0x4D
+    /// Device app → Mac, no payload: the user tapped Start Sharing in the app, which is opening the system sheet; the Mac
+    /// taps the sheet's Start Sharing with fast touch when it can (the user taps it otherwise).
+    case confirmBroadcastSheet = 0x4E
+    /// Device app → Mac, JSON `SheetFrame`: the system sharing sheet the app opened is on screen, within this frame
+    /// (screen points, as the screen is held; the whole screen from iOS). The Mac taps its Start button at once where
+    /// it found it before on this model, instead of waiting for a screenshot.
+    case broadcastSheetShown = 0x4F
+    /// Mac → Android app, binary `AndroidTouch` (10 bytes): live touch from the mirror window. See docs/android.md.
+    case touch = 0x60
+    /// Mac → Android app, JSON `AndroidGesture`: a whole gesture; answered with `controlResult`.
+    case gesture = 0x61
+    /// Mac → Android app, JSON `AndroidGlobalAction`: home, back, recents...; answered with `controlResult`.
+    case globalAction = 0x62
+    /// Mac → Android app, JSON `AndroidInputText`: type into the focused field; answered with `controlResult`.
+    case inputText = 0x63
+    /// Mac → Android app, JSON `AndroidTreeRequest`; answered with `uiTree`.
+    case getUITree = 0x64
+    /// Android app → Mac, JSON `AndroidControlResult`.
+    case controlResult = 0x65
+    /// Android app → Mac, JSON `AndroidUITree`.
+    case uiTree = 0x66
+    /// Android app → Mac, JSON `AndroidControlState`: control (accessibility) on or off, sharing on or off.
+    case controlState = 0x67
     /// Either way, JSON `FileBegin`: a file is coming.
     case fileBegin = 0x50
     /// Either way, binary: u32 transfer id, then file bytes.
@@ -149,6 +185,11 @@ public enum ProtocolError: Error, Equatable, Sendable, LocalizedError {
 /// Splits a TCP byte stream into frames. Feed it whatever arrived; it keeps the leftover bytes.
 public struct FrameParser: Sendable {
     private var buffer = Data()
+    /// After the peer is trusted: skip frames of unknown types or channels (a newer app, e.g. Android's control
+    /// messages) instead of failing, so the connection stays up. Before that, anything unknown is an error.
+    public var skipsUnknown = false
+    /// Unknown type bytes skipped so far (each once), for a log line.
+    public private(set) var skippedTypes: Set<UInt8> = []
     public init() {}
 
     /// Number of bytes waiting for the rest of their frame.
@@ -167,8 +208,13 @@ public struct FrameParser: Sendable {
             let channelByte = buffer[start + 5]
             let payload = Data(buffer[(start + 6)..<(start + 4 + length)])
             buffer = Data(buffer[(start + 4 + length)...])
-            guard let type = MessageType(rawValue: typeByte) else { throw ProtocolError.unknownType(typeByte) }
-            guard let channel = Channel(rawValue: channelByte) else { throw ProtocolError.unknownChannel(channelByte) }
+            guard let type = MessageType(rawValue: typeByte), let channel = Channel(rawValue: channelByte) else {
+                guard skipsUnknown else {
+                    throw MessageType(rawValue: typeByte) == nil ? ProtocolError.unknownType(typeByte) : ProtocolError.unknownChannel(channelByte)
+                }
+                skippedTypes.insert(typeByte)
+                continue
+            }
             frames.append(Frame(type: type, channel: channel, payload: payload))
         }
         return frames
@@ -183,6 +229,8 @@ public enum PeerRole: String, Codable, Sendable {
     case app
     /// The broadcast upload extension (screen).
     case broadcast
+    /// The share extension: a short connection that only sends files (channel 3), next to the app's own.
+    case share
 }
 
 public struct Hello: Codable, Sendable, Equatable {
@@ -220,12 +268,15 @@ public struct PairResult: Codable, Sendable, Equatable {
     public var token: String?
     public var macName: String?
     public var error: String?
+    /// As in `AuthResult`: a pairing connection stays open as the app's, so it says what the Mac supports too.
+    public var features: [String]?
 
-    public init(ok: Bool, token: String? = nil, macName: String? = nil, error: String? = nil) {
+    public init(ok: Bool, token: String? = nil, macName: String? = nil, error: String? = nil, features: [String]? = nil) {
         self.ok = ok
         self.token = token
         self.macName = macName
         self.error = error
+        self.features = features
     }
 }
 
@@ -235,12 +286,16 @@ public struct AuthResult: Codable, Sendable, Equatable {
     public var error: String?
     /// The Mac's Connection setting, so the device knows which path to use (nil from older Macs: direct).
     public var connection: ConnectionMode?
+    /// What this Mac supports beyond protocol version 1, so a device sends optional messages only when they are
+    /// understood (for example "androidControl" for Android's 0x60 to 0x67). Empty or missing: none.
+    public var features: [String]?
 
-    public init(ok: Bool, macName: String? = nil, error: String? = nil, connection: ConnectionMode? = nil) {
+    public init(ok: Bool, macName: String? = nil, error: String? = nil, connection: ConnectionMode? = nil, features: [String]? = nil) {
         self.ok = ok
         self.macName = macName
         self.error = error
         self.connection = connection
+        self.features = features
     }
 }
 
@@ -317,6 +372,10 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
     public var deviceFamily: DeviceFamily?
     /// The screen's real corner radius in points (from the device), so the Mac draws the exact shape.
     public var displayCornerRadius: Double?
+    /// Android: each corner's radius in dp, [top left, top right, bottom right, bottom left].
+    public var cornerRadii: [Double]?
+    /// Android: the notch or punch hole, in fractions of the upright screen.
+    public var cutout: DisplayCutout?
 
     /// The family, from `deviceFamily` or else the model identifier.
     public var family: DeviceFamily { deviceFamily ?? DeviceFamily(model: model) }
@@ -342,9 +401,33 @@ public struct DeviceInfo: Codable, Sendable, Equatable {
     }
 }
 
+/// An Android display cutout (docs/android.md): `rects` are [x, y, w, h] in fractions 0 to 1 of the upright screen;
+/// `path` is its outline as an SVG path in the same units (Android 12+).
+public struct DisplayCutout: Codable, Sendable, Equatable {
+    public var rects: [[Double]]?
+    public var path: String?
+    public init(rects: [[Double]]? = nil, path: String? = nil) { self.rects = rects; self.path = path }
+
+    /// The rects in the picture as it is shown now: the phone turned counter-clockwise (`.left`, top on the left) or
+    /// clockwise (`.right`) moves the top edge to that side.
+    public func rects(turned orientation: DeviceOrientation) -> [(x: Double, y: Double, w: Double, h: Double)] {
+        (rects ?? []).compactMap { r in
+            guard r.count == 4 else { return nil }
+            let (x, y, w, h) = (r[0], r[1], r[2], r[3])
+            switch orientation {
+            case .up: return (x, y, w, h)
+            case .down: return (1 - x - w, 1 - y - h, w, h)
+            case .left: return (y, 1 - x - w, h, w)
+            case .right: return (1 - y - h, x, h, w)
+            }
+        }
+    }
+}
+
 /// iPhone or iPad. Decides the frame drawn on the Mac, the gestures and the wording ("your iPhone").
 public enum DeviceFamily: String, Codable, Sendable, CaseIterable {
-    case iphone, ipad
+    /// Android phones and tablets (their app is in progress): listed and mirrored, no fast touch or webcam yet.
+    case iphone, ipad, android
 
     /// From a model identifier ("iPhone17,3", "iPad16,3"). iPad when unknown.
     public init(model: String) {
@@ -352,9 +435,23 @@ public enum DeviceFamily: String, Codable, Sendable, CaseIterable {
     }
 
     /// "iPhone" or "iPad".
-    public var name: String { self == .iphone ? "iPhone" : "iPad" }
-    /// SF Symbol for lists.
-    public var symbol: String { self == .iphone ? "iphone" : "ipad" }
+    public var name: String {
+        switch self {
+        case .iphone: "iPhone"
+        case .ipad: "iPad"
+        case .android: "Android"
+        }
+    }
+    /// SF Symbol for lists (a generic phone for Android: Apple's device symbols are for Apple devices).
+    public var symbol: String {
+        switch self {
+        case .iphone: "iphone"
+        case .ipad: "ipad"
+        case .android: "smartphone"
+        }
+    }
+    /// Apple devices get fast touch (CoreDevice) and the webcam today.
+    public var isApple: Bool { self != .android }
 }
 
 /// How the screen content must be rotated to look upright. Same raw values as `CGImagePropertyOrientation`
@@ -448,19 +545,22 @@ public struct VideoFrame: Sendable, Equatable {
     public var isKeyframe: Bool
     public var orientation: DeviceOrientation
     public var data: Data
+    /// The still screen's last frame sent again sharper (not a new picture): left out of latency figures.
+    public var isRefresh: Bool
 
-    public init(ptsMicroseconds: UInt64, isKeyframe: Bool, orientation: DeviceOrientation = .up, data: Data) {
+    public init(ptsMicroseconds: UInt64, isKeyframe: Bool, orientation: DeviceOrientation = .up, data: Data, isRefresh: Bool = false) {
         self.ptsMicroseconds = ptsMicroseconds
         self.isKeyframe = isKeyframe
         self.orientation = orientation
         self.data = data
+        self.isRefresh = isRefresh
     }
 
-    /// u64 pts (microseconds), u8 flags (bit 0 = keyframe), u8 orientation, then the AVCC bytes.
+    /// u64 pts (microseconds), u8 flags (bit 0 = keyframe, bit 1 = refresh), u8 orientation, then the AVCC bytes.
     public func encoded() -> Data {
         var out = Data(capacity: data.count + 10)
         out.appendUInt64(ptsMicroseconds)
-        out.append(isKeyframe ? 1 : 0)
+        out.append((isKeyframe ? 1 : 0) | (isRefresh ? 2 : 0))
         out.append(orientation.rawValue)
         out.append(data)
         return out
@@ -469,7 +569,8 @@ public struct VideoFrame: Sendable, Equatable {
     public init(decoding payload: Data) throws {
         var r = ByteReader(payload)
         guard let pts = r.uint64(), let flags = r.uint8(), let o = r.uint8() else { throw ProtocolError.truncatedPayload("video frame") }
-        self.init(ptsMicroseconds: pts, isKeyframe: flags & 1 == 1, orientation: DeviceOrientation(rawValue: o) ?? .up, data: r.rest())
+        self.init(ptsMicroseconds: pts, isKeyframe: flags & 1 == 1, orientation: DeviceOrientation(rawValue: o) ?? .up, data: r.rest(),
+                  isRefresh: flags & 2 == 2)
     }
 
     public func frame(channel: Channel) -> Frame { Frame(type: .videoFrame, channel: channel, payload: encoded()) }
