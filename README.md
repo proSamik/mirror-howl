@@ -21,7 +21,7 @@ Mirror your iPhone or iPad screen to your Mac over a direct peer-to-peer Wi-Fi l
 mouse and keyboard, use its camera with full control (and as a Mac webcam), and let AI agents see and control it
 through an MCP server built into the Mac app.
 
-> Want to live-stream from an iPad Pro with your Mac screen? See [StudioDesk](https://github.com/proSamik/studiodesk).
+> Want to live-stream from an iPad Pro with your Mac screen? See [Panda Stream](https://github.com/proSamik/panda-stream).
 
 **Supported today: iPhone (iOS 26 or later) and iPad (iPadOS 26 or later), with a Mac (macOS 26 or later).**
 Fast touch needs iOS/iPadOS 27. Android is future work.
@@ -64,8 +64,8 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
   (⌘1), App Switcher (⌘2), Spotlight (⌘3), Rotate (⌘R), Screenshot (⌘S), the Screen/Camera switch and a "…" menu.
 - **Control from the Mac.** Click to tap, drag to swipe, hold to long press, type on the Mac keyboard. With fast touch
   a tap reaches the device in about 30 ms.
-- **Start sharing from the Mac.** With the Agent Bridge, the Mac starts the screen broadcast by itself (Settings:
-  Start sharing automatically).
+- **Start sharing from the Mac.** The Mac starts the screen broadcast by itself (Settings: Start sharing
+  automatically): it opens the sharing sheet on the device and taps Start Sharing with fast touch.
 - **Camera.** Front, back wide, ultra wide and telephoto; zoom; Cinematic (background blur) with a blur slider; Center
   Stage; focus and exposure by clicking the picture; manual ISO, shutter, focus and white balance; HDR, resolution,
   frame rate, stabilization; Video Effects; presets; Mac preview tools (grid, histogram, zebra, focus peaking).
@@ -73,8 +73,9 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 - **Mac webcam.** "Device Mirroring Camera" in FaceTime, Zoom, OBS, browsers and other apps (720p or 1080p).
 - **Files, screenshots and clipboard.** Drop files on a device window to send them. Send files and photos from the
   device. Screenshots go to your Mac's screenshot folder. Send the Mac clipboard to the device and back.
-- **AI agents.** A built-in MCP server lets agents take screenshots, read the screen's element tree, tap (by position
-  or text), swipe, type, use system navigation, rotate, control the camera when asked, and send files.
+- **AI agents.** A built-in MCP server lets agents take screenshots, read the text on the screen, tap (by position
+  or text), swipe, type, open apps, use the clipboard and system navigation, rotate, control the camera when asked,
+  and send files.
 
 ## How it works
 
@@ -84,7 +85,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 [Excalidraw](https://excalidraw.com) to edit).</sub>
 
 1. **The device app (MirrorPad, shown as Device Mirroring)** finds the Mac with Bonjour, pairs with a 6-digit code, has
-   the button that starts the screen broadcast, streams the camera on request, and sends and receives files.
+   the Start Sharing and Stop Sharing button, streams the camera on request, and sends and receives files.
 2. **The broadcast extension (MirrorPadBroadcast)** encodes every screen frame at the size iOS gives it (HEVC, or
    H.264 when HEVC can't start; low-latency, adaptive bit rate) and sends it straight to the Mac.
 3. **The direct link.** The device connects to the Mac over peer-to-peer Wi-Fi (AWDL, the link AirDrop and Continuity
@@ -95,12 +96,11 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
    Settings, Connection: **Direct** (default) or **Router**.
 4. **The Mac app (Device Mirroring)** decodes the video in hardware and shows the newest frame at once, one window per
    device, and runs the MCP server on `127.0.0.1:48300`.
-5. **Fast touch (built in)**: the Mac app sends touches and buttons through iOS 27's CoreDevice HID service, over the
-   tunnel macOS already keeps to paired devices. See [docs/coredevice-hid.md](docs/coredevice-hid.md).
-6. **The Agent Bridge (optional)**: Appium's WebDriverAgent, installed on the device from Xcode. Touches use it when
-   fast touch is not available (about 1.3 s per tap). Agents also use it to read the element tree, type text, rotate,
-   use the clipboard and start sharing.
-7. **The Mac camera extension (MirrorCamera)**: a Core Media IO camera extension inside the Mac app.
+5. **Fast touch (built in)**: the Mac app sends touches, buttons and keys through iOS 27's CoreDevice HID service, over
+   the tunnel macOS already keeps to paired devices. Over the same tunnel it uses CoreDevice's other developer
+   services to open and list apps, take screenshots, read and set the clipboard, read the lock state and the
+   orientation, and rotate. See [docs/coredevice-hid.md](docs/coredevice-hid.md).
+6. **The Mac camera extension (MirrorCamera)**: a Core Media IO camera extension inside the Mac app.
 
 ### Direct link vs router
 
@@ -132,16 +132,17 @@ answered with a fresh keyframe, and the bit rate follows the loss the Mac report
 
 ### The control path
 
-Clicks and keys in a device window, and the tools an agent calls, go to one input router. It sends touches and buttons
-through fast touch when it is ready, else through the Agent Bridge. The Agent Bridge also does what fast touch cannot:
-read the element tree, type text, rotate, use the clipboard, launch apps and start screen sharing.
+Clicks and keys in a device window, and the tools an agent calls, go to one place per device. Touches, buttons and
+typing go through fast touch; apps, screenshots, the clipboard, the lock state and rotation through the other CoreDevice
+services on the same tunnel. Agents read the screen with text recognition (Vision) on the newest picture, and start
+sharing by having the device app open its sharing sheet, then tapping Start Sharing.
 
 ![Control path: you and AI agents, the input router, fast touch and the Agent Bridge](docs/images/control-path.png)
 
 <sub>Source: [docs/images/control-path.excalidraw](docs/images/control-path.excalidraw).</sub>
 
 The shared code (wire protocol, pairing, files, coordinate mapping, gestures, camera control, the MCP JSON-RPC handling
-and the WebDriverAgent client) lives in the `MirrorKit` Swift package and has unit tests.
+the CoreDevice protocol and the text recognition for agents) lives in the `MirrorKit` Swift package and has unit tests.
 
 See [docs/protocol.md](docs/protocol.md) for the wire protocol and [docs/mcp-tools.md](docs/mcp-tools.md) for the tools.
 
@@ -149,7 +150,7 @@ See [docs/protocol.md](docs/protocol.md) for the wire protocol and [docs/mcp-too
 
 You need a Mac with Xcode 26 or later, an iPhone or iPad with iOS or iPadOS 26 or later (27 for fast touch), Wi-Fi
 turned on on both (the mirror uses a direct peer-to-peer link, like AirDrop), and an Apple ID signed in to Xcode. Keep
-both on the same Wi-Fi network as well: pairing over the network, the Agent Bridge and fast touch use it.
+both on the same Wi-Fi network as well: pairing over the network and fast touch use it.
 
 ### 1. Get the code and generate the project
 
@@ -198,29 +199,16 @@ Pairing happens once per device. After that the device connects by itself when t
 
 Nothing to install: the Mac app starts fast touch by itself for each device that connects. Each device needs
 iOS/iPadOS 27, Developer Mode, and to be paired with this Mac (connecting it once by cable and trusting the Mac does
-that). Settings, Control shows which path each device uses: "Fast touch (CoreDevice)" or "Agent Bridge".
+that). Settings, Control shows each device's state: "Fast touch (CoreDevice)" or "Not set up", and why.
 
-### 6. Install the Agent Bridge (optional)
+### 6. Share the screen
 
-Find your device's UDID with `xcrun xctrace list devices`, then run:
+The Mac starts sharing by itself when the device app connects (Settings, Devices, Start sharing automatically), or
+click **Start Sharing** in the window. On the device, tap **Start Sharing** in Device Mirroring, then **Start Sharing**
+in the sheet. Stop it from the Mac, with **Stop Sharing** in the device app, from Control Center, or from the status
+pill.
 
-```sh
-scripts/install-agent-bridge.sh <device-udid> <team-id>
-```
-
-This works the same for iPhone and iPad. The script downloads WebDriverAgent (pinned to `appium-webdriveragent@17.2.1`
-from the [appium/appium-ios](https://github.com/appium/appium-ios/tree/main/packages/webdriveragent) monorepo, where it
-moved from `appium/WebDriverAgent`), gives it bundle IDs under your team, builds it and starts it. Keep that Terminal
-window open. The Mac finds each device's bridge at that device's own Wi-Fi address, port 8100; Settings, Devices,
-Agent Bridge can override the address.
-
-### 7. Share the screen
-
-With the Agent Bridge, the Mac starts sharing by itself, or click **Start Sharing** in the window. Otherwise tap
-**Share Screen** in the device app, choose **Device Mirroring**, then **Start Sharing**. Stop it from the Mac, from
-Control Center, or from the status pill.
-
-### 8. Use the device as a Mac camera (optional)
+### 7. Use the device as a Mac camera (optional)
 
 1. Move Device Mirroring to the Applications folder (macOS only installs system extensions from there).
 2. Settings, Mac Camera, **Install Camera Extension**.
@@ -232,7 +220,7 @@ The webcam picture is never mirrored (video apps mirror their own self view). To
 same place, or remove it in System Settings, Camera Extensions. Installing needs a paid developer account (the System
 Extension capability).
 
-### 9. Connect an agent
+### 8. Connect an agent
 
 Settings (⌘,), Agent, has a ready-to-paste command:
 
@@ -291,16 +279,18 @@ Everything stays on your local network. There is no cloud service, no account an
 
 ## Limitations
 
-- Fast touch uses private, undocumented developer services of iOS 27; Apple can change them. Without it, touches go
-  through the Agent Bridge (about 1.3 s each).
-- The Agent Bridge needs Xcode, Developer Mode and a Mac running `xcodebuild`. With a free account it must be rebuilt
-  every 7 days.
+- Control uses private, undocumented developer services of iOS 27; Apple can change them. Without them (iOS 26,
+  Developer Mode off, or the device not paired with this Mac) the Mac mirrors the screen but cannot control it.
+- Agents read the screen with text recognition: icons and pictures without text are not listed, so agents tap those by
+  position from a screenshot.
+- Typing sends hardware key presses with the US layout: other characters (accents, emoji) go through the clipboard.
+- Stopping sharing in the device app makes iOS show its "Live Broadcast ... has stopped" alert.
 - The video is not encrypted. UDP video is signed so nobody else can inject frames, but anyone nearby who captures
   the peer-to-peer or Wi-Fi traffic could see it. Use it where you trust the people around you.
 - iOS decides the broadcast's frame size (on the test iPad, 1918 x 1322 instead of the panel's 2420 x 1668) and sends
   frames only when the screen changes.
 - Sharing stops when the device locks. On iPhone the camera pauses when the app is in the background.
-- `list_apps` shows running apps only. Protected content (some video apps) shows as black.
+- Protected content (some video apps) shows as black.
 - Scroll wheel and trackpad gestures in the mirror window are not mapped yet. Use drag to scroll.
 
 ## Debugging
@@ -321,7 +311,7 @@ node mcp/test/proxy.test.mjs
 
 ## Related project
 
-**[StudioDesk](https://github.com/proSamik/studiodesk)** turns an iPad Pro into a live-streaming studio: your Mac
+**[Panda Stream](https://github.com/proSamik/panda-stream)** turns an iPad Pro into a live-streaming studio: your Mac
 sends its screen to the iPad, which mixes the scenes and streams to Twitch, YouTube or any RTMPS server. Same author,
 same open-source license.
 
@@ -332,8 +322,7 @@ Device Mirroring is free and open source. If it saves you time, please consider
 
 ## License
 
-GNU AGPL-3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). WebDriverAgent (BSD) is not part of this repository; the
-install script downloads it, and it runs as a separate program. Fast touch's protocol code follows pymobiledevice3
+GNU AGPL-3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The CoreDevice protocol code follows pymobiledevice3
 (GPL-3.0); see NOTICE.
 
 Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
