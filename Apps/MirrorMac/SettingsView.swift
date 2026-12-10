@@ -178,7 +178,8 @@ struct MacCameraSettings: View {
                 LabeledContent("Camera extension", value: cam.status.text)
                 if cam.status == .active {
                     LabeledContent("In use by an app", value: cam.inUse ? "Yes" : "No")
-                    if let name = cam.feedingDeviceName { LabeledContent("Picture from", value: name) }
+                    WebcamSourcePicker()
+                    if let name = cam.feedingDeviceName { LabeledContent("Sending now", value: name) }
                 }
                 HStack {
                     Button("Install Camera Extension") { cam.install() }
@@ -199,24 +200,10 @@ struct MacCameraSettings: View {
 /// How touches reach each device: fast touch (CoreDevice HID, about 30 ms) or the Agent Bridge (about 1.3 s).
 struct ControlSettings: View {
     @Environment(MacModel.self) private var model
-    @State private var installing = false
-    @State private var installOutput: String?
-    @State private var installed = HIDHelperInstall.isInstalled
 
     var body: some View {
         Form {
             Section {
-                LabeledContent("Fast touch helper", value: installed ? "Installed" : "Not installed")
-                HStack {
-                    Button(installed ? "Reinstall Fast Touch" : "Install Fast Touch") { install() }
-                        .disabled(installing)
-                    if installing { ProgressView().controlSize(.small) }
-                }
-                if let installOutput { Text(installOutput).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
-            } header: { Text("Fast touch (CoreDevice)") } footer: {
-                Text("Taps, swipes and buttons in about 30 ms, through the developer services in iOS and iPadOS 27. Needs Python 3 (brew install python), Developer Mode on the device, and the device paired with this Mac (connect it once with a cable and trust this Mac). Text input still uses the Agent Bridge.")
-            }
-            Section("Devices") {
                 if model.connectedDevices.isEmpty { Text("No device connected").foregroundStyle(.secondary) }
                 ForEach(model.connectedDevices) { d in
                     VStack(alignment: .leading, spacing: 4) {
@@ -231,9 +218,10 @@ struct ControlSettings: View {
                         if let udid = d.hardwareUDID { Text("UDID \(udid)").font(.caption2).foregroundStyle(.tertiary).textSelection(.enabled) }
                         Button("Retry Fast Touch") { d.startFastTouch(force: true) }
                             .controlSize(.small)
-                            .disabled(!installed)
                     }
                 }
+            } header: { Text("Devices") } footer: {
+                Text("Fast touch sends taps, swipes and buttons in about 30 ms, through the developer services in iOS and iPadOS 27. It needs Developer Mode on the device, and the device paired with this Mac (connect it once with a cable and trust this Mac). Text input still uses the Agent Bridge.")
             }
             Section {
                 Text("The Agent Bridge (WebDriverAgent) is optional for touches once fast touch works. Agents still use it to read the screen's elements (get_ui_tree, tap_element), type text, rotate and start sharing.")
@@ -241,17 +229,5 @@ struct ControlSettings: View {
             }
         }
         .formStyle(.grouped)
-    }
-
-    private func install() {
-        installing = true
-        installOutput = "Installing (this takes a minute)"
-        Task { @MainActor in
-            let r = await HIDHelperInstall.install()
-            installing = false
-            installed = HIDHelperInstall.isInstalled
-            installOutput = r.ok ? "Installed." : r.output
-            if r.ok { for d in model.connectedDevices { d.startFastTouch(force: true) } }
-        }
     }
 }
