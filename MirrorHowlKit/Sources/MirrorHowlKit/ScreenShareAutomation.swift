@@ -25,6 +25,13 @@ public struct ScreenShareAutomation: Sendable {
     public var retapAfter: Duration = .seconds(3)
     public var pollInterval: Duration = .milliseconds(300)
     public var settle: Duration = .milliseconds(700)
+    /// The fast path, tried right after the picker opens: tap the sheet's Start where it was found before on this
+    /// model (the device app reports the sheet's frame). True when it tapped; the screen picture is then awaited.
+    public var quickStart: (@Sendable () async -> Bool)?
+    /// How long the fast path waits for the picture after its tap (the countdown plus the connection).
+    public var quickWait: Duration = .seconds(5)
+    /// Told where the slow path's tap started sharing, so the next start can use the fast path.
+    public var onStartedByTap: (@Sendable (_ x: Double, _ y: Double) async -> Void)?
 
     public init(control: DeviceControl, openPicker: @escaping @Sendable () async throws -> Void,
                 readScreen: @escaping @Sendable () async throws -> [ScreenTextItem],
@@ -36,8 +43,15 @@ public struct ScreenShareAutomation: Sendable {
         self.appInFront = appInFront
     }
 
+    /// iOS's "Live Broadcast to Mirror Howl has stopped due to: ..." alert. On iPhone the sentence wraps, so "has" and
+    /// "stopped" can be on two lines: the lines are read together.
+    public static func isStoppedAlert(_ items: [ScreenTextItem]) -> Bool {
+        let all = ScreenText.readingOrder(items).map { ScreenText.normalized($0.text) }.joined(separator: " ")
+        return all.contains("has stopped") || all.contains("stopped due to")
+    }
+
     /// The first item whose whole text is one of `labels`: a button, not a sentence that mentions it.
-    static func button(_ labels: [String], in items: [ScreenTextItem]) -> ScreenTextItem? {
+    public static func button(_ labels: [String], in items: [ScreenTextItem]) -> ScreenTextItem? {
         let wanted = Set(labels.map(ScreenText.normalized))
         return ScreenText.readingOrder(items).first { wanted.contains(ScreenText.normalized($0.text)) }
     }
@@ -55,20 +69,29 @@ public struct ScreenShareAutomation: Sendable {
         if (try? await control.isLocked()) == true { throw HubError.locked }
         let wasInFront = await appInFront()
         try await openPicker()
+        let clock = ContinuousClock()
+        if let quickStart, await quickStart() {
+            // iOS counts down 3, 2, 1 after Start before the broadcast connects.
+            let until = clock.now + quickWait
+            while clock.now < until {
+                if await isStreaming() { return await finish(wasInFront: wasInFront) }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
 
         // Watch the screen until the picture arrives: tap the sheet's start button (again if the sheet is still up a
         // while later), and accept a leftover "Live Broadcast ... has stopped" alert, which swallows the picker, so
         // the picker is opened again after it.
-        let clock = ContinuousClock()
         let deadline = clock.now + timeout
         var lastTap: ContinuousClock.Instant?
+        var lastTapPoint: (x: Double, y: Double)?
         var alertTaps = 0
         var streaming = false
         while clock.now < deadline {
             if await isStreaming() { streaming = true; break }
             let items = (try? await readScreen()) ?? []
             if await isStreaming() { streaming = true; break }
-            if items.contains(where: { ScreenText.normalized($0.text).contains("has stopped") }) {
+            if Self.isStoppedAlert(items) {
                 // Tap OK; when it is not read or the alert stays (seen on iPhone: it can ignore touches), Home
                 // closes it. Either way the picker is opened again.
                 if let ok = Self.button(["OK"], in: items), alertTaps == 0 {
@@ -82,6 +105,7 @@ public struct ScreenShareAutomation: Sendable {
             } else if let start = Self.sheetButton(Self.startLabels, in: items), lastTap.map({ clock.now - $0 > retapAfter }) ?? true {
                 try await control.tap(x: start.centerX, y: start.centerY)
                 lastTap = clock.now
+                lastTapPoint = (start.centerX, start.centerY)
             } else {
                 try? await Task.sleep(for: pollInterval)
             }
@@ -91,6 +115,12 @@ public struct ScreenShareAutomation: Sendable {
                 ? "The Start Sharing sheet did not appear on the device. Take a screenshot to see what is on screen."
                 : "Start Sharing was tapped, but no screen picture arrived. Check that the device app is paired and the Mac is on the same Wi-Fi.")
         }
+        if let p = lastTapPoint { await onStartedByTap?(p.x, p.y) }
+        return await finish(wasInFront: wasInFront)
+    }
+
+    /// Sharing runs: close the leftover panel and go back to the app that was in front.
+    private func finish(wasInFront: Bool) async -> String {
         await dismissSharingPanel()
         if !wasInFront {
             try? await control.performTouch(SystemGestures.previousApp(await control.screenSize()))
@@ -99,13 +129,18 @@ public struct ScreenShareAutomation: Sendable {
         return "Screen sharing started."
     }
 
-    /// Closes the system's sharing panel (its Stop Sharing button is still up) by tapping outside it.
+    /// Closes the system's sharing panel (its Stop Sharing button is still up) by tapping outside it. On iPhone the panel
+    /// can ignore that tap (seen on iOS 27); Home then closes it and leaves the app below as it was.
     func dismissSharingPanel() async {
-        for _ in 0..<2 {
+        for attempt in 0..<3 {
             try? await Task.sleep(for: settle)
             guard let stop = Self.sheetButton(Self.stopLabels, in: (try? await readScreen()) ?? []) else { return }
-            let p = Self.pointOutsidePanel(stopButton: stop, screen: await control.screenSize())
-            try? await control.tap(x: p.x, y: p.y)
+            if attempt == 0 {
+                let p = Self.pointOutsidePanel(stopButton: stop, screen: await control.screenSize())
+                try? await control.tap(x: p.x, y: p.y)
+            } else {
+                try? await control.press(.home)
+            }
         }
     }
 
