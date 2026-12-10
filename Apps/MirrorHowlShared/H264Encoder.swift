@@ -3,7 +3,7 @@ import CoreVideo
 import Foundation
 import os
 import VideoToolbox
-import MirrorKit
+import MirrorHowlKit
 
 /// Hardware video encoder tuned for live mirroring: real time, low-latency rate control, no B-frames, a keyframe
 /// every 2 seconds. HEVC when the hardware allows it (sharper at the same bit rate), else H.264. The screen is
@@ -23,10 +23,14 @@ final class H264Encoder: @unchecked Sendable {
         var adaptive = false
         var minBitRate = 4_000_000
         var maxBitRate = 20_000_000
+        /// When the picture stops changing, encode the last frame once more as a sharp keyframe: ReplayKit sends nothing
+        /// for a still screen, so the last frame of a motion (coded small) would otherwise stay on the Mac.
+        var refreshStill = false
 
         /// The screen: native resolution, HEVC, up to 60 fps, 16 Mbps adaptive between 4 and 20.
         static let screen = Settings(maxLongEdge: 4096, bitRate: 16_000_000, frameRate: 60, keyframeSeconds: 2,
-                                     codec: .hevc, adaptive: true, minBitRate: 4_000_000, maxBitRate: 20_000_000)
+                                     codec: .hevc, adaptive: true, minBitRate: 4_000_000, maxBitRate: 20_000_000,
+                                     refreshStill: true)
     }
 
     let settings: Settings
@@ -35,7 +39,7 @@ final class H264Encoder: @unchecked Sendable {
     /// Called with each encoded frame (length-prefixed NAL units).
     var onFrame: (@Sendable (VideoFrame) -> Void)?
 
-    private let log = Logger(subsystem: "DeviceMirroring", category: "encoder")
+    private let log = Logger(subsystem: "MirrorHowl", category: "encoder")
     /// Guards the session state. Never taken by the output handler (CompleteFrames waits for it).
     private let lock = NSLock()
     /// Guards `lastParameterSets`, used from the output handler.
@@ -46,12 +50,20 @@ final class H264Encoder: @unchecked Sendable {
     private var sourceSize = CGSize.zero
     private var targetSize = CGSize.zero
     private var lastParameterSets: [Data] = []
+    /// Presentation times (µs) of still refreshes on their way out, under `outputLock`.
+    private var refreshPTS: Set<Int64> = []
     private var forceKeyframe = true
     private var lastEncodeTime: CMTime = .invalid
     private(set) var activeCodec: VideoCodec = .h264
     private var currentBitRate: Int
     private var lastDrop = Date.distantPast
     private var lastRaise = Date()
+    /// The last frame given to the encoder (already scaled), for the still refresh. One buffer: memory stays flat.
+    private var lastInput: (buffer: CVPixelBuffer, orientation: DeviceOrientation)?
+    private var refreshWork: DispatchWorkItem?
+    private let refreshQueue = DispatchQueue(label: "mirrorhowl.encoder.refresh")
+    /// Set while the sharp still frame is encoding at the boosted bit rate.
+    private var boosting = false
 
     init(settings: Settings = Settings()) {
         self.settings = settings
@@ -60,7 +72,17 @@ final class H264Encoder: @unchecked Sendable {
 
     deinit { invalidate() }
 
-    func requestKeyframe() { lock.withLock { forceKeyframe = true } }
+    /// The next frame is a keyframe. With a still screen no next frame comes, so the last one is encoded again soon.
+    /// Also called from the output handler: never waits for `lock` there (`setUp` holds it while it flushes outputs).
+    func requestKeyframe() {
+        refreshQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.withLock {
+                self.forceKeyframe = true
+                self.scheduleRefreshLocked(after: 0.05)
+            }
+        }
+    }
 
     /// Sends the config again with the next keyframe, e.g. to a new connection or after switching cameras:
     /// the receiver can't decode anything until it has it.
@@ -71,11 +93,14 @@ final class H264Encoder: @unchecked Sendable {
 
     /// The network dropped a frame: ask for a keyframe and, when adaptive, lower the bit rate by 20%.
     func reportDrop() {
-        lock.withLock {
-            forceKeyframe = true
-            guard settings.adaptive, Date().timeIntervalSince(lastDrop) > 0.5 else { return }
-            lastDrop = Date()
-            setBitRateLocked(max(settings.minBitRate, currentBitRate * 4 / 5))
+        refreshQueue.async { [weak self] in // called from the output handler, see requestKeyframe
+            guard let self else { return }
+            self.lock.withLock {
+                self.forceKeyframe = true
+                guard self.settings.adaptive, Date().timeIntervalSince(self.lastDrop) > 0.5 else { return }
+                self.lastDrop = Date()
+                self.setBitRateLocked(max(self.settings.minBitRate, self.currentBitRate * 4 / 5))
+            }
         }
     }
 
@@ -107,10 +132,11 @@ final class H264Encoder: @unchecked Sendable {
         if lastEncodeTime.isValid, CMTimeGetSeconds(CMTimeSubtract(pts, lastEncodeTime)) < 1.0 / Double(settings.frameRate) * 0.9 { return }
         lastEncodeTime = pts
 
-        // Adaptive: 5 s without drops raises the bit rate by 10%.
-        if settings.adaptive, currentBitRate < settings.maxBitRate, Date().timeIntervalSince(lastDrop) > 5, Date().timeIntervalSince(lastRaise) > 5 {
+        // Adaptive: 3 s without drops raises the bit rate by 25% every 2 s, so a short loss does not leave it low
+        // (4 to 16 Mbps in about 15 s).
+        if settings.adaptive, currentBitRate < settings.maxBitRate, Date().timeIntervalSince(lastDrop) > 3, Date().timeIntervalSince(lastRaise) > 2 {
             lastRaise = Date()
-            setBitRateLocked(min(settings.maxBitRate, currentBitRate * 11 / 10))
+            setBitRateLocked(min(settings.maxBitRate, currentBitRate * 5 / 4))
         }
 
         let size = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
@@ -127,13 +153,56 @@ final class H264Encoder: @unchecked Sendable {
             input = scaled
         }
 
-        var props: [CFString: Any] = [:]
-        if forceKeyframe { props[kVTEncodeFrameOptionKey_ForceKeyFrame] = true; forceKeyframe = false }
-        let orientationByte = orientation
+        encodeLocked(session, input, pts: pts, orientation: orientation, keyframe: forceKeyframe)
+        forceKeyframe = false
+        if settings.refreshStill {
+            lastInput = (input, orientation)
+            scheduleRefreshLocked(after: 0.25)
+        }
+    }
+
+    private func encodeLocked(_ session: VTCompressionSession, _ input: CVPixelBuffer, pts: CMTime, orientation: DeviceOrientation,
+                              keyframe: Bool, done: (@Sendable () -> Void)? = nil) {
+        let props: [CFString: Any] = keyframe ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] : [:]
         VTCompressionSessionEncodeFrame(session, imageBuffer: input, presentationTimeStamp: pts, duration: .invalid,
                                         frameProperties: props as CFDictionary, infoFlagsOut: nil) { [weak self] status, _, sample in
+            defer { done?() }
             guard status == noErr, let sample, let self else { return }
-            self.handleOutput(sample, orientation: orientationByte)
+            self.handleOutput(sample, orientation: orientation)
+        }
+    }
+
+    /// Re-encodes the last frame as a keyframe at twice the top bit rate once nothing newer came for `delay` seconds.
+    /// The caller holds `lock` (NSLock is not recursive: taking it again here would hang the ReplayKit thread).
+    private func scheduleRefreshLocked(after delay: Double) {
+        guard settings.refreshStill else { return }
+        let work = DispatchWorkItem { [weak self] in self?.refreshStillFrame(idleFor: delay * 0.9) }
+        refreshWork?.cancel()
+        refreshWork = work
+        refreshQueue.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func refreshStillFrame(idleFor idle: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = CMTime(value: CMTimeValue(MonoClock.nowMicros()), timescale: 1_000_000)
+        guard let session, let last = lastInput, !boosting,
+              !lastEncodeTime.isValid || CMTimeGetSeconds(CMTimeSubtract(now, lastEncodeTime)) >= idle else { return }
+        lastEncodeTime = now
+        forceKeyframe = false
+        outputLock.withLock { _ = refreshPTS.insert(now.value) }
+        // Rate control reads the bit rate per frame: boost it for this frame, back to normal when it is out.
+        boosting = true
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: (settings.maxBitRate * 2) as CFNumber)
+        encodeLocked(session, last.buffer, pts: now, orientation: last.orientation, keyframe: true) { [weak self] in
+            // Not on the output thread: `invalidateLocked` holds the lock while it waits for the output handler.
+            self?.refreshQueue.async { [weak self] in
+                guard let self else { return }
+                self.lock.withLock {
+                    self.boosting = false
+                    if let s = self.session { VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: self.currentBitRate as CFNumber) }
+                }
+            }
         }
     }
 
@@ -230,7 +299,8 @@ final class H264Encoder: @unchecked Sendable {
         let pts = CMSampleBufferGetPresentationTimeStamp(sample)
         // The capture time in µs (see encode).
         let micros = pts.isValid ? UInt64(max(0, CMTimeConvertScale(pts, timescale: 1_000_000, method: .default).value)) : 0
-        onFrame?(VideoFrame(ptsMicroseconds: micros, isKeyframe: isKeyframe, orientation: orientation, data: data))
+        let refresh = outputLock.withLock { refreshPTS.remove(Int64(micros)) != nil }
+        onFrame?(VideoFrame(ptsMicroseconds: micros, isKeyframe: isKeyframe, orientation: orientation, data: data, isRefresh: refresh))
     }
 
     /// Parameter sets (no start codes): H.264 SPS, PPS; HEVC VPS, SPS, PPS. VideoToolbox's output uses 4-byte NAL
@@ -261,6 +331,8 @@ final class H264Encoder: @unchecked Sendable {
     func invalidate() { lock.withLock { invalidateLocked() } }
 
     private func invalidateLocked() {
+        refreshWork?.cancel()
+        lastInput = nil
         if let session {
             VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
             VTCompressionSessionInvalidate(session)
