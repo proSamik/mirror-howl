@@ -302,10 +302,12 @@ final class MacCamera {
         cameraLog.info("camera extension: \(s.text, privacy: .public)")
     }
 
-    /// The device that feeds the Mac camera: the one chosen in Settings if its app is connected, else the active
-    /// window's device, else the first connected one.
+    /// The device that feeds the Mac camera: the one chosen in Settings if its app is connected. Otherwise
+    /// (Automatic) the device already feeding it keeps doing so while connected, so focusing another device's
+    /// window never moves the webcam; only when there is none, the active window's device, else the first one.
     private func source(_ model: MacModel) -> DeviceController? {
         if let id = sourceDeviceId, let d = model.device(id), d.isAppConnected { return d }
+        if let d = feeding, d.isAppConnected { return d }
         if let d = model.selectedDevice, d.isAppConnected { return d }
         return model.connectedDevices.first { $0.isAppConnected }
     }
@@ -343,6 +345,7 @@ final class MacCamera {
         feeding?.cameraTap.handler = nil
         feeding = device
         feedingDeviceName = device.name
+        cameraLog.info("webcam picture from \(device.name, privacy: .public)")
         let writer = self.writer
         device.cameraTap.handler = { frame in writer.write(frame) }
     }
@@ -362,7 +365,7 @@ struct WebcamSourcePicker: View {
     var body: some View {
         let cam = model.macCamera
         Picker("Picture from", selection: Bindable(cam).sourceDeviceId) {
-            Text("Active window").tag(String?.none)
+            Text("Automatic").tag(String?.none)
             ForEach(model.devices, id: \.id) { d in
                 Text("\(d.name) (\(d.family == .iphone ? "iPhone" : "iPad"))").tag(String?.some(d.id))
             }
