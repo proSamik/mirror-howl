@@ -1,6 +1,6 @@
 import Foundation
 import Network
-import MirrorKit
+import MirrorHowlKit
 
 /// The connection is gone or did not answer in time: fast touch reopens the tunnel and tries again.
 struct RemoteXPCLinkError: Error, LocalizedError {
@@ -10,7 +10,7 @@ struct RemoteXPCLinkError: Error, LocalizedError {
 }
 
 /// One RemoteXPC connection to a device service over the CoreDevice tunnel: TCP (no Nagle delay) carrying HTTP/2 with
-/// XPC messages, framed by MirrorKit's RemoteXPCStream. All state lives on one serial queue, where Network.framework
+/// XPC messages, framed by MirrorHowlKit's RemoteXPCStream. All state lives on one serial queue, where Network.framework
 /// calls back too, so sends leave in the order they were made.
 final class RemoteXPCConnection: @unchecked Sendable {
     let name: String
@@ -31,7 +31,7 @@ final class RemoteXPCConnection: @unchecked Sendable {
         tcp.connectionTimeout = 3
         conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: UInt16(clamping: port)) ?? .any,
                             using: NWParameters(tls: nil, tcp: tcp))
-        queue = DispatchQueue(label: "devicemirroring.remotexpc.\(name)", qos: .userInteractive)
+        queue = DispatchQueue(label: "mirrorhowl.remotexpc.\(name)", qos: .userInteractive)
     }
 
     var isClosed: Bool { queue.sync { closedError != nil } }
