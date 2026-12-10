@@ -345,10 +345,10 @@ struct DeviceBezel: View {
     }
 
     /// Camera dot position (normalized in the screen) and how far to push it out into the bezel.
-    /// The real interface orientation (Agent Bridge), else a guess from the screen's shape.
+    /// The real interface orientation (SpringBoard), else a guess from the screen's shape.
     private func interface(_ device: DeviceController) -> MirrorKit.InterfaceOrientation {
         if let o = device.interfaceOrientation { return o }
-        let s = device.hasScreenPicture ? device.screenSize : device.deviceSizePoints
+        let s = device.hasScreenPicture ? device.screenSize : device.displayPointSize
         return s.width > s.height ? .landscapeRight : .portrait
     }
 
@@ -393,11 +393,9 @@ struct ScreenContent: View {
                 BlurredBackdrop(image: device?.posterImage)
                 MacLockedView()
             } else if device == nil, model.pairedDevices.isEmpty, model.connectedDevices.isEmpty {
-                BlurredBackdrop(image: nil)
-                PairingView(isWindow: false)
+                StartScreen { PairingView(isWindow: false) }
             } else if device == nil, !model.connectedDevices.isEmpty {
-                BlurredBackdrop(image: nil)
-                DevicePicker(choose: chooseDevice)
+                StartScreen { DevicePicker(choose: chooseDevice) }
             } else if let device, device.isConnected {
                 if device.hasScreen && device.mainView == .camera && device.hasCamera {
                     // Camera chosen in the strip: the camera fills the device frame.
@@ -407,8 +405,8 @@ struct ScreenContent: View {
                 } else if device.hasScreen {
                     MirrorView(device: device, onDropFiles: { urls in sendFiles(urls, to: device) })
                         .id(device.id)
-                    if let image = device.bridgeImage {
-                        // The stream paused (system UI): show the Agent Bridge's screenshot until it is live again.
+                    if let image = device.stillImage {
+                        // The stream paused (system UI): show a CoreDevice screenshot until it is live again.
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).allowsHitTesting(false)
                     }
                     if device.hasCamera { CameraPiP(device: device) }
@@ -426,14 +424,15 @@ struct ScreenContent: View {
                     BlurredBackdrop(image: device.posterImage)
                     LockMessage(title: "\(device.family.name) Is Locked", subtitle: "Unlock your \(device.family.name) with Face ID or its passcode to continue.", badge: device.family.symbol)
                 } else {
-                    BlurredBackdrop(image: device.posterImage)
-                    IdleDeviceView(device: device)
+                    StartScreen { IdleDeviceView(device: device) }
                 }
             } else {
-                BlurredBackdrop(image: device?.posterImage)
-                StateMessage(symbol: device?.family.symbol ?? "ipad.and.iphone",
-                             title: "Open Device Mirroring on Your \(device?.family.name ?? "iPhone or iPad")",
-                             detail: "Paired devices connect by themselves when the app is open and both are on the same Wi-Fi.")
+                StartScreen {
+                    StateMessage(symbol: device?.family.symbol ?? "ipad.and.iphone",
+                                 title: device?.name ?? "Open Device Mirroring",
+                                 subtitle: device.map { "\($0.family.name) Device" },
+                                 detail: "Open Device Mirroring on your \(device?.family.name ?? "iPhone or iPad"). Paired devices connect by themselves when the app is open and both are on the same Wi-Fi.")
+                }
             }
             VStack {
                 Spacer()
@@ -645,7 +644,7 @@ struct IdleDeviceView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text(device.name).font(.title2.bold())
+            DeviceTitle(symbol: device.family.symbol, name: device.name, subtitle: "\(device.family.name) Device")
             if let message = device.shareMessage, !device.isStartingShare {
                 Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
             }
@@ -669,11 +668,8 @@ struct IdleDeviceView: View {
             }
             .buttonBorderShape(.capsule)
             .controlSize(.large)
-            if !device.bridgeReady {
-                HStack(spacing: 4) {
-                    Text("Start Sharing needs the Agent Bridge. Or tap Share Screen in Device Mirroring on the \(device.family.name).")
-                    AgentBridgeHowTo(device: device)
-                }
+            if !device.fastTouchReady {
+                Text("Start Sharing needs fast touch (Settings, Control). Or tap Start Sharing in Device Mirroring on the \(device.family.name).")
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
             }
         }
@@ -684,15 +680,47 @@ struct IdleDeviceView: View {
 struct StateMessage: View {
     let symbol: String
     let title: String
+    var subtitle: String? = nil
     let detail: String
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 40)).foregroundStyle(.secondary)
-            Text(title).font(.title3.bold())
+        VStack(spacing: 14) {
+            DeviceTitle(symbol: symbol, name: title, subtitle: subtitle)
             Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
         }
         .padding()
+    }
+}
+
+/// The start screens (no picture yet): a clean white page like Apple's own setup screens. Apple's logo is not
+/// allowed in third-party apps, so devices are shown with Apple's device symbols (SF Symbols), which are.
+struct StartScreen<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            Color.white
+            content()
+        }
+        .environment(\.colorScheme, .light)
+    }
+}
+
+/// A large device symbol, the device's name and a small line under it ("iPhone Device").
+struct DeviceTitle: View {
+    let symbol: String
+    let name: String
+    let subtitle: String?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 72, weight: .thin))
+                .foregroundStyle(.primary)
+                .padding(.bottom, 6)
+            Text(name).font(.title2.weight(.semibold))
+            if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.secondary) }
+        }
     }
 }
 
@@ -1130,33 +1158,6 @@ struct OpenCameraPanelButton: View {
     var body: some View {
         Button("Camera Settings…") { if let device { openWindow(id: CameraPanel.windowID, value: device.id) } }
             .disabled(device == nil)
-    }
-}
-
-/// "How?": short steps to set up the Agent Bridge for one device.
-struct AgentBridgeHowTo: View {
-    let device: DeviceController
-    @State private var shown = false
-
-    var body: some View {
-        Button("How?") { shown.toggle() }
-            .buttonStyle(.link)
-            .popover(isPresented: $shown) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Set up the Agent Bridge").font(.headline)
-                    Text("1. On the \(device.family.name), turn on Developer Mode (Settings, Privacy & Security).")
-                    Text("2. Connect it to this Mac with a cable once.")
-                    Text("3. In Terminal, in the Device Mirroring folder, run:")
-                    Text("scripts/install-agent-bridge.sh <device-id> <team-id>")
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                    Text("4. Keep that Terminal window open. The Mac finds the bridge at the \(device.family.name)'s Wi-Fi address\(device.info?.wifiAddress.map { " (\($0))" } ?? "").")
-                    Text("The README has the details.").foregroundStyle(.secondary)
-                }
-                .font(.callout)
-                .padding()
-                .frame(width: 360)
-            }
     }
 }
 
