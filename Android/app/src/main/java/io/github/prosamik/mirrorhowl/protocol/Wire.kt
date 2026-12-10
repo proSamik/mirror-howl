@@ -14,6 +14,8 @@ object MirrorProtocol {
     const val MAX_FRAME_LENGTH = 8 * 1024 * 1024
     const val MAX_FILE_SIZE = 2L * 1024 * 1024 * 1024
     const val FILE_CHUNK_SIZE = 256 * 1024
+    /** The `authResult` feature that lets the phone send the Android control messages. */
+    const val FEATURE_ANDROID_CONTROL = "androidControl"
 }
 
 /** Logical stream inside one TCP connection. */
@@ -39,6 +41,9 @@ enum class MessageType(val code: Int) {
     // Android control (Mac to device unless noted).
     TOUCH(0x60), GESTURE(0x61), GLOBAL_ACTION(0x62), INPUT_TEXT(0x63), GET_UI_TREE(0x64),
     CONTROL_RESULT(0x65), UI_TREE(0x66), CONTROL_STATE(0x67);
+
+    /** 0x60 to 0x67: a Mac that does not list [MirrorProtocol.FEATURE_ANDROID_CONTROL] closes the connection on them. */
+    val isAndroidControl: Boolean get() = code in 0x60..0x67
 
     companion object {
         private val byCode = entries.associateBy { it.code }
