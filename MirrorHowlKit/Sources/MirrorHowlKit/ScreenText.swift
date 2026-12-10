@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import CoreML
 import Vision
 
 /// A line of text read from the screen, with its frame in device points (origin top left, current orientation).
@@ -90,12 +91,27 @@ public enum ScreenText {
         }
         return try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                // UI labels are often not dictionary words ("Wi-Fi", "iCloud"): no correction.
-                request.usesLanguageCorrection = false
+                func makeRequest(cpuOnly: Bool) -> VNRecognizeTextRequest {
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLevel = .accurate
+                    // UI labels are often not dictionary words ("Wi-Fi", "iCloud"): no correction.
+                    request.usesLanguageCorrection = false
+                    if cpuOnly, let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { return true }; return false }),
+                       let stages = try? request.supportedComputeStageDevices {
+                        for stage in stages.keys { try? request.setComputeDevice(cpu, for: stage) }
+                    }
+                    return request
+                }
+                var request = makeRequest(cpuOnly: false)
                 do {
-                    try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                    do {
+                        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                    } catch {
+                        // The Neural Engine's compiled model can fail to load (seen after the disk filled up): the
+                        // CPU reads the same text, a little slower.
+                        request = makeRequest(cpuOnly: true)
+                        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                    }
                     let items = (request.results ?? []).compactMap { o -> ScreenTextItem? in
                         guard let best = o.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
                         let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
