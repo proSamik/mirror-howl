@@ -3,12 +3,12 @@ import CoreText
 import CoreVideo
 import Foundation
 
-/// Shared facts and pure logic for the Mac camera extension ("Device Mirroring Camera") and the Mac app that feeds it.
+/// Shared facts and pure logic for the Mac camera extension ("Mirror Howl Camera") and the Mac app that feeds it.
 public enum VirtualCamera {
     /// Name apps show in their camera list.
-    public static let deviceName = "Device Mirroring Camera"
-    public static let sourceStreamName = "Device Mirroring Camera"
-    public static let sinkStreamName = "Device Mirroring Camera Input"
+    public static let deviceName = "Mirror Howl Camera"
+    public static let sourceStreamName = "Mirror Howl Camera"
+    public static let sinkStreamName = "Mirror Howl Camera Input"
     /// Stable ids so apps remember the camera between launches.
     public static let deviceID = UUID(uuidString: "6F1C9D2E-3A4B-4C5D-8E7F-0A1B2C3D4E5F")!
     public static let sourceStreamID = UUID(uuidString: "6F1C9D2E-3A4B-4C5D-8E7F-0A1B2C3D4E60")!
@@ -61,7 +61,7 @@ public enum VirtualCamera {
 
 /// The frame the camera shows when no picture comes in: dark, a camera glyph and one line of text.
 public enum PlaceholderFrame {
-    public static let message = "Turn on the camera in Device Mirroring"
+    public static let message = "Turn on the camera in Mirror Howl"
 
     /// A 32BGRA pixel buffer, IOSurface backed.
     public static func render(width: Int, height: Int, message: String = message) -> CVPixelBuffer? {
