@@ -48,7 +48,7 @@ struct IPadsSettings: View {
             Section {
                 Toggle("Start sharing automatically", isOn: $model.autoStartSharing)
             } footer: {
-                Text("When a paired device connects or is unlocked, the Mac starts screen sharing through the Agent Bridge. It does not restart sharing you stopped from the Mac.")
+                Text("When a paired device's app connects or the device is unlocked, the Mac starts screen sharing with fast touch: it opens the sharing sheet and taps Start Sharing. It does not restart sharing you stopped from the Mac.")
             }
             Section {
                 Toggle("Require Touch ID or the Mac login", isOn: Bindable(model.appLock).requireUnlock)
@@ -62,39 +62,11 @@ struct IPadsSettings: View {
             } footer: {
                 Text("Locks the mirror window when the app opens and after idle time, so nobody at this Mac can control your device. Agents keep working through the token-protected MCP server.")
             }
-            Section("Agent Bridge") {
-                if model.connectedDevices.isEmpty {
-                    Text("Connect a device to set its Agent Bridge address.").foregroundStyle(.secondary)
-                }
-                ForEach(model.connectedDevices) { device in
-                    BridgeAddressRow(device: device)
-                }
-            }
             Section {
                 Text(model.listenerStatus).font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
-    }
-}
-
-struct BridgeAddressRow: View {
-    let device: DeviceController
-    @State private var host = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Circle().fill(device.bridgeReady ? .green : .orange).frame(width: 8, height: 8)
-                Text(device.name)
-                Spacer()
-                TextField("Address (auto)", text: $host)
-                    .frame(width: 180)
-                    .onSubmit { device.bridgeHostOverride = host }
-            }
-            Text(device.bridgeMessage).font(.caption).foregroundStyle(.secondary)
-        }
-        .onAppear { host = device.bridgeHostOverride }
     }
 }
 
@@ -197,7 +169,7 @@ struct MacCameraSettings: View {
     }
 }
 
-/// How touches reach each device: fast touch (CoreDevice HID, about 30 ms) or the Agent Bridge (about 1.3 s).
+/// Whether each device's control works: fast touch and its CoreDevice services.
 struct ControlSettings: View {
     @Environment(MacModel.self) private var model
 
@@ -211,8 +183,8 @@ struct ControlSettings: View {
                             Image(systemName: d.family.symbol)
                             Text(d.name).bold()
                             Spacer()
-                            Text(d.fastTouchReady ? "Fast touch (CoreDevice)" : d.bridgeReady ? "Agent Bridge" : "Not set up")
-                                .foregroundStyle(d.fastTouchReady ? .green : d.bridgeReady ? .primary : .orange)
+                            Text(d.fastTouchReady ? "Fast touch (CoreDevice)" : "Not set up")
+                                .foregroundStyle(d.fastTouchReady ? .green : .orange)
                         }
                         Text(d.fastTouchStatus).font(.caption).foregroundStyle(.secondary)
                         if let udid = d.hardwareUDID { Text("UDID \(udid)").font(.caption2).foregroundStyle(.tertiary).textSelection(.enabled) }
@@ -221,11 +193,7 @@ struct ControlSettings: View {
                     }
                 }
             } header: { Text("Devices") } footer: {
-                Text("Fast touch sends taps, swipes and buttons in about 30 ms, through the developer services in iOS and iPadOS 27. It needs Developer Mode on the device, and the device paired with this Mac (connect it once with a cable and trust this Mac). Text input still uses the Agent Bridge.")
-            }
-            Section {
-                Text("The Agent Bridge (WebDriverAgent) is optional for touches once fast touch works. Agents still use it to read the screen's elements (get_ui_tree, tap_element), type text, rotate and start sharing.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Fast touch sends taps, swipes, buttons and typing in about 30 ms, through the developer services in iOS and iPadOS 27. The same services open apps, read the clipboard, rotate the screen and start sharing. It needs Developer Mode on the device, and the device paired with this Mac (connect it once with a cable and trust this Mac).")
             }
         }
         .formStyle(.grouped)
