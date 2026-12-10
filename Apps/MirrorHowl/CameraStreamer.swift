@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 import os
-import MirrorKit
+import MirrorHowlKit
 
 /// The device camera, streamed to the Mac on the camera channel, with full control from the Mac:
 /// lens, zoom, Cinematic video (background blur), Center Stage, focus and exposure, light, resolution, frame rate,
@@ -19,10 +19,10 @@ final class CameraStreamer: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         var lens: CameraLens { self == .front ? .front : .backWide }
     }
 
-    private let log = Logger(subsystem: "DeviceMirroring", category: "camera")
+    private let log = Logger(subsystem: "MirrorHowl", category: "camera")
     private let session = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "devicemirroring.camera.session")
-    private let outputQueue = DispatchQueue(label: "devicemirroring.camera.output")
+    private let sessionQueue = DispatchQueue(label: "mirrorhowl.camera.session")
+    private let outputQueue = DispatchQueue(label: "mirrorhowl.camera.output")
     private let lock = NSLock()
     private var encoder = H264Encoder(settings: .init(maxLongEdge: 1280, bitRate: 4_000_000, frameRate: 30, keyframeSeconds: 2))
     private var client: MirrorClient?
