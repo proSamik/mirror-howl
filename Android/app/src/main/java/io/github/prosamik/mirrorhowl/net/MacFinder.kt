@@ -36,6 +36,10 @@ class MacFinder(context: Context) {
     private var discovery: NsdManager.DiscoveryListener? = null
     private val toResolve = ArrayDeque<NsdServiceInfo>()
     private var resolving = false
+    private var resolveTicket = 0
+    /** Resolves with tickets up to this one were started before the last refresh. */
+    @Volatile private var staleUpTo = 0
+    private val timeouts = android.os.Handler(android.os.Looper.getMainLooper())
 
     fun start() {
         if (discovery != null) return
@@ -64,8 +68,16 @@ class MacFinder(context: Context) {
         discovery = null
     }
 
-    /** Looks the Mac up again (its address may have changed). */
-    fun refresh() { stop(); _macs.value = emptyList(); start() }
+    /** Looks the Mac up again (its address may have changed). Resolves still waiting from before are dropped. */
+    @Synchronized
+    fun refresh() {
+        stop()
+        toResolve.clear()
+        resolving = false
+        staleUpTo = resolveTicket
+        _macs.value = emptyList()
+        start()
+    }
 
     fun addressOf(name: String): InetSocketAddress? = _macs.value.firstOrNull { it.name == name }?.address
 
@@ -83,23 +95,36 @@ class MacFinder(context: Context) {
     private fun resolveNext() {
         val info = toResolve.removeFirstOrNull() ?: run { resolving = false; return }
         resolving = true
+        val ticket = ++resolveTicket
+        // A resolve whose service went away (the Mac app restarted) may never call back: move on after 5 s, else the
+        // line stalls and the Mac's new port is never learned.
+        timeouts.postDelayed({ finished(ticket) }, 5_000)
         @Suppress("DEPRECATION") // registerServiceInfoCallback is API 34+; resolveService works on every version.
         nsd.resolveService(info, object : NsdManager.ResolveListener {
             override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                 Log.i("MacFinder", "resolve ${serviceInfo.serviceName} failed: $errorCode")
-                resolveNext()
+                finished(ticket)
             }
 
             override fun onServiceResolved(resolved: NsdServiceInfo) {
+                if (ticket <= staleUpTo) return // from before a refresh
                 val host = preferredHost(resolved)
                 val id = resolved.attributes["id"]?.decodeToString()
                 if (host != null) {
                     val address = InetSocketAddress(host, resolved.port)
                     _macs.update { list -> list.map { if (it.name == resolved.serviceName) it.copy(address = address, id = id) else it } }
                 }
-                resolveNext()
+                finished(ticket)
             }
         })
+    }
+
+    /** The resolve with this ticket ended (or timed out): the next one starts, once. */
+    @Synchronized
+    private fun finished(ticket: Int) {
+        if (ticket != resolveTicket || !resolving) return
+        resolving = false
+        resolveNext()
     }
 
     /** IPv4 when there is one (IPv6 link-local needs a scope that NSD does not always give). */
