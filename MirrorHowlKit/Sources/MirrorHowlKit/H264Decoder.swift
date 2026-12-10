@@ -10,12 +10,15 @@ public struct DecodedFrame: @unchecked Sendable {
     public let receivedAt: Date
     /// Capture time on the device's clock (µs), from the frame.
     public var capturedMicros: UInt64 = 0
+    /// A still frame sent again sharper (VideoFrame.isRefresh).
+    public var isRefresh = false
 
-    public init(pixelBuffer: CVPixelBuffer, orientation: DeviceOrientation, receivedAt: Date, capturedMicros: UInt64 = 0) {
+    public init(pixelBuffer: CVPixelBuffer, orientation: DeviceOrientation, receivedAt: Date, capturedMicros: UInt64 = 0, isRefresh: Bool = false) {
         self.pixelBuffer = pixelBuffer
         self.orientation = orientation
         self.receivedAt = receivedAt
         self.capturedMicros = capturedMicros
+        self.isRefresh = isRefresh
     }
 
     /// Size after applying the orientation.
@@ -33,7 +36,7 @@ public struct DecodedFrame: @unchecked Sendable {
 /// The lock only guards small state (format, counters, the latest frame), so the output callback can always take it.
 public final class H264Decoder: @unchecked Sendable {
     private let lock = NSLock()
-    private let vtQueue = DispatchQueue(label: "devicemirroring.decoder", qos: .userInteractive)
+    private let vtQueue = DispatchQueue(label: "mirrorhowl.decoder", qos: .userInteractive)
     // Guarded by `lock`.
     private var format: CMVideoFormatDescription?
     private var waitingForKeyframe = true
@@ -102,6 +105,7 @@ public final class H264Decoder: @unchecked Sendable {
         guard lock.withLock({ generation == gen }), let sample = Self.makeSample(frame, format: format) else { return } // reset since
         let orientation = frame.orientation
         let captured = frame.ptsMicroseconds
+        let refresh = frame.isRefresh
         if let session, let sessionFormat, sessionFormat !== format,
            !VTDecompressionSessionCanAcceptFormatDescription(session, formatDescription: format) {
             dropSession()
@@ -112,7 +116,7 @@ public final class H264Decoder: @unchecked Sendable {
         let started = Date()
         let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { [weak self] status, _, image, _, _ in
             guard let self, status == noErr, let image else { return }
-            let decoded = DecodedFrame(pixelBuffer: image, orientation: orientation, receivedAt: Date(), capturedMicros: captured)
+            let decoded = DecodedFrame(pixelBuffer: image, orientation: orientation, receivedAt: Date(), capturedMicros: captured, isRefresh: refresh)
             self.lock.withLock { self.latest = decoded }
             self.onDecoded?(decoded)
         }
