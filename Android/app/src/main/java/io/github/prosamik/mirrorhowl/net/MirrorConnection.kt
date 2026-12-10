@@ -11,6 +11,7 @@ import io.github.prosamik.mirrorhowl.protocol.Goodbye
 import io.github.prosamik.mirrorhowl.protocol.Hello
 import io.github.prosamik.mirrorhowl.protocol.MessageType
 import io.github.prosamik.mirrorhowl.protocol.MonoClock
+import io.github.prosamik.mirrorhowl.protocol.PairApprovalRequest
 import io.github.prosamik.mirrorhowl.protocol.PairRequest
 import io.github.prosamik.mirrorhowl.protocol.PairResult
 import io.github.prosamik.mirrorhowl.protocol.PingPayload
@@ -36,7 +37,8 @@ private const val TAG = "MirrorConnection"
  * One TCP connection to the Mac (docs/protocol.md). The app opens one with role "app" (pairing, device info, camera,
  * files, control) and one with role "broadcast" while the screen is shared, as the iOS app and its extension do.
  *
- * Flow: connect (6 s timeout per address), send `hello` or `pairRequest`, wait for `authResult` / `pairResult`, then
+ * Flow: connect (6 s timeout per address), send `hello`, `pairRequest` or `pairApprovalRequest`, wait for `authResult` /
+ * `pairResult`, then
  * frames both ways. Writes go through one writer thread; video is dropped, never queued, when more than 3 MB wait.
  * After the hello the Mac may offer UDP for video; signed probes go out until it answers `udpReady`.
  */
@@ -48,8 +50,8 @@ class MirrorConnection(
     sealed interface Opening {
         data class Hello(val hello: io.github.prosamik.mirrorhowl.protocol.Hello) : Opening
         data class Pair(val request: PairRequest) : Opening
-        // Approval pairing (MirrorProtocol.DEVICE_SERVICE_TYPE) adds its opening here: pairApprovalRequest, then the
-        // Mac's pairChallenge, the number shown in the app, and the same onPairResult once the Mac allows it.
+        /** Pairing by approval: the Mac answers `pairChallenge` (to [Listener.onFrame]), then `pairResult` once its user decides. */
+        data class Approval(val request: PairApprovalRequest) : Opening
     }
 
     sealed interface State {
@@ -83,6 +85,8 @@ class MirrorConnection(
     @Volatile var macName: String? = null
         private set
     @Volatile private var learnedToken: String? = null
+    /** The Mac is asking its user (pairing by approval, up to a minute): the 8 s answer timeout does not apply. */
+    @Volatile private var waitingForUser = false
 
     // UDP video, offered by the Mac after the hello.
     @Volatile private var udp: DatagramSocket? = null
@@ -109,7 +113,7 @@ class MirrorConnection(
 
     private fun role() = when (opening) {
         is Opening.Hello -> opening.hello.role
-        is Opening.Pair -> "pairing"
+        is Opening.Pair, is Opening.Approval -> "pairing"
     }
 
     fun start() {
@@ -136,10 +140,11 @@ class MirrorConnection(
                     when (opening) {
                         is Opening.Hello -> Frame.json(MessageType.HELLO, opening.hello)
                         is Opening.Pair -> Frame.json(MessageType.PAIR_REQUEST, opening.request)
+                        is Opening.Approval -> Frame.json(MessageType.PAIR_APPROVAL_REQUEST, opening.request)
                     }
                 )
                 // No answer to the hello in 8 s: give up on this connection.
-                timers.schedule({ if (!isReady && socket === s && !closed.get()) fail("The Mac did not answer.", s) }, 8, TimeUnit.SECONDS)
+                timers.schedule({ if (!isReady && !waitingForUser && socket === s && !closed.get()) fail("The Mac did not answer.", s) }, 8, TimeUnit.SECONDS)
                 readLoop(s)
                 return
             } catch (e: IOException) {
@@ -192,6 +197,7 @@ class MirrorConnection(
                     fail(r.error ?: "Pairing failed.", s, refused = true)
                 }
             }
+            MessageType.PAIR_CHALLENGE -> { waitingForUser = true; listener.onFrame(this, frame) }
             // Echo plus this device's clock, so the Mac can measure glass-to-glass latency.
             MessageType.PING -> send(Frame(MessageType.PONG, Channel.CONTROL, PingPayload.pong(frame.payload, MonoClock.nowMicros())))
             MessageType.UDP_OFFER -> runCatching { frame.decode<UdpOffer>() }.getOrNull()?.let { startUdp(it) }
@@ -307,6 +313,7 @@ class MirrorConnection(
     private fun identity(): Triple<String, String, String>? = when (opening) {
         is Opening.Hello -> Triple(opening.hello.token, opening.hello.deviceId, opening.hello.role)
         is Opening.Pair -> learnedToken?.let { Triple(it, opening.request.deviceId, "app") }
+        is Opening.Approval -> learnedToken?.let { Triple(it, opening.request.deviceId, "app") }
     }
 
     /** Opens UDP to the Mac's address and sends signed probes every 200 ms until it confirms. Nothing in 3 s: TCP. */
