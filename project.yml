@@ -180,11 +180,6 @@ targets:
     platform: macOS
     sources:
       - Apps/MirrorMac
-      # The fast-touch helper and its installer, copied into the app's Resources.
-      - path: helper/devicemirroring-hid.py
-        buildPhase: resources
-      - path: scripts/install-hid-helper.sh
-        buildPhase: resources
     dependencies:
       - package: MirrorKit
       - target: MirrorCamera
@@ -205,8 +200,8 @@ targets:
     entitlements:
       path: Apps/MirrorMac/MirrorMac.entitlements
       properties:
-        # No App Sandbox: this self-installed tool starts the fast-touch helper, talks to remotepairingd and writes to
-        # the Mac's screenshot folder, which the sandbox forbids. The Hardened Runtime stays on.
+        # No App Sandbox: this self-installed tool talks to remotepairingd, reads the socket table for the device's
+        # tunnel and writes to the Mac's screenshot folder, which the sandbox forbids. The Hardened Runtime stays on.
         # The camera extension: install it, and write the device camera into it.
         com.apple.developer.system-extension.install: true
         com.apple.security.device.camera: true
