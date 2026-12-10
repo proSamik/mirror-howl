@@ -58,7 +58,7 @@ struct IPadsSettings: View {
                 Text("When a paired device's app connects or the device is unlocked, the Mac starts screen sharing with fast touch: it opens the sharing sheet and taps Start Sharing. It does not restart sharing you stopped from the Mac.")
             }
             Section {
-                Toggle("Require Touch ID or the Mac login", isOn: Bindable(model.appLock).requireUnlock)
+                Toggle("Require Touch ID to open", isOn: Bindable(model.appLock).requireUnlock)
                 Picker("Lock after", selection: Bindable(model.appLock).idleMinutes) {
                     ForEach([5, 15, 30, 60], id: \.self) { Text("\($0) minutes idle").tag($0) }
                     Text("Never (only at launch)").tag(0)
@@ -67,7 +67,7 @@ struct IPadsSettings: View {
             } header: {
                 Text("Security")
             } footer: {
-                Text("Locks the mirror window when the app opens and after idle time, so nobody at this Mac can control your device. Agents keep working through the token-protected MCP server.")
+                Text("Off by default. When on, the mirror window locks when the app opens and after idle time until you use Touch ID or the Mac login, so nobody at this Mac can control your device. Agents keep working through the token-protected MCP server.")
             }
             Section {
                 Text(model.listenerStatus).font(.caption).foregroundStyle(.secondary)
