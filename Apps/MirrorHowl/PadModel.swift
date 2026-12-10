@@ -4,12 +4,16 @@ import Observation
 import Photos
 import UIKit
 import UniformTypeIdentifiers
-import MirrorKit
+import MirrorHowlKit
 
 /// A Mac found on the local network.
 struct DiscoveredMac: Identifiable, Hashable, Sendable {
     var name: String
     var endpoint: NWEndpoint
+    /// The Mac's id from its advert (`id` in the TXT record), matched against a pairing link.
+    var macId: String?
+    /// More places to try after `endpoint` (the addresses in a pairing link).
+    var extraEndpoints: [NWEndpoint] = []
     var id: String { name }
 }
 
@@ -35,6 +39,16 @@ final class PadModel {
     var pairingTarget: DiscoveredMac?
     var isPairing = false
     var pairingError: String?
+    /// Pairing by approval, asked from here: the number both screens show while the Mac's user decides.
+    var approvalNumber: String?
+    /// A pairing link (QR code) waiting for "Pair with ...?".
+    var pendingLink: PairLink?
+    /// A Mac asking to pair (its user clicked Pair on this device): Allow or Don't Allow here.
+    var incomingInvite: IncomingInvite?
+    /// The invite allowed here, waiting for the Mac's token.
+    @ObservationIgnored var acceptedInvite: IncomingInvite?
+    /// Advertises this device to Macs while it is not paired (DevicePairing.swift).
+    @ObservationIgnored let advertiser = DeviceAdvertiser()
 
     /// Off until the user or the Mac turns it on. Never remembered between launches.
     var cameraOn = false
@@ -44,8 +58,44 @@ final class PadModel {
     /// The one message at the top of the screen (plain words, one at a time). Clears itself when the problem is fixed.
     var banner: FriendlyError.Message?
 
-    /// Opens the system's sharing sheet with Device Mirroring chosen; iOS always asks there.
-    func startSharing() { BroadcastPicker.open() }
+    /// Opens the system's sharing sheet with Mirror Howl chosen; iOS always asks there. A connected Mac with fast touch
+    /// taps the sheet's Start Sharing for the user, so one tap here is enough.
+    func startSharing() {
+        if isConnected { control?.send(Frame(type: .confirmBroadcastSheet)) }
+        openPicker()
+        // "Sharing" with a spinner until the broadcast runs (or 30 s, when the sheet was cancelled).
+        isStartingShare = true
+        Task { @MainActor in
+            for _ in 0..<60 where !self.isSharing { try? await Task.sleep(for: .milliseconds(500)) }
+            self.isStartingShare = false
+        }
+    }
+
+    /// Start Sharing was tapped and the broadcast is not running yet.
+    var isStartingShare = false
+
+    /// Opens the sharing sheet and tells the Mac once it is up, so the Mac can tap Start at once. The sheet belongs to
+    /// the system (not this app's views): the app sees it as becoming inactive. The frame sent is the whole screen;
+    /// the Mac remembers the button's spot per model.
+    func openPicker() {
+        // Already inactive (an alert such as "Live Broadcast ... has stopped" is up): the picker cannot show, and
+        // becoming inactive would not mean the sheet is up.
+        let wasActive = UIApplication.shared.applicationState == .active
+        BroadcastPicker.open()
+        guard wasActive else { return }
+        Task { @MainActor in
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard UIApplication.shared.applicationState == .inactive else { continue }
+                try? await Task.sleep(for: .milliseconds(800)) // the slide-in, until the sheet takes touches
+                let size = settings.screenPoints
+                let landscape = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.effectiveGeometry.interfaceOrientation.isLandscape }.first ?? false
+                let w = landscape ? size.height : size.width, h = landscape ? size.width : size.height
+                control?.send(.json(.broadcastSheetShown, SheetFrame(x: 0, y: 0, width: w, height: h)))
+                return
+            }
+        }
+    }
 
     /// Asks the broadcast extension to end the broadcast, with no system sheet.
     func stopSharing() {
@@ -97,8 +147,7 @@ final class PadModel {
     var saveMediaToPhotos: Bool = UserDefaults.standard.bool(forKey: "saveMediaToPhotos") {
         didSet { UserDefaults.standard.set(saveMediaToPhotos, forKey: "saveMediaToPhotos") }
     }
-    @ObservationIgnored private var nextTransferId: UInt32 = 1
-    @ObservationIgnored private let fileAcks = PendingReplies<FileAck>()
+    @ObservationIgnored private let uploader = FileUploader()
     @ObservationIgnored private var receivingName = ""
 
     /// "iPhone" or "iPad", for wording.
@@ -117,7 +166,7 @@ final class PadModel {
     @ObservationIgnored private var failingSince: Date?
     @ObservationIgnored private var reconnectDelay: Double = 2
 
-    /// Documents/Received: visible in the Files app (On My iPad, Device Mirroring).
+    /// Documents/Received: visible in the Files app (On My iPad, Mirror Howl).
     static var receivedFolder: URL {
         URL.documentsDirectory.appendingPathComponent("Received", isDirectory: true)
     }
@@ -135,6 +184,7 @@ final class PadModel {
         saveDeviceDetails()
         startBrowsing()
         loadReceived()
+        updateAdvert()
         if isPaired { connect() }
     }
 
@@ -168,11 +218,13 @@ final class PadModel {
         browser?.cancel()
         let params = NWParameters.tcp
         params.includePeerToPeer = true // find the Mac over peer-to-peer Wi-Fi too
-        let b = NWBrowser(for: .bonjour(type: MirrorProtocol.bonjourType, domain: nil), using: params)
+        let b = NWBrowser(for: .bonjourWithTXTRecord(type: MirrorProtocol.bonjourType, domain: nil), using: params)
         b.browseResultsChangedHandler = { @Sendable results, _ in
             let found = results.compactMap { r -> DiscoveredMac? in
-                if case .service(let name, _, _, _) = r.endpoint { return DiscoveredMac(name: name, endpoint: r.endpoint) }
-                return nil
+                guard case .service(let name, _, _, _) = r.endpoint else { return nil }
+                var macId: String?
+                if case .bonjour(let txt) = r.metadata { macId = txt["id"] }
+                return DiscoveredMac(name: name, endpoint: r.endpoint, macId: macId)
             }.sorted { $0.name < $1.name }
             Task { @MainActor in self.macs = found }
         }
@@ -196,13 +248,27 @@ final class PadModel {
 
     // MARK: Pairing
 
-    func pair(with mac: DiscoveredMac, code: String) {
+    /// Pairs with a Mac: by approval (no code: both screens show a number and the Mac's user allows it), or with the
+    /// 6-digit code the Mac shows.
+    func pair(with mac: DiscoveredMac, code: String?) {
         guard !isPairing else { return }
         pairingError = nil
+        approvalNumber = nil
         isPairing = true
-        networkLog.info("pairing with \(mac.name, privacy: .public)")
-        let request = PairRequest(deviceId: settings.deviceId, deviceName: settings.deviceName, code: Pairing.normalize(code: code))
-        let client = MirrorClient(opening: .pair(request))
+        networkLog.info("pairing with \(mac.name, privacy: .public) \(code == nil ? "by approval" : "with a code", privacy: .public)")
+        let client: MirrorClient
+        if let code {
+            client = MirrorClient(opening: .pair(PairRequest(deviceId: settings.deviceId, deviceName: settings.deviceName, code: Pairing.normalize(code: code))))
+        } else {
+            let nonce = ApprovalPairing.makeNonce()
+            client = MirrorClient(opening: .approval(PairApprovalRequest(deviceId: settings.deviceId, deviceName: settings.deviceName,
+                                                                         deviceFamily: settings.family.rawValue, model: settings.deviceModel, nonce: nonce)))
+            client.onFrame = { @Sendable frame in
+                guard frame.type == .pairChallenge, let challenge = try? frame.decodeJSON(PairChallenge.self) else { return }
+                let number = ApprovalPairing.comparisonNumber(deviceNonce: nonce, macNonce: challenge.nonce)
+                Task { @MainActor in if self.pairingClient === client { self.approvalNumber = number } }
+            }
+        }
         pairingClient = client
         // Callbacks run on the client's queue; everything that touches the model hops to the main actor.
         client.onPairResult = { @Sendable result, remote in
@@ -216,19 +282,46 @@ final class PadModel {
                 }
             }
         }
-        client.connect(to: [mac.endpoint])
-        // Never spin forever.
+        client.connect(to: [mac.endpoint] + mac.extraEndpoints)
+        // Never spin forever (the Mac's user gets a minute to allow it).
         pairingTimeout?.cancel()
         pairingTimeout = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(15))
+            try? await Task.sleep(for: .seconds(code == nil ? ApprovalPairing.timeout + 10 : 15))
             guard !Task.isCancelled, self.isPairing, self.pairingClient === client else { return }
             client.close()
             self.endPairing(error: FriendlyError.message(.macNotFound).text)
         }
     }
 
+    // MARK: Pairing link (QR code)
+
+    /// A scanned or opened `mirrorhowl://pair` link, waiting for the user to confirm.
+    func openLink(_ link: PairLink) {
+        networkLog.info("pairing link for \(link.name, privacy: .public)")
+        pendingLink = link
+    }
+
+    /// The Mac of a link: found by its id over Bonjour when it is nearby, else by its name; then its addresses.
+    func mac(for link: PairLink) -> DiscoveredMac {
+        let hosts: [NWEndpoint] = link.port.flatMap(NWEndpoint.Port.init(rawValue:)).map { port in
+            link.hosts.map { NWEndpoint.hostPort(host: NWEndpoint.Host($0), port: port) }
+        } ?? []
+        var mac = macs.first { !link.id.isEmpty && $0.macId == link.id }
+            ?? DiscoveredMac(name: link.name, endpoint: .service(name: link.name, type: MirrorProtocol.bonjourType, domain: "local.", interface: nil))
+        mac.extraEndpoints = hosts
+        return mac
+    }
+
+    /// Cancel in the pairing sheet.
+    func cancelPairing() {
+        pairingClient?.close()
+        endPairing(error: nil)
+        pairingTarget = nil
+    }
+
     private func endPairing(error: String?) {
         isPairing = false
+        approvalNumber = nil
         pairingError = error
         pairingTimeout?.cancel()
         pairingTimeout = nil
@@ -244,20 +337,26 @@ final class PadModel {
             return
         }
         endPairing(error: nil)
-        networkLog.info("paired with \(mac.name, privacy: .public)")
+        storePairing(token: token, serviceName: mac.name, macName: result.macName ?? mac.name, remote: remote)
+        pairingTarget = nil
+        // The pairing connection is already trusted by the Mac: use it as the control connection.
+        control?.close()
+        adopt(client)
+    }
+
+    /// Keeps the token and where the Mac is (App Group, so the extensions can use them), and stops the advert.
+    func storePairing(token: String, serviceName: String, macName: String, remote: NWEndpoint?) {
+        networkLog.info("paired with \(serviceName, privacy: .public)")
         settings.token = token
-        settings.macServiceName = mac.name
-        settings.macName = result.macName ?? mac.name
+        settings.macServiceName = serviceName
+        settings.macName = macName
         if case .hostPort(_, let port)? = remote, let host = NetworkAddresses.hostString(remote) {
             settings.macHost = host
             settings.macPort = Int(port.rawValue)
         }
         isPaired = true
-        macName = settings.macName
-        pairingTarget = nil
-        // The pairing connection is already trusted by the Mac: use it as the control connection.
-        control?.close()
-        adopt(client)
+        self.macName = macName
+        updateAdvert()
     }
 
     func forgetMac() {
@@ -270,6 +369,7 @@ final class PadModel {
         macName = nil
         isConnected = false
         connectionStatus = "Not connected"
+        updateAdvert()
     }
 
     // MARK: Control connection
@@ -278,7 +378,7 @@ final class PadModel {
         guard let token = settings.token else { return }
         reconnectTask?.cancel()
         control?.close()
-        connectionStatus = "Connecting to \(macName ?? "Mac")"
+        connectionStatus = "Connecting"
         let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .app)))
         adopt(client)
         client.connect(to: settings.macEndpoints())
@@ -288,14 +388,12 @@ final class PadModel {
         control = client
         client.onPairResult = nil
         let inbox = FileInbox(directory: Self.receivedFolder)
+        let uploader = self.uploader
         client.onFrame = { @Sendable [weak client] frame in
             // On the client's queue.
             switch frame.channel {
             case .file:
-                if frame.type == .fileAck {
-                    if let ack = try? frame.decodeJSON(FileAck.self) { Task { @MainActor in self.fileAcks.resolve(ack.transferId, ack) } }
-                    return
-                }
+                if uploader.handle(frame) { return }
                 guard let event = inbox.receiver.handle(frame) else { return }
                 switch event {
                 case .finished(_, _, let ack): client?.send(.json(.fileAck, ack, channel: .file))
@@ -323,7 +421,7 @@ final class PadModel {
                     return
                 }
                 if frame.type == .openBroadcastPicker {
-                    Task { @MainActor in BroadcastPicker.open() }
+                    Task { @MainActor in self.openPicker() }
                 }
             }
         }
@@ -342,7 +440,7 @@ final class PadModel {
             failingSince = nil
             reconnectDelay = 2
             clearBanner([.macNotFound, .localNetworkBlocked, .notPaired, .versionMismatch, .unknown])
-            connectionStatus = "Connected to \(macName ?? "Mac")"
+            connectionStatus = "Connected"
             setKeepAwake(true)
             sendDeviceInfo()
             // The scene phase is only reported on changes; read it now for this connection.
@@ -350,7 +448,7 @@ final class PadModel {
             client.send(.json(.appState, AppState(inFront: inFront)))
             if cameraOn { Task { await startCamera() } }
         case .connecting:
-            connectionStatus = "Connecting to \(macName ?? "Mac")"
+            connectionStatus = "Connecting"
         case .failed(let kind):
             isConnected = false
             setKeepAwake(false)
@@ -378,14 +476,14 @@ final class PadModel {
     private func noteFailure(_ kind: FriendlyError.Kind) {
         let m = FriendlyError.message(kind)
         if failingSince == nil { failingSince = Date() }
-        connectionStatus = "Reconnecting to \(macName ?? "your Mac")"
+        connectionStatus = "Reconnecting"
         if m.needsUser || Date().timeIntervalSince(failingSince ?? Date()) >= 10 { show(kind) }
     }
 
     private func scheduleReconnect() {
         guard isPaired else { return }
         camera.stop()
-        fileAcks.failAll(MirrorClient.ClientError(message: FriendlyError.message(.macNotFound).text))
+        uploader.failAll(MirrorClient.ClientError(message: FriendlyError.message(.macNotFound).text))
         reconnectTask?.cancel()
         let delay = reconnectDelay
         reconnectDelay = min(30, reconnectDelay * 2) // 2, 4, 8, 16, 30 s
@@ -481,6 +579,9 @@ final class PadModel {
         }
     }
 
+    /// Save to Photos from the received list.
+    func saveReceivedToPhotos(_ file: ReceivedFileInfo) { Task { await saveToPhotos(URL(fileURLWithPath: file.path)) } }
+
     private func saveToPhotos(_ url: URL) async {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return }
         let isImage = type.conforms(to: .image), isVideo = type.conforms(to: .movie)
@@ -503,7 +604,7 @@ final class PadModel {
         }
     }
 
-    /// Sends files to the Mac one after another (they land in ~/Downloads/Device Mirroring).
+    /// Sends files to the Mac one after another (they land in ~/Downloads/Mirror Howl).
     func send(files urls: [URL], securityScoped: Bool) async {
         for url in urls {
             let scoped = securityScoped && url.startAccessingSecurityScopedResource()
@@ -512,20 +613,20 @@ final class PadModel {
         }
     }
 
+    /// Dropped or shared items (iPad drag and drop): copied out, sent, then deleted.
+    func send(providers: [NSItemProvider]) async {
+        let urls = await SharedItems.load(providers)
+        await send(files: urls, securityScoped: false)
+        SharedItems.cleanUp(urls)
+    }
+
     private func send(file url: URL) async {
         guard let client = control, isConnected else { show(.macNotFound); return }
-        let id = nextTransferId
-        nextTransferId &+= 1
         let name = url.lastPathComponent
         transferStatus = "Sending \(name)"
         do {
-            try await FileSender.send(fileAt: url, transferId: id, contentType: UTType(filenameExtension: url.pathExtension)?.identifier,
-                                      send: { try await client.sendAsync($0) },
-                                      progress: { sent, total in
-                                          self.transferStatus = "Sending \(name) (\(total > 0 ? Int(Double(sent) * 100 / Double(total)) : 100)%)"
-                                      })
-            let ack = try await fileAcks.wait(id, timeout: .seconds(120), timeoutError: MirrorClient.ClientError(message: "The Mac did not confirm \(name)."))
-            if ack.ok { transferStatus = "Sent \(name) to the Mac (Downloads, Device Mirroring)" }
+            let ack = try await uploader.send(url, over: client) { self.transferStatus = "Sending \(name) (\($0)%)" }
+            if ack.ok { transferStatus = "Sent \(name) to the Mac (Downloads, Mirror Howl)" }
             else { transferStatus = nil; show(FriendlyError.kind(fromText: ack.error ?? "", device: "Mac")) }
         } catch {
             transferStatus = nil
