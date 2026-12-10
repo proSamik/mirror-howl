@@ -12,6 +12,19 @@ public protocol TouchInjector: Sendable {
     func button(_ name: HIDButton, hold: Double) async throws
     /// Key presses on the keyboard usage page, in order.
     func keys(_ strokes: [KeyStroke]) async throws
+    /// A platform action the injector does itself (Android's home, back, recents...). False: not supported here.
+    func globalAction(_ action: String) async throws -> Bool
+    /// Text typed by the platform (Android's inputText). False: type it as key presses.
+    func inputText(_ text: String, submit: Bool) async throws -> Bool
+    /// The real elements on screen (Android's accessibility tree). Nil: read the screen with text recognition.
+    func accessibilityItems() async throws -> [ScreenTextItem]?
+}
+
+/// CoreDevice (iPhone and iPad) has none of these: gestures, key presses and text recognition do the work.
+extension TouchInjector {
+    public func globalAction(_ action: String) async throws -> Bool { false }
+    public func inputText(_ text: String, submit: Bool) async throws -> Bool { false }
+    public func accessibilityItems() async throws -> [ScreenTextItem]? { nil }
 }
 
 public enum HIDButton: String, Sendable, CaseIterable {
