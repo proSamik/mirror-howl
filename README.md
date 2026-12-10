@@ -36,7 +36,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 <table>
   <tr>
     <td align="center" valign="top"><img src="docs/images/mac-device-list.png" height="360" alt="The Mac device list: paired iPhone and iPad with their state, Webcam, Stop Sharing, Open and Forget, and devices available nearby"><br><sub>Mac: the device list</sub></td>
-    <td align="center" valign="top"><img src="docs/images/mac-pair.png" height="360" alt="Pair New Device on the Mac: steps, a QR code and the 6-digit code"><br><sub>Mac: Pair New Device</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-pair.png" height="360" alt="Pair New Device on the Mac with demo data: steps, a QR code and the 6-digit code for a Mac named Studio Mac"><br><sub>Mac: Pair New Device</sub></td>
   </tr>
   <tr>
     <td align="center" valign="top"><img src="docs/images/iphone-app.png" height="360" alt="The Mirror Howl app on iPhone: the paired Mac, Start Sharing, camera and files"><br><sub>iPhone app</sub></td>
@@ -52,17 +52,22 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
   </tr>
   <tr>
     <td align="center" valign="top"><img src="docs/images/mac-settings-control.png" height="360" alt="Mac Settings, Control: fast touch ready for each device"><br><sub>Settings: Control</sub></td>
-    <td align="center" valign="top"><img src="docs/images/android-pair.png" height="360" alt="The Android app, not paired: Scan QR Code, Macs nearby, Enter a Code"><br><sub>Android: pairing</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-settings-camera.png" height="360" alt="Mac Settings, Mac Camera: use the iPhone or iPad as a Mac camera, the camera extension's state and the device it shows"><br><sub>Settings: Mac Camera (webcam)</sub></td>
   </tr>
   <tr>
+    <td align="center" valign="top"><img src="docs/images/android-pair.png" height="360" alt="The Android app, not paired: Scan QR Code, Macs nearby, Enter a Code"><br><sub>Android: pairing</sub></td>
     <td align="center" valign="top"><img src="docs/images/android-app.png" height="360" alt="The Android app, paired: the Mac, Start Sharing, control from the Mac"><br><sub>Android app</sub></td>
+  </tr>
+  <tr>
     <td align="center" valign="top"><img src="docs/images/android-files.png" height="360" alt="The Android app: camera and files, Send to Mac with Files and Photos"><br><sub>Android: camera and files</sub></td>
+    <td></td>
   </tr>
 </table>
 
 <p align="center"><sub>Move the pointer to the top of a device window for the toolbar; each button shows its name and shortcut. The
-window turns with the device. Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16 and a MacBook Air, light
-mode where possible. The Mac's name is blurred.</sub></p>
+window turns with the device. Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16, a realme narzo N53 and a
+MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone app; Pair New Device shows demo data
+(a Debug build launched with `-DMDemoPairing YES`), so its QR code holds no real name or address.</sub></p>
 
 ## What it does
 
@@ -145,7 +150,11 @@ measured again for this release; router from the earlier measurement):
 Through the router the typical delay is about 1.5 times higher and the worst frames are about 4 times later, which
 shows as stutter while scrolling. The router is still the fallback when the direct link is not ready.
 
-![Direct link vs router: one hop over peer-to-peer Wi-Fi, or two hops through the router with its queue](docs/images/network-paths.png)
+Android has no AWDL, so an Android phone or tablet always streams through the Wi-Fi router. A realme narzo N53 with
+Android 15 measured about 16 ms typical and about 60 ms worst 5% over UDP (5-second windows: 11 to 18 ms and 51 to
+98 ms). USB is only used to install the Android app, never for video.
+
+![Network paths: iPhone or iPad direct over peer-to-peer Wi-Fi, the same through the router, and Android always through the router, with measured latency](docs/images/network-paths.png)
 
 <sub>Source: [docs/images/network-paths.excalidraw](docs/images/network-paths.excalidraw). Edit it in
 [VS Code online](https://github.dev/proSamik/mirror-howl/blob/main/docs/images/network-paths.excalidraw).</sub>
@@ -156,7 +165,11 @@ Every screen frame goes from ReplayKit to the hardware encoder, is split into si
 peer-to-peer link. The Mac checks each signature, decodes in hardware and shows the newest frame at once. Lost data is
 answered with a fresh keyframe, and the bit rate follows the loss the Mac reports every second.
 
-![Video path: ReplayKit, encoder, signed UDP over AWDL, receiver, hardware decode, newest frame](docs/images/video-path.png)
+On Android, MediaProjection mirrors the screen into an OpenGL renderer that draws the last frame again 4 times a
+second while the screen is still, and MediaCodec encodes it in HEVC or H.264. The same signed UDP datagrams then go
+through the Wi-Fi router to the same Mac receiver, with the same keyframe requests and bit rate feedback.
+
+![Video path: iPhone or iPad (ReplayKit, encoder, signed UDP over AWDL) and Android (MediaProjection, OpenGL renderer, MediaCodec, signed UDP through the router) into the same Mac receiver, hardware decode and newest frame](docs/images/video-path.png)
 
 <sub>Source: [docs/images/video-path.excalidraw](docs/images/video-path.excalidraw). Edit it in
 [VS Code online](https://github.dev/proSamik/mirror-howl/blob/main/docs/images/video-path.excalidraw).</sub>
@@ -234,9 +247,9 @@ open MirrorHowl.xcodeproj
 
 ### 2. Build the Mac app
 
-Pick the **MirrorHowlMac** scheme and **My Mac**, then Run. Allow Local Network access when macOS asks. A Release build opens
-locked: unlock it with Touch ID or your Mac login (Settings, ⌘,, can turn this off). A Debug build, the default when you
-Run from Xcode, does not lock.
+Pick the **MirrorHowlMac** scheme and **My Mac**, then Run. Allow Local Network access when macOS asks. The app opens
+like any other; to lock the mirror window behind Touch ID or your Mac login, turn on Settings (⌘,), Devices, Require
+Touch ID to open.
 
 The Mac app is **not sandboxed**: it talks to the system's device pairing service, reads the socket table to find a
 device's tunnel and writes to your screenshot folder, which the App Sandbox does not allow. It keeps the Hardened
@@ -342,8 +355,9 @@ Everything stays on your local network. There is no cloud service, no account an
 - The screen and camera go straight from the device to your Mac over a direct peer-to-peer Wi-Fi link, not through
   your router (unless you pick Router in Settings, or the direct link is not available).
 - Only paired devices are accepted. Pairing uses a one-time 6-digit code and gives the device a long random token.
-- The Mac window locks at launch and after 15 minutes idle (Touch ID or the Mac login). Debug builds run from Xcode
-  do not lock unless you turn it on in Settings.
+- Optional app lock: with Settings, Devices, Require Touch ID to open turned on, the mirror window locks at launch and
+  after idle time (15 minutes by default) until Touch ID or the Mac login. It is off by default, and there is no idle
+  lock while it is off.
 - The MCP server only listens on `127.0.0.1`, and agents need the token.
 - Agents see what is on the device screen. They are told to use the camera only when you ask for it. The camera stays
   off until you, an agent you asked, or an app using Mirror Howl Camera turns it on.
