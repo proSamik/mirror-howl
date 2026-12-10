@@ -1,0 +1,176 @@
+package io.github.prosamik.mirrorhowl.protocol
+
+import kotlinx.serialization.Serializable
+
+// JSON messages of docs/protocol.md. Properties are in alphabetical order, the order the Mac writes them in
+// (Swift's sortedKeys), so both sides produce the same bytes. Optional fields are left out when null.
+
+@Serializable
+data class Hello(
+    val deviceId: String,
+    val deviceName: String,
+    val protocolVersion: Int = MirrorProtocol.VERSION,
+    /** "app" or "broadcast". */
+    val role: String,
+    val token: String,
+)
+
+@Serializable
+data class PairRequest(
+    val code: String,
+    val deviceId: String,
+    val deviceName: String,
+    val protocolVersion: Int = MirrorProtocol.VERSION,
+)
+
+@Serializable
+data class PairResult(val error: String? = null, val macName: String? = null, val ok: Boolean, val token: String? = null)
+
+@Serializable
+data class AuthResult(
+    /** The Mac's Connection setting, "direct" or "router". */
+    val connection: String? = null,
+    val error: String? = null,
+    val macName: String? = null,
+    val ok: Boolean,
+)
+
+@Serializable
+data class Goodbye(val reason: String)
+
+@Serializable
+data class AppState(val inFront: Boolean)
+
+@Serializable
+data class ConnectionPreference(val mode: String)
+
+/** Sent by the screen connection when capture pauses (screen off) or resumes. */
+@Serializable
+data class ExtensionStatus(val memoryMB: Int? = null, val paused: Boolean? = null, val peakMB: Int? = null)
+
+/**
+ * Screen geometry and identity. Sizes are for the screen held upright (portrait); on Android "points" are dp.
+ * `orientation` uses the CGImagePropertyOrientation numbers: 1 upright, 3 upside down, 6 and 8 landscape.
+ */
+@Serializable
+data class DeviceInfo(
+    val appBundleId: String? = null,
+    /** "android" (docs/android.md). */
+    val deviceFamily: String,
+    val deviceId: String,
+    val displayCornerRadius: Double? = null,
+    val model: String,
+    val name: String,
+    val orientation: Int,
+    val scale: Double,
+    val screenHeightPixels: Int,
+    val screenHeightPoints: Double,
+    val screenWidthPixels: Int,
+    val screenWidthPoints: Double,
+    val systemName: String,
+    val systemVersion: String,
+)
+
+@Serializable
+data class UdpOffer(val port: Int, val salt: String, val sessionId: Long)
+
+@Serializable
+data class VideoFeedback(val channel: Int, val lossPercent: Double, val received: Int)
+
+@Serializable
+data class CameraCommand(val on: Boolean, val position: String? = null)
+
+@Serializable
+data class CameraStatus(val error: String? = null, val on: Boolean, val position: String)
+
+@Serializable
+data class FileBegin(val contentType: String? = null, val name: String, val size: Long, val transferId: Long)
+
+@Serializable
+data class FileEnd(val transferId: Long)
+
+@Serializable
+data class FileAck(val error: String? = null, val ok: Boolean, val savedName: String? = null, val transferId: Long)
+
+@Serializable
+data class PointValue(val x: Double, val y: Double)
+
+/** A camera change from the Mac; only the fields set apply. Android applies lens, zoom, torch, focus and exposure. */
+@Serializable
+data class CameraSettings(
+    val exposureBias: Double? = null,
+    val exposurePoint: PointValue? = null,
+    val focusPoint: PointValue? = null,
+    val lens: String? = null,
+    val torchLevel: Double? = null,
+    val zoom: Double? = null,
+) {
+    val isEmpty: Boolean get() = this == CameraSettings()
+}
+
+/** What the camera can do now. Every field the Mac's decoder needs is present; iOS-only features are false. */
+@Serializable
+data class CameraCapabilities(
+    val backgroundReplacementActive: Boolean = false,
+    val centerStage: Boolean = false,
+    val centerStageSupported: Boolean = false,
+    val cinematic: Boolean = false,
+    val cinematicSupported: Boolean = false,
+    val colorSpace: String = "sRGB",
+    val colorSpaces: List<String> = listOf("sRGB"),
+    val error: String? = null,
+    val exposureBias: Double = 0.0,
+    val exposureMode: String = "auto",
+    val exposureOffset: Double = 0.0,
+    val exposurePointSupported: Boolean = false,
+    val focusExposureLocked: Boolean = false,
+    val focusMode: String = "auto",
+    val focusPointSupported: Boolean = false,
+    val frameRate: Int = 30,
+    val frameRates: List<Int> = listOf(30),
+    val hdr: Boolean = false,
+    val hdrSupported: Boolean = false,
+    val iso: Double = 0.0,
+    val lens: String = "front",
+    val lensPosition: Double = 0.0,
+    val lenses: List<String> = emptyList(),
+    val manualExposureSupported: Boolean = false,
+    val manualFocusSupported: Boolean = false,
+    val manualWhiteBalanceSupported: Boolean = false,
+    val maxExposureBias: Double = 0.0,
+    val maxISO: Double = 0.0,
+    val maxShutter: Double = 0.0,
+    val maxZoom: Double = 1.0,
+    val minExposureBias: Double = 0.0,
+    val minISO: Double = 0.0,
+    val minShutter: Double = 0.0,
+    val minZoom: Double = 1.0,
+    val on: Boolean = false,
+    val portraitEffectActive: Boolean = false,
+    val reactionsEnabled: Boolean = false,
+    val resolution: String = "720p",
+    val resolutions: List<String> = listOf("720p"),
+    val shutter: Double = 0.0,
+    val stabilization: String = "off",
+    val stabilizationModes: List<String> = emptyList(),
+    val studioLightActive: Boolean = false,
+    val temperature: Double = 0.0,
+    val tint: Double = 0.0,
+    val torchLevel: Double = 0.0,
+    val torchSupported: Boolean = false,
+    val whiteBalanceLocked: Boolean = false,
+    val whiteBalanceMode: String = "auto",
+    val zoom: Double = 1.0,
+    val zoomSwitchOvers: List<Double> = emptyList(),
+)
+
+/** Ping payload is the sender's clock (µs); a pong echoes it and adds this device's clock. */
+object PingPayload {
+    fun pong(ping: ByteArray, nowMicros: Long): ByteArray =
+        ByteWriter(16).bytes(ping, 0, minOf(8, ping.size)).u64(nowMicros).toByteArray()
+}
+
+/** The device clock for pts, pongs and UDP capture times: monotonic, µs (same clock MediaCodec uses for surfaces). */
+object MonoClock {
+    fun nowMicros(): Long = System.nanoTime() / 1000
+}
