@@ -73,6 +73,8 @@ Message types:
 | `0x49` | udpReady      | Mac to device | none: a signed UDP datagram arrived, send video over UDP now |
 | `0x4A` | videoFeedback | Mac to device | JSON `VideoFeedback` `{"channel", "lossPercent", "received"}`, every second while UDP video flows |
 | `0x4B` | extensionStatus | Broadcast extension to Mac | JSON `ExtensionStatus` `{"paused"}` when ReplayKit pauses or resumes (device locked), `{"memoryMB", "peakMB"}` every 5 s |
+| `0x4C` | openBroadcastPicker | Mac to device app | none: open the broadcast picker (the app is in front) |
+| `0x4D` | appState      | device app to Mac | JSON `AppState` `{"inFront": true}` |
 | `0x50` | fileBegin     | both        | JSON `FileBegin`            |
 | `0x51` | fileChunk     | both        | u32 transfer id, then bytes |
 | `0x52` | fileEnd       | both        | JSON `FileEnd`              |
@@ -125,7 +127,7 @@ Sent by the app after it connects, and by the broadcast extension whenever the o
   "deviceId": "6F1C...", "name": "iPad", "model": "iPad16,3", "systemName": "iPadOS", "systemVersion": "26.1",
   "screenWidthPoints": 1032, "screenHeightPoints": 1376,
   "screenWidthPixels": 2064, "screenHeightPixels": 2752,
-  "scale": 2, "orientation": 1, "wifiAddress": "192.168.1.23",
+  "scale": 2, "orientation": 1,
   "appBundleId": "com.yourname.MirrorPad", "deviceFamily": "ipad", "displayCornerRadius": 18
 }
 ```
@@ -133,12 +135,12 @@ Sent by the app after it connects, and by the broadcast extension whenever the o
 - Sizes are for the screen held upright (portrait).
 - `orientation` uses the `CGImagePropertyOrientation` numbers that ReplayKit attaches to each frame:
   `1` upright, `3` upside down, `6` turn 90° clockwise to look upright, `8` turn 90° counter-clockwise.
-- `wifiAddress` is where the Mac looks for the Agent Bridge (WebDriverAgent, port 8100).
-- `appBundleId` lets the Mac bring the device app to the front through the Agent Bridge.
+- `appBundleId` lets the Mac bring the device app to the front (CoreDevice app service). Older apps also send
+  `wifiAddress`; the Mac ignores it.
 - `displayCornerRadius` is the screen's real corner radius in points, so the Mac window has the exact shape.
 - `deviceFamily` is `iphone` or `ipad`. Older apps leave it out; the Mac then uses the model (`iPhone...` is an iPhone).
 - On iOS 27 the broadcast buffers can arrive already rotated and marked upright, so the Mac takes the real interface
-  orientation from the Agent Bridge (`GET /orientation`) when it needs it (camera dot, Dynamic Island).
+  orientation from SpringBoard (CoreDevice, see docs/coredevice-hid.md) when it needs it (camera dot, Dynamic Island).
 
 ## Video
 
@@ -185,8 +187,19 @@ answers by sending the config and a keyframe again. This covers a Mac that relau
 ## Screen sharing control
 
 The Mac sends `stopBroadcast` `{"reason": "Sharing was stopped from the Mac."}` on the broadcast connection. The
-extension ends the broadcast with that message. Starting a broadcast needs a tap in the system sheet; the Mac does it
-through the Agent Bridge (see docs/mcp-tools.md, start_screen_share).
+extension ends the broadcast with that message.
+
+Starting a broadcast needs the system sheet. The Mac brings the device app to the front, then sends `openBroadcastPicker`
+on the app connection; the app opens its broadcast picker as a tap on its button would (Device Mirroring is preselected),
+and the Mac taps the sheet's Start Sharing (see docs/mcp-tools.md, start_screen_share). The app sends `appState`
+`{"inFront": true}` when it connects and whenever it comes to the front or goes to the background (a system sheet or
+alert over it still counts as in front), so the Mac knows whether to go back to another app afterwards.
+
+On the device, the app's Start Sharing button opens the same sheet. The broadcast extension writes whether it is sharing
+to the App Group (`broadcasting`) and posts the Darwin notification `<app group>.broadcastChanged`; the app's button
+reads it and says Stop Sharing while it is on. Stop Sharing posts `<app group>.stopBroadcast`, and the extension ends
+the broadcast ("Sharing stopped on the iPad."). iOS then shows its own "Live Broadcast ... has stopped" alert; an
+extension cannot end a broadcast without it.
 
 ## Camera
 
