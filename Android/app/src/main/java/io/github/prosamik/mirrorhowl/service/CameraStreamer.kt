@@ -1,10 +1,10 @@
 package io.github.prosamik.mirrorhowl.service
 
 import android.content.Context
-import android.hardware.display.DisplayManager
 import android.util.Log
 import android.util.Range
 import android.util.Size
+import android.view.OrientationEventListener
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -34,16 +34,23 @@ class CameraStreamer(private val context: Context, private val owner: LifecycleO
     private var renderer: CameraRenderer? = null
     @Volatile private var encoder: VideoEncoder? = null
     @Volatile private var connection: MirrorConnection? = null
-    private var encodedRotation = -1
     private var bufferSize = Size(1280, 720)
     var back = false
         private set
     val isOn: Boolean get() = camera != null
 
-    private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) {}
-        override fun onDisplayRemoved(displayId: Int) {}
-        override fun onDisplayChanged(displayId: Int) { preview?.targetRotation = ScreenGeometry.read(context).rotation }
+    // How the phone is held, from the accelerometer: the screen may be locked to portrait, or the app in the background.
+    @Volatile private var deviceDegrees = 0
+    @Volatile private var sensorDegrees = 90
+    @Volatile private var cameraTransform = true
+    private var encodedSize: Pair<Int, Int>? = null
+    private val orientationListener = object : OrientationEventListener(context) {
+        override fun onOrientationChanged(angle: Int) {
+            val snapped = CameraOrientation.snap(angle, deviceDegrees)
+            if (snapped == deviceDegrees) return
+            deviceDegrees = snapped
+            renderer?.handler?.post { orientationChanged() }
+        }
     }
 
     /** Starts or switches the camera; calls back on the main thread with an error in plain words, or null. */
@@ -70,30 +77,34 @@ class CameraStreamer(private val context: Context, private val owner: LifecycleO
                     .build()
             )
             .setTargetFrameRate(Range(30, 30))
-            .setTargetRotation(ScreenGeometry.read(context).rotation)
             .build()
         pv.setSurfaceProvider(r.handler::post) { request ->
             bufferSize = request.resolution
             r.surfaceTexture.setDefaultBufferSize(bufferSize.width, bufferSize.height)
-            request.setTransformationInfoListener(r.handler::post) { info -> rotationChanged(info.rotationDegrees) }
+            request.setTransformationInfoListener(r.handler::post) { info -> cameraTransform = info.hasCameraTransform(); orientationChanged() }
             request.provideSurface(r.inputSurface, r.handler::post) {}
         }
         p.unbindAll()
-        encodedRotation = -1
-        camera = p.bindToLifecycle(owner, selector, pv)
+        encodedSize = null
+        camera = p.bindToLifecycle(owner, selector, pv).also { sensorDegrees = it.cameraInfo.sensorRotationDegrees }
         preview = pv
-        context.getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, null)
+        if (orientationListener.canDetectOrientation()) orientationListener.enable()
     }
 
-    /** A new rotation needs an encoder of the turned size (on the GL thread). */
-    private fun rotationChanged(degrees: Int) {
+    /**
+     * Turns the frames upright for how the phone is held (on the GL thread). A new size (portrait and landscape) needs a
+     * new encoder, which sends a new videoConfig and keyframe.
+     */
+    private fun orientationChanged() {
         val r = renderer ?: return
-        r.rotationDegrees = degrees
-        if (degrees == encodedRotation) return
-        encodedRotation = degrees
-        val turned = degrees % 180 != 0
-        val w = if (turned) bufferSize.height else bufferSize.width
-        val h = if (turned) bufferSize.width else bufferSize.height
+        val turn = CameraOrientation.turn(sensorDegrees, !back, deviceDegrees, cameraTransform)
+        r.rotationDegrees = turn.rotationCw
+        r.flip = turn.flip
+        val size = CameraOrientation.outputSize(bufferSize.width, bufferSize.height, sensorDegrees, cameraTransform, turn)
+        Log.i(TAG, "held at $deviceDegrees degrees: turn ${turn.rotationCw}, flip ${turn.flip}, ${size.first}x${size.second}")
+        if (size == encodedSize) return
+        encodedSize = size
+        val (w, h) = size
         val next = VideoEncoder(
             "camera", w, h, CAMERA_SPEC,
             onConfig = { connection?.sendConfig(it.frame(Channel.CAMERA)) },
@@ -106,7 +117,7 @@ class CameraStreamer(private val context: Context, private val owner: LifecycleO
     }
 
     fun stop() {
-        context.getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
+        orientationListener.disable()
         provider?.unbindAll()
         camera = null
         preview = null
