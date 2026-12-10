@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
-const proxyPath = fileURLToPath(new URL('../device-mirroring-mcp.mjs', import.meta.url));
+const proxyPath = fileURLToPath(new URL('../mirror-howl-mcp.mjs', import.meta.url));
 const TOKEN = 'stub-token';
 const seen = [];
 
@@ -23,7 +23,7 @@ const stub = createServer((req, res) => {
     if (msg.id === undefined) { res.writeHead(202); return res.end(); }
     let result;
     if (msg.method === 'initialize') {
-      result = { protocolVersion: msg.params.protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'device-mirroring', version: 'stub' }, instructions: 'stub' };
+      result = { protocolVersion: msg.params.protocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'mirror-howl', version: 'stub' }, instructions: 'stub' };
     } else if (msg.method === 'tools/list') {
       result = { tools: [{ name: 'screenshot', description: 'x', inputSchema: { type: 'object', properties: {} } }] };
     } else if (msg.method === 'tools/call') {
@@ -70,7 +70,7 @@ async function test(name, fn) {
 }
 
 await test('forwards initialize, notification, tools/list and tools/call', async () => {
-  const out = await runProxy({ DEVICE_MIRRORING_URL: url, DEVICE_MIRRORING_TOKEN: TOKEN }, [
+  const out = await runProxy({ MIRROR_HOWL_URL: url, MIRROR_HOWL_TOKEN: TOKEN }, [
     JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
     JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
@@ -87,7 +87,7 @@ await test('forwards initialize, notification, tools/list and tools/call', async
 });
 
 await test('wrong token becomes a readable error', async () => {
-  const out = await runProxy({ DEVICE_MIRRORING_URL: url, DEVICE_MIRRORING_TOKEN: 'nope' }, [
+  const out = await runProxy({ MIRROR_HOWL_URL: url, MIRROR_HOWL_TOKEN: 'nope' }, [
     JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'screenshot', arguments: {} } }),
     JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'tools/list' }),
   ], 2);
@@ -98,7 +98,7 @@ await test('wrong token becomes a readable error', async () => {
 });
 
 await test('Mac app not running becomes a readable error', async () => {
-  const out = await runProxy({ DEVICE_MIRRORING_URL: 'http://127.0.0.1:1/mcp', DEVICE_MIRRORING_TOKEN: TOKEN }, [
+  const out = await runProxy({ MIRROR_HOWL_URL: 'http://127.0.0.1:1/mcp', MIRROR_HOWL_TOKEN: TOKEN }, [
     JSON.stringify({ jsonrpc: '2.0', id: 'a', method: 'initialize', params: {} }),
   ], 1);
   assert.equal(out[0].id, 'a');
@@ -106,7 +106,7 @@ await test('Mac app not running becomes a readable error', async () => {
 });
 
 await test('bad JSON on stdin gives a parse error', async () => {
-  const out = await runProxy({ DEVICE_MIRRORING_URL: url, DEVICE_MIRRORING_TOKEN: TOKEN }, ['{nope'], 1);
+  const out = await runProxy({ MIRROR_HOWL_URL: url, MIRROR_HOWL_TOKEN: TOKEN }, ['{nope'], 1);
   assert.equal(out[0].error.code, -32700);
 });
 
