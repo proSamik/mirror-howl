@@ -4,6 +4,7 @@ import CoreVideo
 import Foundation
 import Observation
 import os
+import SwiftUI
 import SystemExtensions
 import VideoToolbox
 import MirrorKit
@@ -265,6 +266,10 @@ final class MacCamera {
     }
     private(set) var inUse = false
     private(set) var feedingDeviceName: String?
+    /// The device that feeds the webcam, chosen in Settings; nil follows the active window.
+    var sourceDeviceId: String? = UserDefaults.standard.string(forKey: "webcamSource") {
+        didSet { UserDefaults.standard.set(sourceDeviceId, forKey: "webcamSource") }
+    }
 
     @ObservationIgnored private let installer = CameraExtensionInstaller()
     @ObservationIgnored private let writer = CameraSinkWriter()
@@ -297,8 +302,10 @@ final class MacCamera {
         cameraLog.info("camera extension: \(s.text, privacy: .public)")
     }
 
-    /// The device that feeds the Mac camera: the active window's device if its app is connected, else the first one.
+    /// The device that feeds the Mac camera: the one chosen in Settings if its app is connected, else the active
+    /// window's device, else the first connected one.
     private func source(_ model: MacModel) -> DeviceController? {
+        if let id = sourceDeviceId, let d = model.device(id), d.isAppConnected { return d }
         if let d = model.selectedDevice, d.isAppConnected { return d }
         return model.connectedDevices.first { $0.isAppConnected }
     }
@@ -308,7 +315,14 @@ final class MacCamera {
         let used = writer.isInUse()
         if used != inUse { inUse = used; cameraLog.info("Mac camera \(used ? "in use" : "idle", privacy: .public)") }
         guard let device = source(model) else { return }
-        if feeding !== device { attach(device) }
+        if feeding !== device {
+            // Switching devices: turn off the camera the Mac turned on for the previous one.
+            if let previous = feeding, startedByMac {
+                startedByMac = false
+                Task { _ = try? await previous.setCamera(on: false, position: nil) }
+            }
+            attach(device)
+        }
 
         if used { idleSince = nil; _ = writer.start() } else if idleSince == nil { idleSince = Date() }
         let idle = idleSince.map { Date().timeIntervalSince($0) } ?? 0
@@ -338,5 +352,20 @@ final class MacCamera {
         feeding = nil
         feedingDeviceName = nil
         writer.stop()
+    }
+}
+
+/// Settings: which iPhone or iPad feeds Device Mirroring Camera.
+struct WebcamSourcePicker: View {
+    @Environment(MacModel.self) private var model
+
+    var body: some View {
+        let cam = model.macCamera
+        Picker("Picture from", selection: Bindable(cam).sourceDeviceId) {
+            Text("Active window").tag(String?.none)
+            ForEach(model.devices, id: \.id) { d in
+                Text("\(d.name) (\(d.family == .iphone ? "iPhone" : "iPad"))").tag(String?.some(d.id))
+            }
+        }
     }
 }
