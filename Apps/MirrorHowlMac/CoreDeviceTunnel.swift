@@ -1,6 +1,6 @@
 import Foundation
 import XPC
-import MirrorKit
+import MirrorHowlKit
 
 /// Rides the tunnel macOS already keeps to a paired iPhone or iPad (remoted, over Wi-Fi or USB), with no root and no
 /// Xcode: asks remotepairingd for the device's tunnel address and an assertion that keeps the tunnel up, then finds
@@ -9,7 +9,7 @@ import MirrorKit
 final class CoreDeviceTunnel: @unchecked Sendable {
     let udid: String
     private(set) var address = ""
-    private let queue = DispatchQueue(label: "devicemirroring.remotepairing")
+    private let queue = DispatchQueue(label: "mirrorhowl.remotepairing")
     private var browse: xpc_connection_t?
     private var device: xpc_connection_t?
     private var assertion: xpc_object_t?
