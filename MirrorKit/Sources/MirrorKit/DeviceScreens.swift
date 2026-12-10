@@ -66,7 +66,7 @@ public enum DeviceScreens {
     }
 
     /// The device's screen in points for the window, in its current orientation.
-    /// - `reported`: what the device reports (deviceInfo points, else the Agent Bridge's window size). It wins: Display
+    /// - `reported`: what the device reports (deviceInfo points). It wins: Display
     ///   Zoom ("More Space", zoomed iPhones) changes the point size but not the shape.
     /// - The model table is the fallback, and the check: the reported shape should match the native pixel shape.
     /// - `landscape`: the current orientation when known; else the reported size's own orientation; else portrait.
