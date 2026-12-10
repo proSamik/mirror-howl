@@ -1,11 +1,11 @@
 import Foundation
 import Network
-import MirrorKit
+import MirrorHowlKit
 
 /// The device's CoreDevice services besides touch, over fast touch's tunnel: launching and listing apps, screenshots,
 /// the clipboard, the lock state, the interface orientation and rotation. Each request opens its own connection to
 /// the service and closes it after the answer (opening takes about 50 ms, and the Mac asks every few seconds at most),
-/// so nothing goes stale between requests. The messages are in MirrorKit's CoreDeviceRequests.swift.
+/// so nothing goes stale between requests. The messages are in MirrorHowlKit's CoreDeviceRequests.swift.
 final class CoreDeviceServices: DeviceServices, Sendable {
     let hid: CoreDeviceHID
 
@@ -124,7 +124,7 @@ final class CoreDeviceServices: DeviceServices, Sendable {
 /// A lockdown service over the tunnel: XML plists, each after a 4-byte big-endian length. One caller at a time.
 final class PlistConnection: @unchecked Sendable {
     private let conn: NWConnection
-    private let queue = DispatchQueue(label: "devicemirroring.plist")
+    private let queue = DispatchQueue(label: "mirrorhowl.plist")
     private var buffer = Data()
 
     init(host: String, port: Int) {
