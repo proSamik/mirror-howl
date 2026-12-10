@@ -15,7 +15,7 @@ struct MirrorPadApp: App {
                 .environment(model)
                 .task { model.start() }
                 .onChange(of: scenePhase) { _, phase in
-                    model.scenePhaseChanged(active: phase == .active)
+                    model.scenePhaseChanged(active: phase == .active, inFront: phase != .background)
                     if phase == .active, model.isPaired, !model.isConnected { model.connect() }
                 }
         }
@@ -57,7 +57,6 @@ struct ContentView: View {
                     screenSection
                     cameraSection
                     filesSection
-                    agentSection
                 }
                 Section {
                     Text("Everything stays on your local network. Nothing is sent to the internet.")
@@ -118,16 +117,14 @@ struct ContentView: View {
 
     private var screenSection: some View {
         Section {
-            HStack(spacing: 16) {
-                BroadcastPicker()
-                    .frame(width: 56, height: 56)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Share Screen").font(.headline)
-                    Text("Tap the button, choose Device Mirroring, then Start Sharing. Stop it from Control Center or the red status pill.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+            Button {
+                if model.isSharing { model.stopSharing() } else { model.startSharing() }
+            } label: {
+                Label(model.isSharing ? "Stop Sharing" : "Start Sharing", systemImage: model.isSharing ? "stop.circle.fill" : "record.circle")
+                    .foregroundStyle(model.isSharing ? .red : .accentColor)
             }
+            // The system picker stays in the window (it presents the sheet), out of sight; the button above opens it.
+            .background(BroadcastPicker().frame(width: 1, height: 1).opacity(0.01).allowsHitTesting(false))
         } header: {
             Text("Screen")
         }
@@ -194,16 +191,6 @@ struct ContentView: View {
         }
     }
 
-    private var agentSection: some View {
-        Section {
-            LabeledContent("\(model.deviceWord) address", value: model.wifiAddress ?? "No Wi-Fi")
-        } header: {
-            Text("Agent control")
-        } footer: {
-            Text("AI agents on the Mac control this \(model.deviceWord) through the Agent Bridge (WebDriverAgent), installed from Xcode. See the README on the Mac for the one-time setup.")
-        }
-    }
-
     // MARK: Pairing
 
     private func pairingSheet(_ mac: DiscoveredMac) -> some View {
@@ -246,25 +233,23 @@ struct ContentView: View {
 
 /// The system button that starts the broadcast extension.
 struct BroadcastPicker: UIViewRepresentable {
+    /// The picker on screen, so the Mac can open it (`open`).
+    @MainActor static weak var current: RPSystemBroadcastPickerView?
+
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 56, height: 56))
         picker.preferredExtension = (Bundle.main.bundleIdentifier ?? "") + ".Broadcast"
         picker.showsMicrophoneButton = false
-        Self.tagButton(in: picker)
-        // The inner button can be created after layout; tag it again then.
-        DispatchQueue.main.async { Self.tagButton(in: picker) }
+        Self.current = picker
         return picker
     }
 
-    /// Gives the system button a stable identifier, so the Mac (through the Agent Bridge) can find and tap it.
-    static func tagButton(in picker: RPSystemBroadcastPickerView) {
-        for case let button as UIButton in picker.subviews {
-            button.accessibilityIdentifier = ScreenShareAutomation.pickerIdentifier
-            button.accessibilityLabel = "Share Screen"
-        }
-    }
+    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) { Self.current = uiView }
 
-    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) { Self.tagButton(in: uiView) }
+    /// Opens the system's Start Sharing sheet, as a tap on the button would (asked by the Mac, with the app in front).
+    @MainActor static func open() {
+        for case let button as UIButton in current?.subviews ?? [] { button.sendActions(for: .touchUpInside) }
+    }
 }
 
 /// A picked photo or video as a temporary file (with its original name when iPadOS gives one).
