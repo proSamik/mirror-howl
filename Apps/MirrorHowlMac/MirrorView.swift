@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
-import MirrorKit
+import MirrorHowlKit
 
 /// Shows the device screen and turns mouse and keyboard input into fast touch input.
 /// Click = tap, drag = swipe, hold = long press, typing = text. Option-drag the picture out to get a PNG.
