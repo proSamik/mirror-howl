@@ -120,6 +120,14 @@ object MirrorEngine {
         finder = MacFinder(app)
         advertiser = DeviceAdvertiser(app)
         _state.update { it.copy(paired = settings.isPaired, macName = settings.macName, control = ControlService.isOn) }
+        // The paired Mac found at a new address (its app restarted on another port): connect now, not at the next retry.
+        finder.onResolved = { mac ->
+            post {
+                if (settings.isPaired && !_state.value.connected && mac.name == settings.macServiceName &&
+                    connection?.isReady != true && settings.lastAddress()?.let { it.port == mac.address?.port } != true
+                ) connect()
+            }
+        }
         finder.start()
         refreshReceived()
         if (settings.isPaired) connect()
@@ -341,6 +349,8 @@ object MirrorEngine {
         when (s) {
             MirrorConnection.State.Ready -> {
                 readyAt = SystemClock.elapsedRealtime()
+                // Remember the address that worked; the Mac's port changes when its app restarts.
+                c.remote?.let { settings.macHost = it.address.hostAddress; settings.macPort = it.port }
                 c.macName?.let { if (it != settings.macName) settings.macName = it }
                 receiver = Files.Receiver(app, ::fileEvent)
                 _state.update { it.copy(connected = true, status = "Connected", macName = settings.macName, message = null) }
