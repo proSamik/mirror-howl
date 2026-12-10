@@ -10,6 +10,7 @@ import io.github.prosamik.mirrorhowl.protocol.FrameParser
 import io.github.prosamik.mirrorhowl.protocol.Goodbye
 import io.github.prosamik.mirrorhowl.protocol.Hello
 import io.github.prosamik.mirrorhowl.protocol.MessageType
+import io.github.prosamik.mirrorhowl.protocol.MirrorProtocol
 import io.github.prosamik.mirrorhowl.protocol.MonoClock
 import io.github.prosamik.mirrorhowl.protocol.PairApprovalRequest
 import io.github.prosamik.mirrorhowl.protocol.PairRequest
@@ -83,6 +84,9 @@ class MirrorConnection(
     @Volatile var remote: InetSocketAddress? = null
         private set
     @Volatile var macName: String? = null
+        private set
+    /** The Mac's `authResult` features; Android control messages go out only with "androidControl". */
+    @Volatile var features: List<String> = emptyList()
         private set
     @Volatile private var learnedToken: String? = null
     /** The Mac is asking its user (pairing by approval, up to a minute): the 8 s answer timeout does not apply. */
@@ -181,6 +185,7 @@ class MirrorConnection(
                 val r = runCatching { frame.decode<AuthResult>() }.getOrNull()
                 if (r?.ok == true) {
                     macName = r.macName
+                    features = r.features.orEmpty()
                     setState(State.Ready)
                 } else {
                     fail(r?.error ?: "The Mac refused this device. Pair it again.", s, refused = true)
@@ -250,6 +255,8 @@ class MirrorConnection(
 
     private fun sendNow(frame: Frame, done: ((IOException?) -> Unit)? = null) {
         if (closed.get() || socket == null) { done?.invoke(IOException("Not connected to the Mac.")); return }
+        // An older Mac closes the connection on a type it does not know: leave Android control out for it.
+        if (frame.type.isAndroidControl && MirrorProtocol.FEATURE_ANDROID_CONTROL !in features) { done?.invoke(null); return }
         val bytes = frame.encoded()
         pendingBytes.addAndGet(bytes.size.toLong())
         queue.put(Outgoing(bytes, done))
