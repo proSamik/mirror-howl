@@ -23,8 +23,8 @@ through an MCP server built into the Mac app.
 
 > Want to live-stream from an iPad Pro with your Mac screen? See [Panda Stream](https://github.com/proSamik/panda-stream).
 
-**Supported today: iPhone (iOS 26 or later) and iPad (iPadOS 26 or later), with a Mac (macOS 26 or later).**
-Fast touch needs iOS/iPadOS 27. Android is in progress.
+**Supported:** iPhone (iOS 26 or later) and iPad (iPadOS 26 or later) with a Mac (macOS 26 or later). Fast touch,
+typing and the agent tools need iOS/iPadOS 27 with Developer Mode. Android phones and tablets are in progress.
 
 This is an open-source, self-install project. It is not on the App Store: you build the apps with Xcode and install
 them yourself. Every iOS build must be signed with your own team. A free Personal Team works, but apps it signs stop
