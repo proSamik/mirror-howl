@@ -1,13 +1,13 @@
 import Foundation
 import Network
-import MirrorKit
+import MirrorHowlKit
 
 /// Settings shared by the iPad app and its broadcast extension through the App Group.
 /// The pairing token lives here so the extension can use it; the App Group container is private to the two.
 struct SharedSettings: @unchecked Sendable {
     let defaults: UserDefaults
 
-    /// App Group id from Info.plist (MirrorAppGroup = group.$(BUNDLE_ID_PREFIX).devicemirroring).
+    /// App Group id from Info.plist (MirrorAppGroup = group.$(BUNDLE_ID_PREFIX).mirrorhowl).
     static var appGroup: String? { Bundle.main.object(forInfoDictionaryKey: "MirrorAppGroup") as? String }
 
     init() {
@@ -75,7 +75,7 @@ struct SharedSettings: @unchecked Sendable {
         nonmutating set { defaults.set(newValue, forKey: "systemVersion") }
     }
 
-    /// Bundle id of the iPad app (the extension's own id ends in ".Broadcast").
+    /// Bundle id of the iPad app (the extension's own id ends in ".broadcast").
     var appBundleId: String? {
         get { defaults.string(forKey: "appBundleId") }
         nonmutating set { defaults.set(newValue, forKey: "appBundleId") }
@@ -142,7 +142,7 @@ struct SharedSettings: @unchecked Sendable {
 /// Darwin notifications between the app and its broadcast extension (separate processes): the extension says when
 /// sharing started or ended, the app asks it to stop.
 enum BroadcastSignal {
-    private static var prefix: String { SharedSettings.appGroup ?? "devicemirroring" }
+    private static var prefix: String { SharedSettings.appGroup ?? "mirrorhowl" }
     static var changed: String { prefix + ".broadcastChanged" }
     static var stop: String { prefix + ".stopBroadcast" }
 
