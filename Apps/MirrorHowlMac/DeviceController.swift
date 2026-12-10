@@ -1060,18 +1060,21 @@ final class DeviceController: Identifiable {
         "sheetTap." + SheetTap.key(model: info?.model ?? family.name, landscape: interfaceOrientation?.isLandscape ?? false)
     }
 
-    /// Fast path: wait for the app to report the sheet (up to 2.5 s), then tap the learned spot.
-    private func quickStartTap(since start: Date) async -> Bool {
-        for _ in 0..<50 {
+    /// Fast path: wait for the app to report the sheet (up to 2.5 s), then tap the learned spot at once. Returns the
+    /// point tapped; the automation taps it again only while the sheet still shows Start.
+    private func quickStartTap(since start: Date) async -> (x: Double, y: Double)? {
+        for _ in 0..<250 {
             if let s = sheetFrame, s.at >= start { break }
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(10))
         }
         guard let sheet = sheetFrame, sheet.at >= start,
               let data = UserDefaults.standard.data(forKey: sheetTapKey), let tap = try? JSONDecoder().decode(SheetTap.self, from: data),
-              let control = try? control() else { return false }
+              let control = try? control() else { return nil }
         let p = tap.point(in: sheet.frame)
-        agentLog.info("\(self.name, privacy: .public): sheet up after \(Int(sheet.at.timeIntervalSince(start) * 1000)) ms, tapping the learned Start spot")
-        return (try? await control.tap(x: p.x, y: p.y)) != nil
+        let waited = Int(Date().timeIntervalSince(sheet.at) * 1000)
+        guard (try? await control.tap(x: p.x, y: p.y)) != nil else { return nil }
+        agentLog.info("\(self.name, privacy: .public): sheet up after \(Int(sheet.at.timeIntervalSince(start) * 1000)) ms, tapped the learned Start spot \(waited) ms after it came up")
+        return p
     }
 
     private func learnSheetTap(x: Double, y: Double, since start: Date) {
@@ -1107,7 +1110,8 @@ final class DeviceController: Identifiable {
         }, appInFront: { [weak self] in
             await MainActor.run { self.map { $0.isAppConnected && $0.appInFront } ?? false }
         })
-        automation.quickStart = { [weak self] in await self?.quickStartTap(since: startedAt) ?? false }
+        automation.quickStart = { [weak self] in await self?.quickStartTap(since: startedAt) }
+        automation.knownUnlocked = sheetOpenedByApp
         automation.onStartedByTap = { [weak self] x, y in await self?.learnSheetTap(x: x, y: y, since: startedAt) }
         let flow = automation
         do {
