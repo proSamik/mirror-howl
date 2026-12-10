@@ -7,9 +7,9 @@ import os
 import SwiftUI
 import SystemExtensions
 import VideoToolbox
-import MirrorKit
+import MirrorHowlKit
 
-let cameraLog = Logger(subsystem: "DeviceMirroring", category: "camera")
+let cameraLog = Logger(subsystem: "MirrorHowl", category: "camera")
 
 /// Hands decoded camera frames from a device to whoever listens (the Mac camera writer). Thread safe.
 final class FrameTap: @unchecked Sendable {
@@ -34,13 +34,20 @@ final class CameraExtensionInstaller: NSObject, OSSystemExtensionRequestDelegate
             case .notInstalled: return "Not installed"
             case .waitingForApproval: return "Waiting for approval in System Settings, General, Login Items & Extensions, Camera Extensions"
             case .active: return "Active"
-            case .needsApplicationsFolder: return "Move Device Mirroring to the Applications folder to install the camera"
+            case .needsApplicationsFolder: return "Move Mirror Howl to the Applications folder to install the camera"
             case .failed(let m): return m
             }
         }
     }
 
-    static var extensionID: String { (Bundle.main.bundleIdentifier ?? "") + ".Camera" }
+    /// The camera extension inside this app (one source of truth: its own bundle, named after its identifier).
+    static let bundledExtension: Bundle? = {
+        let dir = Bundle.main.bundleURL.appending(path: "Contents/Library/SystemExtensions")
+        let found = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return found.first { $0.pathExtension == "systemextension" }.flatMap(Bundle.init(url:))
+    }()
+
+    static var extensionID: String { bundledExtension?.bundleIdentifier ?? (Bundle.main.bundleIdentifier ?? "") + ".camera" }
 
     var onStatus: (@Sendable (Status) -> Void)?
 
@@ -80,10 +87,7 @@ final class CameraExtensionInstaller: NSObject, OSSystemExtensionRequestDelegate
     private var triedUpdate = false
 
     /// The build of the extension inside this app.
-    static var bundledVersion: String? {
-        let url = Bundle.main.bundleURL.appending(path: "Contents/Library/SystemExtensions/\(extensionID).systemextension")
-        return Bundle(url: url)?.infoDictionary?["CFBundleVersion"] as? String
-    }
+    static var bundledVersion: String? { bundledExtension?.infoDictionary?["CFBundleVersion"] as? String }
 
     func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
         if let enabled = properties.first(where: { $0.isEnabled }), let bundled = Self.bundledVersion,
@@ -104,7 +108,7 @@ private extension OSSystemExtensionRequest {
 
 // MARK: Writing frames into the extension (CoreMediaIO sink stream)
 
-/// Finds "Device Mirroring Camera", reads whether an app uses it, and writes frames into its sink stream.
+/// Finds "Mirror Howl Camera", reads whether an app uses it, and writes frames into its sink stream.
 final class CameraSinkWriter: @unchecked Sendable {
     private let lock = NSLock()
     private var deviceID: CMIOObjectID?
@@ -144,7 +148,7 @@ final class CameraSinkWriter: @unchecked Sendable {
         let devices = Self.objects(CMIOObjectID(kCMIOObjectSystemObject), selector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices))
         if let id = lock.withLock({ deviceID }) {
             if devices.contains(id) { return id }
-            cameraLog.info("Device Mirroring Camera restarted: finding it again")
+            cameraLog.info("Mirror Howl Camera restarted: finding it again")
             lock.withLock { deviceID = nil; sinkStreamID = nil; queue = nil; running = false }
         }
         for id in devices where Self.string(id, selector: CMIOObjectPropertySelector(kCMIOObjectPropertyName)) == VirtualCamera.deviceName {
@@ -176,7 +180,7 @@ final class CameraSinkWriter: @unchecked Sendable {
         }
         guard CMIODeviceStartStream(device, sink) == noErr else { cameraLog.error("could not start the camera's input"); return false }
         lock.withLock { sinkStreamID = sink; queue = q; running = true }
-        cameraLog.info("writing into Device Mirroring Camera")
+        cameraLog.info("writing into Mirror Howl Camera")
         return true
     }
 
@@ -256,7 +260,7 @@ final class CameraSinkWriter: @unchecked Sendable {
 // MARK: Manager
 
 /// "Use iPhone or iPad as Mac camera": installs the extension, feeds it the active device's camera, and turns that
-/// camera on while an app uses "Device Mirroring Camera" (front camera by default) and off 10 s after the last one stops.
+/// camera on while an app uses "Mirror Howl Camera" (front camera by default) and off 10 s after the last one stops.
 @MainActor
 @Observable
 final class MacCamera {
@@ -358,7 +362,7 @@ final class MacCamera {
     }
 }
 
-/// Settings: which iPhone or iPad feeds Device Mirroring Camera.
+/// Settings: which iPhone or iPad feeds Mirror Howl Camera.
 struct WebcamSourcePicker: View {
     @Environment(MacModel.self) private var model
 
@@ -367,7 +371,7 @@ struct WebcamSourcePicker: View {
         Picker("Picture from", selection: Bindable(cam).sourceDeviceId) {
             Text("Automatic").tag(String?.none)
             ForEach(model.devices, id: \.id) { d in
-                Text("\(d.name) (\(d.family == .iphone ? "iPhone" : "iPad"))").tag(String?.some(d.id))
+                Text(d.name).tag(String?.some(d.id))
             }
         }
     }
