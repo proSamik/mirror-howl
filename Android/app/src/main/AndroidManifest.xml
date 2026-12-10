@@ -38,6 +38,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The Mac's pairing QR code: mirrorhowl://pair?v=1&name=…&code=…, opened by the Camera app or Google Lens. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mirrorhowl" android:host="pair" />
+            </intent-filter>
             <!-- Share photos and files from other apps to the Mac. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
