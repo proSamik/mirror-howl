@@ -58,7 +58,7 @@ struct DeviceFrameTests {
 @Suite("Device frame by interface orientation, and iPhone")
 struct DeviceFrameInterfaceTests {
     @Test func iPadProM4DotFollowsTheRealOrientation() {
-        // Seen on the device: WDA says LANDSCAPE, the camera is at the top centre.
+        // Seen on the device: SpringBoard says landscapeRight (3), the camera is at the top centre.
         #expect(DeviceFrame.cameraDot(model: "iPad16,3", interface: .landscapeRight) == CGPoint(x: 0.5, y: 0))
         #expect(DeviceFrame.cameraDot(model: "iPad16,3", interface: .landscapeLeft) == CGPoint(x: 0.5, y: 1))
         #expect(DeviceFrame.cameraDot(model: "iPad16,3", interface: .portrait) == CGPoint(x: 1, y: 0.5))
@@ -105,16 +105,16 @@ struct DeviceFrameInterfaceTests {
 
     @Test func iPhoneGestures() {
         let s = CGSizeValue(width: 393, height: 852)
-        let sw = SystemGestures.appSwitcher(s, family: .iphone)
+        let sw = SystemGestures.appSwitcher(s)
         #expect(sw.first == .move(x: 196.5, y: 851, ms: 0))
-        #expect(sw.contains(.move(x: 196.5, y: 852 * 0.55, ms: 600)) && sw.contains(.pause(ms: 1000)))
+        #expect(sw.contains(.move(x: 196.5, y: 852 * 0.6, ms: 250)) && sw.contains(.pause(ms: 350)))
         guard case .move(let cx, 2, 0) = SystemGestures.controlCenter(s, family: .iphone)[0] else { Issue.record("cc"); return }
         #expect(cx > 393 * 0.85)
         guard case .move(let nx, 2, 0) = SystemGestures.notificationCenter(s, family: .iphone)[0] else { Issue.record("nc"); return }
         #expect(nx < 393 / 2)
         // Landscape phone works from its own size.
         let l = CGSizeValue(width: 852, height: 393)
-        #expect(SystemGestures.appSwitcher(l, family: .iphone).first == .move(x: 426, y: 392, ms: 0))
+        #expect(SystemGestures.appSwitcher(l).first == .move(x: 426, y: 392, ms: 0))
     }
 }
 
@@ -129,7 +129,7 @@ struct FamilySummaryTests {
         #expect(decoded.family == .iphone)
         let summary = DeviceSummary(id: "p", name: "iPhone", model: info.model, systemVersion: "27", screenStreaming: false, cameraStreaming: true,
                                     screenWidthPoints: 393, screenHeightPoints: 852, screenWidthPixels: 1179, screenHeightPixels: 2556,
-                                    orientation: "up", agentBridgeURL: nil, agentBridgeReady: false, family: info.family.rawValue)
+                                    orientation: "up", controlReady: false, family: info.family.rawValue)
         #expect(JSONValue.from(summary)["family"] == "iphone")
     }
 
