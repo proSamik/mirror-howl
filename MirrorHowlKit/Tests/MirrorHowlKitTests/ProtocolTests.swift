@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 @Suite("Wire protocol")
 struct ProtocolTests {
@@ -55,6 +55,9 @@ struct ProtocolTests {
         let f = Frame.json(.hello, hello)
         #expect(f.type == .hello && f.channel == .control)
         #expect(try f.decodeJSON(Hello.self) == hello)
+        // The share extension says so in its hello.
+        let share = Hello(deviceId: "D1", deviceName: "iPad", token: "abc", role: .share)
+        #expect(String(decoding: Frame.json(.hello, share).payload, as: UTF8.self).contains(#""role":"share""#))
 
         let info = DeviceInfo(deviceId: "D1", name: "iPad", model: "iPad", systemName: "iPadOS", systemVersion: "26.0",
                               screenWidthPoints: 1032, screenHeightPoints: 1376, screenWidthPixels: 2064, screenHeightPixels: 2752,
@@ -72,6 +75,10 @@ struct ProtocolTests {
         let state = Frame.json(.appState, AppState(inFront: true))
         #expect(String(decoding: state.payload, as: UTF8.self) == #"{"inFront":true}"#)
         #expect(try state.decodeJSON(AppState.self) == AppState(inFront: true))
+        // The app asks the Mac to confirm the sheet it is opening (no payload).
+        let confirm = Frame(type: .confirmBroadcastSheet)
+        #expect(MessageType.confirmBroadcastSheet.rawValue == 0x4E)
+        #expect(try parser.append(confirm.encoded()) == [confirm])
         // An older app's device info with the Wi-Fi address still reads.
         let old = #"{"deviceId":"D","name":"n","model":"iPad16,3","systemName":"iPadOS","systemVersion":"27","screenWidthPoints":1,"screenHeightPoints":2,"screenWidthPixels":3,"screenHeightPixels":4,"scale":2,"orientation":1,"wifiAddress":"192.168.1.23"}"#
         #expect(try JSONDecoder().decode(DeviceInfo.self, from: Data(old.utf8)).model == "iPad16,3")
