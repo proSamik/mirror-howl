@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import MirrorKit
 
-/// Shows the iPad screen and turns mouse and keyboard input into Agent Bridge calls.
+/// Shows the device screen and turns mouse and keyboard input into fast touch input.
 /// Click = tap, drag = swipe, hold = long press, typing = text. Option-drag the picture out to get a PNG.
 /// Drop files on it to send them to the iPad.
 struct MirrorView: NSViewRepresentable {
@@ -26,11 +26,11 @@ struct MirrorView: NSViewRepresentable {
         view.orientation = device.screenOrientation
         view.deviceSize = device.deviceSizePoints
         let device = device
-        // Mouse input goes through the device's InputBackend (WebDriverAgent today, CoreDevice HID later).
+        // Whole gestures, classified after the mouse is released (used until fast touch is ready).
         view.onTap = { p in device.input("Tap (\(Int(p.x)), \(Int(p.y)))") { try await $0.tap(x: p.x, y: p.y) } }
         view.onLongPress = { p, s in device.input("Long press") { try await $0.longPress(x: p.x, y: p.y, seconds: s) } }
         view.onSwipe = { a, b, s in device.input("Swipe") { try await $0.swipe(fromX: a.x, fromY: a.y, toX: b.x, toY: b.y, seconds: s) } }
-        // With fast touch the finger follows the mouse live (like iPhone Mirroring); the above is the Agent Bridge path.
+        // With fast touch ready the finger follows the mouse live (like iPhone Mirroring).
         view.liveTouchAvailable = { device.liveTouchAvailable }
         view.onLiveTouch = { device.liveTouch($0) }
         view.onKeyWindow = { device.windowKeyChanged($0) }
