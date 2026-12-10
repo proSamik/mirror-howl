@@ -106,8 +106,10 @@ corners). The broadcast connection sends `deviceInfo` again when the screen rota
 - **Frames are always upright.** The orientation byte in `videoFrame` is always `1`. When the phone turns, the encoder
   restarts at the turned size: a new `videoConfig` with the new `width` and `height` (landscape: wider than tall),
   then a keyframe, and a new `deviceInfo` says how the phone is held.
-- On a still screen the encoder is asked to repeat the last picture every 100 ms (some phones ignore it and send about
-  one frame a second); `requestKeyframe` is answered with a config and a keyframe either way.
+- The display draws into a GL pass-through that feeds the encoder, so a still screen still sends at least 4 frames a
+  second (the last picture drawn again): some encoders, such as the realme narzo N53's Unisoc one, ignore
+  `KEY_REPEAT_PREVIOUS_FRAME_AFTER` and otherwise drop to well under one frame a second. `requestKeyframe` is answered
+  at once with a config and a keyframe of the last picture, without waiting for the screen to change.
 - `pts` is the capture time on the phone's monotonic clock (`System.nanoTime`) in µs, the same clock as `pong`.
 - When the screen turns off the broadcast connection sends `extensionStatus` `{"paused": true}`, and `{"paused": false}`
   plus a config and keyframe when it turns on. Memory fields are not sent.
