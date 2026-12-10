@@ -126,7 +126,8 @@ fi
 cat <<'EOF'
 
 Installed and opened. On the phone, once:
-  1. Pair: on the Mac open Mirror Howl, click Pair New Device, then pick the Mac on the phone and type the code.
+  1. Pair: on the Mac open Mirror Howl and click Pair New Device, then tap Scan QR Code on the phone (or tap the
+     Mac under Macs nearby and check that both show the same number).
   2. Control: tap Turn On in the app and switch on Mirror Howl. If Android says the setting is restricted,
      open App Info, tap the menu at the top right, choose Allow restricted settings, and switch it on again.
   3. Share: tap Start Sharing (Android asks every time; with control on, the Mac can start it by itself).
