@@ -323,10 +323,10 @@ On the device, the app's Start Sharing button opens the same sheet (iOS always a
 `confirmBroadcastSheet` on the app connection. When fast touch is ready, the Mac then reads the screen and taps the sheet's
 Start Sharing for the user, as above but without opening the picker again; otherwise the user taps it.
 
-Whenever the app opens the sheet (either way), it sends `broadcastSheetShown` the moment the sheet starts to come up:
-the sheet belongs to the system, so the app sees it as resigning active (`willResignActiveNotification`) and sends the
-whole screen as the frame (as the screen is held) at once. Measured on an iPhone 16 with iOS 27, the sheet takes a tap as
-soon as the Mac hears of it. The first time on a device model and orientation, the Mac finds Start Sharing by reading the
+Whenever the app opens the sheet (either way), it sends `broadcastSheetShown` as soon as the sheet is up: the sheet
+belongs to the system, so the app sees it as becoming inactive (checked every 10 ms) and sends the whole screen as the
+frame (as the screen is held) at once. Measured on an iPhone 16 with iOS 27, the sheet takes a tap 7 to 14 ms after the
+Mac hears of it; `willResignActiveNotification` comes too early (taps up to 300 ms after it were ignored). The first time on a device model and orientation, the Mac finds Start Sharing by reading the
 screen and remembers where it is as a fraction of the sheet's frame; later it taps that spot as soon as the frame
 arrives. It then reads the screen every 100 ms for 1.5 s and taps again only while the sheet still shows Start Sharing:
 the button turns into Stop Sharing at once, and a second tap there would cancel. If no picture follows within 5 s (iOS
