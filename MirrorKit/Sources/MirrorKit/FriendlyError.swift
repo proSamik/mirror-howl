@@ -21,7 +21,6 @@ public enum FriendlyError {
         case fileTooBig
         case broadcastStopped
         case stoppedFromMac
-        case agentBridgeUnreachable
         case locked(device: String)
         /// On the device: iOS pauses the camera while the app is in the background (iPhone).
         case cameraPaused
@@ -68,11 +67,9 @@ public enum FriendlyError {
         case .fileTooBig:
             return Message(kind: kind, text: "That file is too big. The limit is 2 GB.", action: nil, needsUser: true)
         case .broadcastStopped:
-            return Message(kind: kind, text: "Screen sharing stopped. Tap Share Screen to start again.", action: nil, needsUser: true)
+            return Message(kind: kind, text: "Screen sharing stopped. Tap Start Sharing to start again.", action: nil, needsUser: true)
         case .stoppedFromMac:
             return Message(kind: kind, text: "Screen sharing was stopped from the Mac.", action: nil, needsUser: false)
-        case .agentBridgeUnreachable:
-            return Message(kind: kind, text: "The Agent Bridge isn't running. Start it from your Mac.", action: nil, needsUser: false)
         case .locked(let device):
             return Message(kind: kind, text: "Unlock your \(device) to continue.", action: nil, needsUser: true)
         case .cameraPaused:
@@ -110,9 +107,6 @@ public enum FriendlyError {
         switch ns.domain {
         case NSCocoaErrorDomain where ns.code == NSFileWriteOutOfSpaceError: return .noSpace(device: device)
         case NSPOSIXErrorDomain where ns.code == Int(ENOSPC): return .noSpace(device: device)
-        case NSURLErrorDomain:
-            return [NSURLErrorCannotConnectToHost, NSURLErrorTimedOut, NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost,
-                    NSURLErrorCannotFindHost].contains(ns.code) ? .agentBridgeUnreachable : .unknown
         case "AVFoundationErrorDomain":
             // -11852 application not authorized; -11804 device already used by another session; -11819 media services reset.
             if ns.code == -11852 { return .cameraDenied }
