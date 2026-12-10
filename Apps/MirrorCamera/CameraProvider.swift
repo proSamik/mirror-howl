@@ -38,6 +38,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource, @unchecked 
     private var sourceClients = 0
     private var sinkClient: CMIOExtensionClient?
     private var transfer: VTPixelTransferSession?
+    private var loggedSendFailure = false
 
     init(localizedName: String) {
         super.init()
@@ -134,10 +135,22 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource, @unchecked 
         guard let image = fresh ?? placeholders[index] else { return }
         var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: VirtualCamera.frameRate),
                                         presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        // A copied camera frame carries color attachments the fixed description lacks, and a sample is only made when
+        // the two match: describe the buffer itself then, or every real frame is dropped and only the placeholder shows.
+        var description = formatDescription
+        if !CMVideoFormatDescriptionMatchesImageBuffer(description, imageBuffer: image) {
+            var own: CMVideoFormatDescription?
+            CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: image, formatDescriptionOut: &own)
+            if let own { description = own }
+        }
         var sample: CMSampleBuffer?
-        guard CMSampleBufferCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: image, dataReady: true, makeDataReadyCallback: nil,
-                                                 refcon: nil, formatDescription: formatDescription, sampleTiming: &timing,
-                                                 sampleBufferOut: &sample) == noErr, let sample else { return }
+        let status = CMSampleBufferCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: image, dataReady: true,
+                                                        makeDataReadyCallback: nil, refcon: nil, formatDescription: description,
+                                                        sampleTiming: &timing, sampleBufferOut: &sample)
+        guard status == noErr, let sample else {
+            if !loggedSendFailure { loggedSendFailure = true; cameraLog.error("could not wrap a frame: \(status, privacy: .public)") }
+            return
+        }
         let hostNanos = UInt64(CMTimeGetSeconds(timing.presentationTimeStamp) * Double(NSEC_PER_SEC))
         sourceStream.stream.send(sample, discontinuity: [], hostTimeInNanoseconds: hostNanos)
     }
@@ -145,6 +158,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource, @unchecked 
     // MARK: Sink (the Mac app writes)
 
     func startSink(client: CMIOExtensionClient) {
+        cameraLog.info("input stream started by pid \(client.pid, privacy: .public)")
         lock.withLock { sinkClient = client }
         let t = DispatchSource.makeTimerSource(queue: queue)
         t.schedule(deadline: .now(), repeating: 1.0 / Double(VirtualCamera.frameRate * 2))
@@ -161,8 +175,10 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource, @unchecked 
 
     private func consume() {
         guard let client = lock.withLock({ sinkClient }) else { return }
-        sinkStream.stream.consumeSampleBuffer(from: client) { [weak self] sample, sequence, _, _, _ in
+        sinkStream.stream.consumeSampleBuffer(from: client) { [weak self] sample, sequence, _, _, error in
+            if let error { cameraLog.error("reading the input failed: \(error.localizedDescription, privacy: .public)") }
             guard let self, let sample, let image = CMSampleBufferGetImageBuffer(sample) else { return }
+            if self.lock.withLock({ self.latest == nil }) { cameraLog.info("first input frame") }
             if let fitted = self.fit(image) { self.lock.withLock { self.latest = (fitted, Date()) } }
             let output = CMIOExtensionScheduledOutput(sequenceNumber: sequence,
                                                       hostTimeInNanoseconds: UInt64(CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) * Double(NSEC_PER_SEC)))
@@ -177,10 +193,9 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource, @unchecked 
     var activeFormatIndex: Int { lock.withLock { activeIndex } }
 
     /// Any incoming picture becomes the active format's size, BGRA, letterboxed (never mirrored).
+    /// Always a copy in this extension's own buffer, even when the size already matches: the incoming buffer belongs
+    /// to the Mac app, and passing it on as is makes the apps that read the camera drop the frame.
     private func fit(_ image: CVPixelBuffer) -> CVPixelBuffer? {
-        let size = self.size
-        if CVPixelBufferGetWidth(image) == Int(size.width), CVPixelBufferGetHeight(image) == Int(size.height),
-           CVPixelBufferGetPixelFormatType(image) == kCVPixelFormatType_32BGRA { return image }
         guard let pool = lock.withLock({ pools[activeIndex] }), let transfer else { return nil }
         var out: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
@@ -257,12 +272,16 @@ final class CameraStreamSink: NSObject, CMIOExtensionStreamSource, @unchecked Se
     func setStreamProperties(_ streamProperties: CMIOExtensionStreamProperties) throws {}
 
     func authorizedToStartStream(for client: CMIOExtensionClient) -> Bool {
+        cameraLog.info("input stream: client pid \(client.pid, privacy: .public) asks to start")
         self.client = client
         return true
     }
 
     func startStream() throws {
-        guard let client else { throw NSError(domain: "DeviceMirroring.Camera", code: 1) }
+        guard let client else {
+            cameraLog.error("input stream: start without a client")
+            throw NSError(domain: "DeviceMirroring.Camera", code: 1)
+        }
         owner.startSink(client: client)
     }
 
