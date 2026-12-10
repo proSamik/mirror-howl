@@ -130,6 +130,11 @@ Same messages as iOS (`cameraCommand`, `cameraStatus`, `cameraSettings`, `camera
 focus and exposure point, exposure bias; the iOS-only features are `false`. `cameraSettings` applies `lens`, `zoom`,
 `torchLevel`, `focusPoint`, `exposurePoint` and `exposureBias`; other fields are ignored.
 
+The picture follows how the phone is held, from the accelerometer (OrientationEventListener), so it works with
+auto-rotate off and with the app in the background: portrait when the phone is upright (720 x 960 on the realme narzo
+N53, a 4:3 sensor), landscape when it is turned. A turn that changes the size starts a new encoder, which sends a new
+`videoConfig` and a keyframe. The front camera is not mirrored, as on iOS.
+
 If the Mac turns the camera on while the app is in the background, Android only allows it from a visible screen: the
 app opens an invisible screen for a moment (allowed with control on), or answers `cameraStatus` with an `error`.
 
