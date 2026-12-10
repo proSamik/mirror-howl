@@ -11,12 +11,9 @@ struct FastTouchTests {
         // Landscape ("LANDSCAPE"): device point (704, 529) is portrait (441, 704), verified on the iPad.
         let n = NativeTouch.normalized(x: 704, y: 529, size: land, orientation: .landscapeRight)
         #expect(abs(n.x - 441.0 / 970) < 1e-9 && abs(n.y - 704.0 / 1408) < 1e-9)
-        // It is the inverse of SystemUIFix's portrait-to-landscape conversion, for every orientation.
-        for o in [InterfaceOrientation.landscapeRight, .landscapeLeft] {
-            let p = SystemUIFix.landscapePoint(x: 300, y: 1100, portrait: port, orientation: o)
-            let back = NativeTouch.normalized(x: p.x, y: p.y, size: land, orientation: o)
-            #expect(abs(back.x - 300.0 / 970) < 1e-9 && abs(back.y - 1100.0 / 1408) < 1e-9, "\(o)")
-        }
+        // landscapeLeft is the half-turned landscapeRight.
+        let r = NativeTouch.normalized(x: 704, y: 529, size: land, orientation: .landscapeLeft)
+        #expect(abs(r.x - (1 - 441.0 / 970)) < 1e-9 && abs(r.y - 704.0 / 1408) < 1e-9)
         let p = NativeTouch.normalized(x: 97, y: 140.8, size: port, orientation: .portrait)
         #expect(abs(p.x - 0.1) < 1e-9 && abs(p.y - 0.1) < 1e-9)
         let u = NativeTouch.normalized(x: 97, y: 140.8, size: port, orientation: .portraitUpsideDown)
@@ -32,51 +29,37 @@ struct FastTouchTests {
         let steps = SystemGestures.appSwitcher(land)
         let path = NativeTouch.path(from: steps, size: land, orientation: .landscapeRight)
         #expect(path.first.map { NativeTouch.edge(nx: $0.x, ny: $0.y) } == .left || path.first.map { NativeTouch.edge(nx: $0.x, ny: $0.y) } == .right)
-        // Timing: 250 + 700 ms of moves, then the 1 s hold.
-        #expect(path.map(\.ms) == [0, 250, 950, 1950])
+        // Timing: a 250 ms move, then the 350 ms hold.
+        #expect(path.map(\.ms) == [0, 250, 600])
     }
 
-    actor FakeInjector: TouchInjector {
-        nonisolated var injectorName: String { "fast touch (CoreDevice)" }
-        var ready = true
-        var log: [String] = []
-        func set(ready: Bool) { self.ready = ready }
-        func isReady() async -> Bool { ready }
-        func tap(nx: Double, ny: Double, hold: Double) async throws { log.append(String(format: "tap %.3f %.3f", nx, ny)) }
-        func path(_ points: [NativeTouch.Point], edge: NativeTouch.Edge) async throws { log.append("path \(points.count) edge \(edge.rawValue)") }
-        func button(_ name: HIDButton, hold: Double) async throws { log.append("button \(name.rawValue)") }
-    }
-
-    @Test func compositeRoutesTouchesToHIDAndTheRestToWDA() async throws {
-        let wda = RecordingBridge()
+    @Test func controlRoutesTouchesButtonsAndKeysToHID() async throws {
         let fast = FakeInjector()
         let land = land
-        let bridge = CompositeBridge(wda: wda, fast: fast, geometry: { (land, .landscapeRight) })
-        try await bridge.tap(x: 704, y: 529)
-        try await bridge.press(.volumeUp)
-        try await bridge.lock()
-        try await bridge.performTouch(SystemGestures.controlCenter(land))
-        try await bridge.typeText("hi") // keyboard stays on WebDriverAgent
+        let control = DeviceControl(touch: fast, services: FakeServices(), geometry: { (land, .landscapeRight) })
+        try await control.tap(x: 704, y: 529)
+        try await control.press(.volumeUp)
+        try await control.lock()
+        try await control.performTouch(SystemGestures.controlCenter(land))
+        try await control.typeText("hi")
         let log = await fast.log
-        #expect(log.first == "tap 0.455 0.500")
+        #expect(log.first == "tap 0.455 0.500 0.03")
         #expect(log.contains("button volumeUp") && log.contains("button lock"))
-        #expect(log.last?.hasPrefix("path") == true)
-        #expect(await wda.calls == ["type hi"])
-        #expect(await bridge.inputPathName() == "fast touch (CoreDevice)")
-        // Not ready: everything falls back to WebDriverAgent.
+        #expect(log.contains { $0.hasPrefix("path") })
+        #expect(log.last == "keys 2")
+        #expect(await control.inputPathName() == "fast touch (CoreDevice)")
+        // Not ready: a clear error, nothing sent.
         await fast.set(ready: false)
-        try await bridge.tap(x: 1, y: 2)
-        #expect(await wda.calls.last == "tap 1.0 2.0")
-        #expect(await bridge.inputPathName() == "Agent Bridge")
-        // No WebDriverAgent and no fast touch: a clear error.
-        let none = CompositeBridge(wda: nil, fast: nil, geometry: { (land, .portrait) })
-        await #expect(throws: HubError.self) { try await none.tap(x: 1, y: 1) }
+        await #expect(throws: HubError.self) { try await control.tap(x: 1, y: 2) }
+        #expect(await control.inputPathName() == "nothing")
+        let none = DeviceControl(touch: nil, services: nil, geometry: { (land, .portrait) }, notReady: { "Fast touch isn't set up for iPad." })
+        await #expect(throws: HubError("Fast touch isn't set up for iPad.")) { try await none.tap(x: 1, y: 1) }
     }
 
     @Test func toolRepliesNameThePath() async {
-        let box = AgentToolbox(hub: OneDeviceHub(bridge: RecordingBridge()), settleDelay: .zero)
+        let box = AgentToolbox(hub: OneDeviceHub(), settleDelay: .zero)
         guard case .text(let t) = await box.call("tap", arguments: ["x": 1, "y": 2]).content.first else { Issue.record("text"); return }
-        #expect(t.contains("(via Agent Bridge)"))
+        #expect(t.contains("(via fast touch (CoreDevice))"))
         #expect(HIDButton.home.usage == (0x0C, 0x40) && HIDButton.volumeDown.usage == (0x0C, 0xEA))
     }
 }
@@ -116,40 +99,28 @@ struct SettingsMigrationTests {
 
 @Suite("Quick gestures over fast touch")
 struct QuickGestureTests {
-    actor PathRecorder: TouchInjector {
-        nonisolated var injectorName: String { "fast touch (CoreDevice)" }
-        var paths: [[NativeTouch.Point]] = []
-        var buttons: [HIDButton] = []
-        func isReady() async -> Bool { true }
-        func tap(nx: Double, ny: Double, hold: Double) async throws {}
-        func path(_ points: [NativeTouch.Point], edge: NativeTouch.Edge) async throws { paths.append(points) }
-        func button(_ name: HIDButton, hold: Double) async throws { buttons.append(name) }
-    }
-
     @Test func appSwitcherIsOneQuickSwipeAndAShortHold() async throws {
         let s = CGSizeValue(width: 402, height: 874)
-        #expect(SystemGestures.fastAppSwitcher(s) == [.move(x: 201, y: 873, ms: 0), .down, .move(x: 201, y: 874 * 0.6, ms: 250), .pause(ms: 350), .up])
-        let fast = PathRecorder()
-        let wda = RecordingBridge()
-        let bridge = CompositeBridge(wda: wda, fast: fast, geometry: { (s, .portrait) })
-        #expect(await bridge.hasFastTouch())
-        _ = try await SystemGestures.perform(.appSwitcher, bridge: bridge, family: .iphone)
+        #expect(SystemGestures.appSwitcher(s) == [.move(x: 201, y: 873, ms: 0), .down, .move(x: 201, y: 874 * 0.6, ms: 250), .pause(ms: 350), .up])
+        let fast = FakeInjector()
+        let control = DeviceControl(touch: fast, services: FakeServices(), geometry: { (s, .portrait) })
+        _ = try await SystemGestures.perform(.appSwitcher, control: control, family: .iphone)
         let path = try #require(await fast.paths.last)
-        #expect(path.last?.ms == 600) // 250 ms move + 350 ms hold, not 2 s
-        // The size came from the stream, not a WebDriverAgent round trip.
-        #expect(await wda.calls.isEmpty)
-        _ = try await SystemGestures.perform(.controlCenter, bridge: bridge, family: .iphone)
+        #expect(path.last?.ms == 600) // 250 ms move + 350 ms hold
+        _ = try await SystemGestures.perform(.controlCenter, control: control, family: .iphone)
         #expect(await fast.paths.last?.last?.ms == 200)
         // Tuning overrides, clamped to sane values.
         let t = FastGestureTuning(switcherStop: 0.5, switcherMoveMs: 10, switcherHoldMs: 500, edgeSwipeMs: nil, homeSettleMs: nil)
         #expect(t.switcherStop == 0.5 && t.switcherMoveMs == 250 && t.switcherHoldMs == 500)
     }
 
-    @Test func agentBridgeKeepsTheSlowShape() async throws {
-        let wda = RecordingBridge()
-        #expect(await wda.hasFastTouch() == false)
-        _ = try await SystemGestures.perform(.appSwitcher, bridge: wda)
-        #expect(await wda.calls.last?.contains("\"duration\":1000") == true)
+    @Test func previousAppRunsAlongTheBottomEdge() {
+        let s = CGSizeValue(width: 1408, height: 970)
+        let path = NativeTouch.path(from: SystemGestures.previousApp(s), size: s, orientation: .landscapeRight)
+        let first = try! #require(path.first)
+        // The bottom of the landscape screen is a native side edge.
+        #expect([NativeTouch.Edge.left, .right].contains(NativeTouch.edge(nx: first.x, ny: first.y)))
+        #expect(path.last?.ms == 200)
     }
 }
 
@@ -293,7 +264,7 @@ struct LiveTouchTests {
     }
 }
 
-@Suite("Live touch wire and fallback")
+@Suite("Live touch wire")
 struct LiveTouchWireTests {
     @Test func positionsAreNativeAndEdgesMarked() {
         let land = CGSizeValue(width: 1408, height: 970)
@@ -306,26 +277,5 @@ struct LiveTouchWireTests {
         #expect(LiveTouchWire.body(.down(x: 201, y: 873), touch: 1, size: phone, orientation: .portrait)?["edge"] == .int(NativeTouch.Edge.bottom.rawValue))
         #expect(LiveTouchWire.body(.down(x: 201, y: 400), touch: 1, size: phone, orientation: .portrait)?["edge"] == 0)
         #expect(LiveTouchWire.body(.cancel, touch: 9, size: phone, orientation: .portrait) == ["op": "cancel", "touch": 9])
-    }
-
-    actor FailingInjector: TouchInjector {
-        nonisolated var injectorName: String { "fast touch (CoreDevice)" }
-        func isReady() async -> Bool { true }
-        func tap(nx: Double, ny: Double, hold: Double) async throws { throw HubError("Fast touch did not answer.") }
-        func path(_ points: [NativeTouch.Point], edge: NativeTouch.Edge) async throws { throw HubError("Fast touch did not answer.") }
-        func button(_ name: HIDButton, hold: Double) async throws { throw HubError("Fast touch did not answer.") }
-    }
-
-    @Test func aStuckHelperFallsBackToTheAgentBridge() async throws {
-        let wda = RecordingBridge()
-        let s = CGSizeValue(width: 402, height: 874)
-        let bridge = CompositeBridge(wda: wda, fast: FailingInjector(), geometry: { (s, .portrait) })
-        try await bridge.tap(x: 10, y: 20)
-        try await bridge.press(.home)
-        #expect(await wda.calls.first == "tap 10.0 20.0")
-        #expect(await wda.calls.count == 2)
-        // Without WebDriverAgent the error is reported.
-        let alone = CompositeBridge(wda: nil, fast: FailingInjector(), geometry: { (s, .portrait) })
-        await #expect(throws: HubError.self) { try await alone.tap(x: 1, y: 1) }
     }
 }
