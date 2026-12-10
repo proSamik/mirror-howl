@@ -2,10 +2,10 @@ import CryptoKit
 import Foundation
 import Network
 import os
-import MirrorKit
+import MirrorHowlKit
 
-/// Connection log: Console, subsystem DeviceMirroring, category network.
-let networkLog = Logger(subsystem: "DeviceMirroring", category: "network")
+/// Connection log: Console, subsystem MirrorHowl, category network.
+let networkLog = Logger(subsystem: "MirrorHowl", category: "network")
 
 /// One TCP connection from the iPad to the Mac. The app and the broadcast extension each open their own.
 ///
@@ -28,6 +28,8 @@ final class MirrorClient: @unchecked Sendable {
     enum Opening: Sendable {
         case hello(Hello)
         case pair(PairRequest)
+        /// Pairing by approval: the Mac answers `pairChallenge`, then `pairResult` once its user allowed it.
+        case approval(PairApprovalRequest)
     }
 
     struct ClientError: Error, LocalizedError {
@@ -35,7 +37,7 @@ final class MirrorClient: @unchecked Sendable {
         var errorDescription: String? { message }
     }
 
-    private let queue = DispatchQueue(label: "devicemirroring.client")
+    private let queue = DispatchQueue(label: "mirrorhowl.client")
     private let lock = NSLock()
     private let opening: Opening
 
@@ -222,6 +224,7 @@ final class MirrorClient: @unchecked Sendable {
             switch opening {
             case .hello(let h): sendNow(.json(.hello, h), completion: nil)
             case .pair(let p): sendNow(.json(.pairRequest, p), completion: nil)
+            case .approval(let r): sendNow(.json(.pairApprovalRequest, r), completion: nil)
             }
             receive(c)
         case .failed, .cancelled:
@@ -255,6 +258,8 @@ final class MirrorClient: @unchecked Sendable {
             guard let self, self.connection === c else { return }
             if let data, !data.isEmpty {
                 do {
+                    // Once trusted, messages from a newer Mac are skipped rather than ending the connection.
+                    self.parser.skipsUnknown = self.authenticated
                     for frame in try self.parser.append(data) { self.handle(frame, connection: c) }
                 } catch {
                     networkLog.error("bad data from the Mac: \(error.localizedDescription, privacy: .public)")
@@ -288,6 +293,10 @@ final class MirrorClient: @unchecked Sendable {
                 setState(.failed(kind == .unknown ? .notPaired : kind))
                 c.cancel()
             }
+        case .pairChallenge:
+            // The Mac is asking its user (up to a minute): no connect timeout while waiting.
+            timeout?.cancel()
+            onFrame?(frame)
         case .pairResult:
             networkLog.info("pairResult received")
             timeout?.cancel()
@@ -529,6 +538,7 @@ final class MirrorClient: @unchecked Sendable {
         switch opening {
         case .hello(let h): return (h.token, h.deviceId, h.role.rawValue)
         case .pair(let p): return learnedToken.map { ($0, p.deviceId, PeerRole.app.rawValue) }
+        case .approval(let r): return learnedToken.map { ($0, r.deviceId, PeerRole.app.rawValue) }
         }
     }
 
@@ -663,7 +673,7 @@ final class InterfaceWatcher: @unchecked Sendable {
             let list = path.availableInterfaces.filter { !PathKind.isPeerToPeer(interface: $0.name) }
             self?.lock.withLock { self?.others = list; self?.updated = true }
         }
-        monitor.start(queue: DispatchQueue(label: "devicemirroring.interfaces"))
+        monitor.start(queue: DispatchQueue(label: "mirrorhowl.interfaces"))
     }
 
     func infrastructure() -> [NWInterface] { lock.withLock { others } }
