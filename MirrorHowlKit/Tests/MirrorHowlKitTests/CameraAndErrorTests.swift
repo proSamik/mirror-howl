@@ -1,7 +1,7 @@
 import Foundation
 import Network
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 @Suite("Camera control")
 struct CameraControlTests {
@@ -57,12 +57,12 @@ struct FriendlyErrorTests {
             #expect(m.text.hasSuffix("."), "\(k)")
             for bad in ["Error", "error", "-1", "NW", "POSIX", "OSStatus", "nil", "Optional"] { #expect(!m.text.contains(bad), "\(k): \(bad)") }
         }
-        #expect(FriendlyError.message(.localNetworkBlocked).text == "Device Mirroring can't see your Mac. Turn on Local Network in Settings.")
+        #expect(FriendlyError.message(.localNetworkBlocked).text == "Mirror Howl can't see your Mac. Turn on Local Network in Settings.")
         #expect(FriendlyError.message(.localNetworkBlocked).action == .openSettings)
         #expect(FriendlyError.message(.cameraDenied).action == .openSettings)
         #expect(FriendlyError.message(.noSpace(device: "iPhone")).text == "Not enough space on this iPhone.")
         #expect(FriendlyError.message(.unknown).text == "Something went wrong. Try again.")
-        #expect(FriendlyError.message(.cameraPausedOnMac(device: "iPhone")).text == "The iPhone camera pauses when Device Mirroring isn't open. Keep it open on the iPhone.")
+        #expect(FriendlyError.message(.cameraPausedOnMac(device: "iPhone")).text == "The iPhone camera pauses when Mirror Howl isn't open. Keep it open on the iPhone.")
         #expect(!FriendlyError.message(.macNotFound).needsUser) // wait ~10 s before showing
     }
 
