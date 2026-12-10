@@ -234,7 +234,7 @@ extension CoreDeviceProtocol {
 
     /// The check-in every lockdown service over the tunnel starts with; the device answers twice (RSDCheckin, then
     /// StartService).
-    public static let rsdCheckin: [String: String] = ["Label": "DeviceMirroring", "ProtocolVersion": "2", "Request": "RSDCheckin"]
+    public static let rsdCheckin: [String: String] = ["Label": "MirrorHowl", "ProtocolVersion": "2", "Request": "RSDCheckin"]
     public static let interfaceOrientationRequest: [String: String] = ["command": "getInterfaceOrientation"]
 
     public static func plistFrame(_ dict: [String: String]) throws -> Data {
