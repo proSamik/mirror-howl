@@ -24,7 +24,9 @@ import java.net.InetSocketAddress
 /**
  * Shares the screen: MediaProjection mirrors the display into the encoder's input surface, and frames go to the Mac on
  * their own "broadcast" connection (channel 1), as the iOS broadcast extension does. Frames are always upright: when
- * the screen turns, the encoder restarts at the new size and the virtual display is resized onto it.
+ * the screen turns, the encoder restarts at the new size and the virtual display is resized onto it. The display draws
+ * into a [SurfaceRenderer] that feeds the encoder, so a still screen still sends [STILL_FPS] frames a second and a
+ * keyframe request is answered at once.
  */
 class ScreenSharer(
     private val context: Context,
@@ -39,6 +41,7 @@ class ScreenSharer(
     private val handler = Handler(thread.looper)
     private val connection = MirrorConnection(MirrorConnection.Opening.Hello(hello), addresses, this)
     private var encoder: VideoEncoder? = null
+    private var renderer: SurfaceRenderer? = null
     private var display: VirtualDisplay? = null
     private var geometry: ScreenGeometry? = null
     @Volatile private var stopped = false
@@ -58,7 +61,7 @@ class ScreenSharer(
         override fun onReceive(c: Context, intent: Intent) {
             val off = intent.action == Intent.ACTION_SCREEN_OFF
             connection.send(Frame.json(MessageType.EXTENSION_STATUS, ExtensionStatus(paused = off)))
-            if (!off) encoder?.resendConfig()
+            if (!off) keyframeNow()
         }
     }
 
@@ -80,7 +83,7 @@ class ScreenSharer(
                 if (!context.getSystemService(android.os.PowerManager::class.java).isInteractive) {
                     connection.send(Frame.json(MessageType.EXTENSION_STATUS, ExtensionStatus(paused = true)))
                 }
-                if (encoder == null) startPipeline() else encoder?.resendConfig()
+                if (encoder == null) startPipeline() else keyframeNow()
             }
             is MirrorConnection.State.Failed -> stop(state.message)
             MirrorConnection.State.Closed -> stop("The connection to the Mac ended.")
@@ -90,12 +93,18 @@ class ScreenSharer(
 
     override fun onFrame(connection: MirrorConnection, frame: Frame) {
         when (frame.type) {
-            MessageType.REQUEST_KEYFRAME -> if (frame.channel == Channel.SCREEN) encoder?.resendConfig()
+            MessageType.REQUEST_KEYFRAME -> if (frame.channel == Channel.SCREEN) keyframeNow()
             MessageType.VIDEO_FEEDBACK -> runCatching { frame.decode<VideoFeedback>() }.getOrNull()
                 ?.takeIf { it.channel == Channel.SCREEN.id }?.let { encoder?.reportLoss(it.lossPercent) }
             MessageType.STOP_BROADCAST -> stop(runCatching { frame.decode<Goodbye>().reason }.getOrDefault("Sharing was stopped from the Mac."))
             else -> {}
         }
+    }
+
+    /** Config and a keyframe now: the last picture is drawn again, so it does not wait for the screen to change. */
+    private fun keyframeNow() {
+        encoder?.resendConfig()
+        renderer?.redraw()
     }
 
     private fun sendDeviceInfo() {
@@ -116,9 +125,13 @@ class ScreenSharer(
         try {
             val enc = makeEncoder(g)
             encoder = enc
+            val r = SurfaceRenderer("screen").also { renderer = it }
+            r.surfaceTexture.setDefaultBufferSize(enc.width, enc.height)
+            r.setOutput(enc.inputSurface, enc.width, enc.height)
+            r.repeatLastFrame(1000L / STILL_FPS)
             display = projection.createVirtualDisplay(
                 "Mirror Howl", enc.width, enc.height, (g.density * 160).toInt(),
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, enc.inputSurface, null, handler,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.inputSurface, null, handler,
             )
         } catch (e: Exception) {
             Log.e(TAG, "could not start the screen encoder", e)
@@ -138,8 +151,11 @@ class ScreenSharer(
         val next = runCatching { makeEncoder(g) }.getOrElse { stop("Could not restart the screen encoder."); return }
         val previous = encoder
         encoder = next
+        renderer?.let { r ->
+            r.surfaceTexture.setDefaultBufferSize(next.width, next.height)
+            r.setOutput(next.inputSurface, next.width, next.height)
+        }
         vd.resize(next.width, next.height, (g.density * 160).toInt())
-        vd.surface = next.inputSurface
         previous?.release()
         Log.i(TAG, "screen now ${next.width}x${next.height} (rotation ${g.rotation})")
     }
@@ -153,7 +169,9 @@ class ScreenSharer(
             runCatching { context.unregisterReceiver(screenReceiver) }
             context.getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
             display?.release(); display = null
+            renderer?.setOutput(null, 0, 0)
             encoder?.release(); encoder = null
+            renderer?.release(); renderer = null
             runCatching { projection.stop() }
             connection.close(reason)
             thread.quitSafely()
@@ -163,6 +181,8 @@ class ScreenSharer(
 
     companion object {
         private const val TAG = "ScreenSharer"
+        /** Frames a second while nothing on the screen changes (the Mac wants at least 2). */
+        const val STILL_FPS = 4
 
         /** Native resolution up to 1920 on the long edge, HEVC when possible, up to 60 fps, 8 Mbps adaptive 2 to 16. */
         val SCREEN_SPEC = VideoEncoder.Spec(
