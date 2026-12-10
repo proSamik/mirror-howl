@@ -22,6 +22,10 @@ The phone finds the Mac with NSD (`_devmirror._tcp`) and remembers the last addr
 is not fixed, so typing an address in the app needs `address:port` (phase 2: show it in the Mac's pairing sheet, or use
 a fixed port).
 
+The Android control messages (`0x60` to `0x67`, below) go only to a Mac whose `authResult` lists `"androidControl"` in
+`features` (`{"ok": true, "macName": "...", "features": ["androidControl"]}`). A Mac without `features` is older and
+closes the connection on a type it does not know, so the phone leaves them out and everything else keeps working.
+
 Android cannot use AWDL, so the connection always goes through the Wi-Fi network (the Mac's Connection setting has no
 effect; `connectionMode` is ignored). UDP video works as documented: the phone derives the key, sends probes on
 channel 0 every 200 ms, switches to UDP on `udpReady`, adapts to `videoFeedback` and falls back to TCP after two silent
@@ -72,6 +76,26 @@ protocol.md (`040554`) and two more made with Python's hashlib.
 - `displayCornerRadius` is the top-left rounded corner from `Display.getRoundedCorner` (Android 12+), in dp; left out
   when unknown.
 - Numbers are written as JSON numbers that may have a fraction (`2.0`); integer fields are always whole.
+
+### Display shape
+
+So the Mac can draw the phone's real outline, `deviceInfo` also carries the screen's shape, always for the screen held
+upright (portrait), whatever the rotation:
+
+```json
+"cornerRadii": [24.0, 24.0, 24.0, 24.0],
+"cutout": {"path": "M 0.4472 0.0 L 0.4472 0.04 L 0.5528 0.04 L 0.5528 0.0 L 0.4472 0.0 Z", "rects": [[0.4472, 0.0, 0.1056, 0.04]]}
+```
+
+- `cornerRadii`: `[topLeft, topRight, bottomRight, bottomLeft]` in dp, from `Display.getRoundedCorner` (Android 12+).
+  Older Android, and phones that report 0 for every corner, send 24 dp for each.
+- `cutout`: the notch or punch hole, in fractions 0 to 1 of the upright screen's width and height. `rects` are
+  `[x, y, w, h]` from `DisplayCutout.boundingRects`; `path` is the outline as an SVG path (`M`, `L`, `Z`, points
+  0.5 px apart from `Path.approximate` of `DisplayCutout.cutoutPath`), Android 12+ only. No cutout: the key is left out.
+- `displayCornerRadius` stays for older Macs.
+
+The values above are the realme narzo N53's (its vendor describes the teardrop as a 76 x 64 px box and reports square
+corners). The broadcast connection sends `deviceInfo` again when the screen rotates; the shape does not change with it.
 
 ## Screen video
 
