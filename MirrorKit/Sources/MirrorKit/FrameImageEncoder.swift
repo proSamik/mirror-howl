@@ -41,7 +41,7 @@ public final class FrameImageEncoder: @unchecked Sendable {
         return data as Data
     }
 
-    /// Re-encodes an image (e.g. a WebDriverAgent PNG) as PNG, scaled down to `maxWidth` if it is wider.
+    /// Re-encodes an image (e.g. a CoreDevice screenshot) as PNG, scaled down to `maxWidth` if it is wider.
     public static func scaledPNG(_ data: Data, maxWidth: Int?) -> Data? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         guard let maxWidth, maxWidth > 0, image.width > maxWidth else { return encode(image, format: .png) }
