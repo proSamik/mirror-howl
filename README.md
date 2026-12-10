@@ -49,7 +49,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 <p align="center">
   <img src="docs/images/mac-settings-devices.png" width="400" alt="Mac Settings, Devices: paired iPad and iPhone, connection Direct (peer-to-peer), start sharing automatically">
   &nbsp;
-  <img src="docs/images/mac-settings-control.png" width="400" alt="Mac Settings, Control: fast touch installed and ready for the iPad">
+  <img src="docs/images/mac-settings-control.png" width="400" alt="Mac Settings, Control: fast touch ready for the iPad">
 </p>
 
 ![The Device Mirroring app on iPad: paired Mac, Share Screen, camera and files](docs/images/ipad-app.png)
@@ -95,10 +95,10 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
    Settings, Connection: **Direct** (default) or **Router**.
 4. **The Mac app (Device Mirroring)** decodes the video in hardware and shows the newest frame at once, one window per
    device, and runs the MCP server on `127.0.0.1:48300`.
-5. **Fast touch (optional, recommended)**: a small helper (`helper/devicemirroring-hid.py`, using pymobiledevice3)
-   sends touches and buttons through iOS 27's CoreDevice HID service. See [docs/coredevice-hid.md](docs/coredevice-hid.md).
+5. **Fast touch (built in)**: the Mac app sends touches and buttons through iOS 27's CoreDevice HID service, over the
+   tunnel macOS already keeps to paired devices. See [docs/coredevice-hid.md](docs/coredevice-hid.md).
 6. **The Agent Bridge (optional)**: Appium's WebDriverAgent, installed on the device from Xcode. Touches use it when
-   fast touch is not set up (about 1.3 s per tap). Agents also use it to read the element tree, type text, rotate,
+   fast touch is not available (about 1.3 s per tap). Agents also use it to read the element tree, type text, rotate,
    use the clipboard and start sharing.
 7. **The Mac camera extension (MirrorCamera)**: a Core Media IO camera extension inside the Mac app.
 
@@ -133,7 +133,7 @@ answered with a fresh keyframe, and the bit rate follows the loss the Mac report
 ### The control path
 
 Clicks and keys in a device window, and the tools an agent calls, go to one input router. It sends touches and buttons
-through fast touch when it is set up, else through the Agent Bridge. The Agent Bridge also does what fast touch cannot:
+through fast touch when it is ready, else through the Agent Bridge. The Agent Bridge also does what fast touch cannot:
 read the element tree, type text, rotate, use the clipboard, launch apps and start screen sharing.
 
 ![Control path: you and AI agents, the input router, fast touch and the Agent Bridge](docs/images/control-path.png)
@@ -174,8 +174,9 @@ Pick the **MirrorMac** scheme and **My Mac**, then Run. Allow Local Network acce
 locked: unlock it with Touch ID or your Mac login (Settings, ⌘,, can turn this off). A Debug build, the default when you
 Run from Xcode, does not lock.
 
-The Mac app is **not sandboxed**: it starts the fast-touch helper, talks to the system's device pairing service and
-writes to your screenshot folder, which the App Sandbox does not allow. It keeps the Hardened Runtime.
+The Mac app is **not sandboxed**: it talks to the system's device pairing service, reads the socket table to find a
+device's tunnel and writes to your screenshot folder, which the App Sandbox does not allow. It keeps the Hardened
+Runtime.
 
 ### 3. Build the device app
 
@@ -193,15 +194,9 @@ device: Settings, General, VPN & Device Management.
 
 Pairing happens once per device. After that the device connects by itself when the app is open, and its window opens.
 
-### 5. Set up fast touch (recommended)
+### 5. Fast touch
 
-Settings (⌘,), Control, **Install Fast Touch**, or from the repository:
-
-```sh
-scripts/install-hid-helper.sh
-```
-
-It needs Python 3 (`brew install python`) and installs pymobiledevice3 into its own folder. Each device needs
+Nothing to install: the Mac app starts fast touch by itself for each device that connects. Each device needs
 iOS/iPadOS 27, Developer Mode, and to be paired with this Mac (connecting it once by cable and trusting the Mac does
 that). Settings, Control shows which path each device uses: "Fast touch (CoreDevice)" or "Agent Bridge".
 
@@ -296,8 +291,8 @@ Everything stays on your local network. There is no cloud service, no account an
 
 ## Limitations
 
-- Fast touch uses private developer services of iOS 27 through pymobiledevice3; Apple can change them. Without it,
-  touches go through the Agent Bridge (about 1.3 s each).
+- Fast touch uses private, undocumented developer services of iOS 27; Apple can change them. Without it, touches go
+  through the Agent Bridge (about 1.3 s each).
 - The Agent Bridge needs Xcode, Developer Mode and a Mac running `xcodebuild`. With a free account it must be rebuilt
   every 7 days.
 - The video is not encrypted. UDP video is signed so nobody else can inject frames, but anyone nearby who captures
@@ -337,7 +332,8 @@ Device Mirroring is free and open source. If it saves you time, please consider
 
 ## License
 
-GNU AGPL-3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). WebDriverAgent (BSD) and pymobiledevice3 (GPL-3.0) are not
-part of this repository; the install scripts download them, and they run as separate programs.
+GNU AGPL-3.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). WebDriverAgent (BSD) is not part of this repository; the
+install script downloads it, and it runs as a separate program. Fast touch's protocol code follows pymobiledevice3
+(GPL-3.0); see NOTICE.
 
 Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
