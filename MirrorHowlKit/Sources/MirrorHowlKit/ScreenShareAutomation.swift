@@ -26,8 +26,18 @@ public struct ScreenShareAutomation: Sendable {
     public var pollInterval: Duration = .milliseconds(300)
     public var settle: Duration = .milliseconds(700)
     /// The fast path, tried right after the picker opens: tap the sheet's Start where it was found before on this
-    /// model (the device app reports the sheet's frame). True when it tapped; the screen picture is then awaited.
-    public var quickStart: (@Sendable () async -> Bool)?
+    /// model, as soon as the device app reports the sheet. Returns the point it tapped, or nil when it could not.
+    public var quickStart: (@Sendable () async -> (x: Double, y: Double)?)?
+    /// After the fast path's tap the sheet is checked every `quickRetryInterval` for `quickRetryWindow`, and tapped
+    /// again while its Start button still shows (the tap met the sheet before it took touches). Never blindly: the
+    /// button turns into Stop Sharing at once, and a second tap there cancels sharing (seen on iPhone, iOS 27).
+    public var quickRetryInterval: Duration = .milliseconds(100)
+    public var quickRetryWindow: Duration = .milliseconds(1500)
+    /// How long after a tap the sheet is read, so the picture shows what the tap did.
+    public var quickTapSettle: Duration = .milliseconds(150)
+    /// The device is known to be unlocked (its user just tapped Start Sharing in the app): the lock check, a CoreDevice
+    /// round trip of about 170 ms on iPhone, is skipped so it does not hold the tap back.
+    public var knownUnlocked = false
     /// How long the fast path waits for the picture after its tap (the countdown plus the connection).
     public var quickWait: Duration = .seconds(5)
     /// Told where the slow path's tap started sharing, so the next start can use the fast path.
@@ -66,12 +76,13 @@ public struct ScreenShareAutomation: Sendable {
 
     public func start() async throws -> String {
         if await isStreaming() { return "The screen is already shared." }
-        if (try? await control.isLocked()) == true { throw HubError.locked }
+        if !knownUnlocked, (try? await control.isLocked()) == true { throw HubError.locked }
         let wasInFront = await appInFront()
         try await openPicker()
         let clock = ContinuousClock()
-        if let quickStart, await quickStart() {
-            // iOS counts down 3, 2, 1 after Start before the broadcast connects.
+        if let quickStart, let point = await quickStart() {
+            await confirmQuickTap(at: point)
+            // iOS counts down about 3 s after Start before the broadcast connects.
             let until = clock.now + quickWait
             while clock.now < until {
                 if await isStreaming() { return await finish(wasInFront: wasInFront) }
@@ -117,6 +128,29 @@ public struct ScreenShareAutomation: Sendable {
         }
         if let p = lastTapPoint { await onStartedByTap?(p.x, p.y) }
         return await finish(wasInFront: wasInFront)
+    }
+
+    /// Taps the fast path's point again while the sheet still shows its Start button, every `quickRetryInterval`
+    /// for `quickRetryWindow`. Returns the number of taps added. Stops when the sheet shows Stop Sharing (the tap
+    /// took) or the picture arrives.
+    @discardableResult
+    func confirmQuickTap(at point: (x: Double, y: Double)) async -> Int {
+        let clock = ContinuousClock()
+        let until = clock.now + quickRetryWindow
+        var lastTap = clock.now
+        var retaps = 0
+        while clock.now < until {
+            try? await Task.sleep(for: quickRetryInterval)
+            if await isStreaming() { break }
+            guard clock.now - lastTap >= quickTapSettle else { continue }
+            let items = (try? await readScreen()) ?? []
+            if Self.sheetButton(Self.stopLabels, in: items) != nil { break }
+            guard Self.sheetButton(Self.startLabels, in: items) != nil, clock.now < until, !(await isStreaming()) else { continue }
+            try? await control.tap(x: point.x, y: point.y)
+            lastTap = clock.now
+            retaps += 1
+        }
+        return retaps
     }
 
     /// Sharing runs: close the leftover panel and go back to the app that was in front.
