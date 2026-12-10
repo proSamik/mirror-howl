@@ -14,27 +14,27 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
     public var screenWidthPixels: Int
     public var screenHeightPixels: Int
     public var orientation: String
-    public var agentBridgeURL: String?
-    public var agentBridgeReady: Bool
+    /// Fast touch and the device's CoreDevice services are connected (input, apps, clipboard, rotation...).
+    public var controlReady: Bool
     /// iphone or ipad.
     public var family: String
     /// The screen stream as received on the Mac: codec (hevc or h264). Its size is screenWidthPixels x screenHeightPixels.
     public var streamCodec: String?
-    /// From the Agent Bridge (GET /wda/locked). False when unknown.
+    /// From SpringBoard's lock state. False when unknown.
     public var isLocked: Bool
     /// The Device Mirroring app on the device is open and connected (needed for files and the camera).
     public var iPadAppConnected: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, name, model, systemVersion, screenStreaming, cameraStreaming, screenWidthPoints, screenHeightPoints
-        case screenWidthPixels, screenHeightPixels, orientation, agentBridgeURL, agentBridgeReady, family
+        case screenWidthPixels, screenHeightPixels, orientation, controlReady, family
         case isLocked = "is_locked"
         case iPadAppConnected, streamCodec
     }
 
     public init(id: String, name: String, model: String, systemVersion: String, screenStreaming: Bool, cameraStreaming: Bool,
                 screenWidthPoints: Double, screenHeightPoints: Double, screenWidthPixels: Int, screenHeightPixels: Int,
-                orientation: String, agentBridgeURL: String?, agentBridgeReady: Bool, isLocked: Bool = false, iPadAppConnected: Bool = false, family: String = "ipad", streamCodec: String? = nil) {
+                orientation: String, controlReady: Bool, isLocked: Bool = false, iPadAppConnected: Bool = false, family: String = "ipad", streamCodec: String? = nil) {
         self.id = id
         self.name = name
         self.model = model
@@ -46,8 +46,7 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
         self.screenWidthPixels = screenWidthPixels
         self.screenHeightPixels = screenHeightPixels
         self.orientation = orientation
-        self.agentBridgeURL = agentBridgeURL
-        self.agentBridgeReady = agentBridgeReady
+        self.controlReady = controlReady
         self.isLocked = isLocked
         self.iPadAppConnected = iPadAppConnected
         self.family = family
@@ -58,10 +57,10 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
 /// A screenshot and where it came from.
 public struct Screenshot: Sendable, Equatable {
     public enum Source: Sendable, Equatable {
-        /// The live H.264 stream from the broadcast extension.
+        /// The live stream from the broadcast extension.
         case stream
-        /// WebDriverAgent's GET /screenshot, used when the stream is stale (it can pause while system UI is up).
-        case agentBridge(streamAgeSeconds: Double?)
+        /// CoreDevice's screen capture service, used when there is no stream or it is old.
+        case device(streamAgeSeconds: Double?)
     }
 
     public var png: Data
@@ -72,17 +71,9 @@ public struct Screenshot: Sendable, Equatable {
     public var sourceText: String {
         switch source {
         case .stream: return "Screenshot from the live stream."
-        case .agentBridge(let age?): return "Screenshot from the Agent Bridge (the live stream was \(String(format: "%.1f", age)) s old)."
-        case .agentBridge(nil): return "Screenshot from the Agent Bridge (no live stream)."
+        case .device(let age?): return "Screenshot from the device's screen capture (the live stream was \(String(format: "%.1f", age)) s old)."
+        case .device(nil): return "Screenshot from the device's screen capture (no live stream)."
         }
-    }
-
-    /// Whether a stream frame of this age should be replaced by an Agent Bridge screenshot.
-    /// `sinceSystemAction` is the time since the last system action (switcher, Control Center...), if any.
-    public static func streamIsStale(frameAge: Double, sinceSystemAction: Double?) -> Bool {
-        if frameAge > 1.0 { return true }
-        if let s = sinceSystemAction, s < 3, frameAge > s { return true } // no frame since the action yet
-        return false
     }
 }
 
@@ -97,20 +88,20 @@ public struct HubError: Error, LocalizedError, Sendable, Equatable {
     public static let noScreenFrame = HubError("The device is connected but no screen picture has arrived yet. Call start_screen_share (or tap Start Sharing on the device), then try again.")
     public static let noCameraFrame = HubError("No camera picture has arrived. Call start_camera first (or click Camera in the Mac app), then try again.")
     public static let locked = HubError("The device is locked. Unlock it with Face ID, Touch ID or the passcode; mirroring resumes on its own.")
-    public static let appNotConnected = HubError("The Device Mirroring app on the device is not open. Open it on the device (or start the Agent Bridge so the Mac can bring it forward), then try again.")
+    public static let appNotConnected = HubError("The Device Mirroring app on the device did not connect. Open it on the device, then try again.")
 }
 
 /// The Mac app's view of connected devices. The app implements it; tests use fakes.
 public protocol DeviceHub: Sendable {
     func listDevices() async -> [DeviceSummary]
-    /// PNG of the screen, upright, scaled down to `maxWidth` if given: the latest stream frame, or the Agent Bridge's
-    /// own screenshot when the stream is stale.
+    /// PNG of the screen, upright, scaled down to `maxWidth` if given: the latest stream frame, or a CoreDevice
+    /// screenshot when there is no stream or it is old.
     func screenshot(deviceId: String?, maxWidth: Int?) async throws -> Screenshot
     /// JPEG of the latest camera frame.
     func cameraFrame(deviceId: String?, maxWidth: Int?) async throws -> Data
-    /// The Agent Bridge client for the device. Throws if the device is unknown.
-    func agentBridge(deviceId: String?) async throws -> any AgentBridge
-    /// Starts the screen broadcast with no touch on the iPad (needs the Agent Bridge).
+    /// Control of the device (fast touch and its CoreDevice services). Throws if the device is unknown.
+    func control(deviceId: String?) async throws -> DeviceControl
+    /// Starts the screen broadcast with no touch on the device.
     func startScreenShare(deviceId: String?) async throws -> String
     /// Asks the broadcast extension to stop.
     func stopScreenShare(deviceId: String?) async throws -> String
@@ -148,15 +139,14 @@ public struct AgentToolbox: MCPToolProvider {
     }
 
     public static let instructions = """
-    You control an iPhone or iPad through Device Mirroring. The Mac receives the device's screen live and drives it through the Agent Bridge (WebDriverAgent).
+    You control an iPhone or iPad through Device Mirroring. The Mac receives the device's screen live and drives it through iOS 27's developer services (fast touch).
     Always look before and after you act: call screenshot before every action and again after it, and check that the screen changed the way you expected. Tool output is not proof that something happened; the screenshot is.
     Coordinates are device points (not pixels), origin at the top left of the screen as it is currently held. get_device_info gives the size in points.
-    Prefer get_ui_tree to find targets: it lists visible elements with their frame and centre in points. Tap the centre of the element you want. Use screenshot pixel positions only when the tree has nothing useful (games, canvases, video); convert with points = pixels * (width in points / screenshot width).
-    To press a button or cell by its text, use tap_element (label, optional type and index); it needs no coordinates.
+    get_ui_tree lists the text on the screen (read with text recognition) with frames and centres in points; tap_element taps a text by its words. Icons and pictures without text are not listed: tap those by position from a screenshot, converting with points = pixels * (width in points / screenshot width).
     If no screen picture is available, call start_screen_share: it starts sharing with no touch on the device. If the device is locked, ask the user to unlock it; never try to type a passcode.
     Camera privacy: call camera_frame (and start_camera) only when the user asked you to look at or use the camera. Never look through the camera on your own.
-    Use wait after launching apps or when content is loading. Type into a field only after tapping it, and check with a screenshot that the keyboard is up.
-    If a tool says the Agent Bridge is not reachable, tell the user to start it (scripts/install-agent-bridge.sh) and keep the device unlocked; screenshots still work without it.
+    Use wait after launching apps or when content is loading. Type into a field only after tapping it, and check with a screenshot that it has focus.
+    If a tool says fast touch isn't ready, tell the user to check Settings, Control in the Mac app (Developer Mode on, the device paired with this Mac); screenshots of the live stream still work.
     With more than one device connected, pass device_id from list_devices. get_device_info says whether it is an iPhone or an iPad.
     """
 
@@ -171,14 +161,14 @@ public struct AgentToolbox: MCPToolProvider {
             return ["type": "object", "properties": .object(props), "required": .array(r.map { .string($0) })]
         }
         return [
-            MCPTool(name: "list_devices", description: "List the iPhones and iPads connected to this Mac, with their id, screen size and whether the screen, camera and Agent Bridge are live.",
+            MCPTool(name: "list_devices", description: "List the iPhones and iPads connected to this Mac, with their id, screen size and whether the screen, camera and control are live.",
                     inputSchema: ["type": "object", "properties": [:], "required": []]),
-            MCPTool(name: "get_device_info", description: "Details of one device: family (iphone or ipad), model, system version, screen size in points and pixels, orientation, Agent Bridge address and status.", inputSchema: o([:])),
+            MCPTool(name: "get_device_info", description: "Details of one device: family (iphone or ipad), model, system version, screen size in points and pixels, orientation, lock state and whether control is ready.", inputSchema: o([:])),
             MCPTool(name: "screenshot", description: "PNG of the device screen as it is right now (latest mirrored frame, upright). Call it before and after every action.",
                     inputSchema: o(["max_width": n("Scale the image down to at most this many pixels wide. Default 1024.")])),
             MCPTool(name: "camera_frame", description: "JPEG of the latest frame from the device camera (only when the camera stream is on). Use it only when the user asked for the camera.",
                     inputSchema: o(["max_width": n("Scale the image down to at most this many pixels wide. Default 1024.")])),
-            MCPTool(name: "get_ui_tree", description: "Visible elements of the frontmost app (accessibility tree from the Agent Bridge): type, text, frame and centre in device points. Use the centres with tap.",
+            MCPTool(name: "get_ui_tree", description: "The text on the screen, read with text recognition from the newest screen picture: each line with its frame and centre in device points, top to bottom. Use the centres with tap. Icons and pictures without text are not listed.",
                     inputSchema: o(["max_elements": n("Limit the list. Default 400.")])),
             MCPTool(name: "tap", description: "Tap at a point (device points).", inputSchema: o(["x": n("x in points"), "y": n("y in points")], ["x", "y"])),
             MCPTool(name: "double_tap", description: "Double tap at a point (device points).", inputSchema: o(["x": n("x in points"), "y": n("y in points")], ["x", "y"])),
@@ -187,19 +177,19 @@ public struct AgentToolbox: MCPToolProvider {
             MCPTool(name: "swipe", description: "Drag a finger from one point to another (device points). Use it to scroll: to scroll down, swipe up.",
                     inputSchema: o(["from_x": n("start x"), "from_y": n("start y"), "to_x": n("end x"), "to_y": n("end y"),
                                     "duration_ms": n("How long the move takes. Default 300.")], ["from_x", "from_y", "to_x", "to_y"])),
-            MCPTool(name: "type_text", description: "Type text into the focused field (tap the field first). Use \\n for Return.",
+            MCPTool(name: "type_text", description: "Type text into the focused field (tap the field first) as hardware key presses. Use \\n for Return. US keyboard characters only; for other text use set_clipboard, then press_shortcut v with [command].",
                     inputSchema: o(["text": s("Text to type")], ["text"])),
             MCPTool(name: "press_button", description: "Press a hardware button: home, volumeUp or volumeDown.",
                     inputSchema: o(["button": ["type": "string", "enum": ["home", "volumeUp", "volumeDown"], "description": "Button name"]], ["button"])),
             MCPTool(name: "launch_app", description: "Open an app by bundle id (for example com.apple.Preferences for Settings, com.apple.mobilesafari for Safari) or bring it to the front.",
                     inputSchema: o(["bundle_id": s("Bundle identifier")], ["bundle_id"])),
-            MCPTool(name: "list_apps", description: "Apps that are running now (front or background), from the Agent Bridge. It cannot list every installed app.", inputSchema: o([:])),
-            MCPTool(name: "tap_element", description: "Tap an element by its text (label, name or value), without coordinates. Works for system alerts too. Optional element type (Button, Cell, StaticText...) and index when several match.",
-                    inputSchema: o(["label": s("Text of the element"), "type": s("Element type, e.g. Button"), "index": n("Which match to tap, from 0. Default 0.")], ["label"])),
+            MCPTool(name: "list_apps", description: "Apps installed on the device (name and bundle id), each marked running when it runs now.", inputSchema: o([:])),
+            MCPTool(name: "tap_element", description: "Tap a text on the screen by its words (read with text recognition), without coordinates. Works for system alerts too. When no text matches (an icon-only button, for example) nothing is tapped and the reply has a screenshot: tap by position instead.",
+                    inputSchema: o(["label": s("The text to tap"), "index": n("Which match to tap, from 0 (top to bottom). Default 0.")], ["label"])),
             MCPTool(name: "system_action", description: "System navigation without edge gestures: home (Home Screen), app_switcher, control_center, notification_center (best effort), spotlight (goes to the Home Screen, then opens Search), lock. Gestures adapt to the current orientation.",
                     inputSchema: o(["action": ["type": "string", "enum": .array(SystemAction.allCases.map { .string($0.rawValue) }), "description": "What to do"]], ["action"])),
             MCPTool(name: "get_orientation", description: "How the device is held: portrait, landscape_left, landscape_right or portrait_upside_down.", inputSchema: o([:])),
-            MCPTool(name: "set_orientation", description: "Rotate the device. The front app must support that orientation, and Rotation Lock must be off.",
+            MCPTool(name: "set_orientation", description: "Rotate the device (as if it were turned). The front app must support that orientation, and Rotation Lock must be off.",
                     inputSchema: o(["orientation": ["type": "string", "enum": .array(InterfaceOrientation.allCases.map { .string($0.toolName) }), "description": "Target orientation"]], ["orientation"])),
             MCPTool(name: "get_camera_capabilities", description: "What the device camera can do now (lenses, zoom, Cinematic blur, Center Stage, focus, exposure, light, resolution, frame rate, HDR, stabilization) and its current settings. Use only when the user asked about the camera.", inputSchema: o([:])),
             MCPTool(name: "set_camera", description: "Change the device camera. Pass only what to change. Unsupported options are skipped and listed. Use only when the user asked for it.",
@@ -219,17 +209,17 @@ public struct AgentToolbox: MCPToolProvider {
                         "temperature": n("White balance in Kelvin (manual)"), "tint": n("White balance tint (manual)"),
                         "color_space": s("sRGB, P3, HLG or appleLog (when the camera offers it)"),
                     ])),
-            MCPTool(name: "press_shortcut", description: "Best effort: press a hardware-keyboard shortcut on the device, e.g. key h with modifiers [command] for Home. Apps may ignore it; prefer system_action.",
-                    inputSchema: o(["key": s("A single key, e.g. h, space, or a name like return"),
+            MCPTool(name: "press_shortcut", description: "Press a hardware-keyboard shortcut on the device, e.g. key v with modifiers [command] to paste, h with [command] for Home. Apps may ignore some; prefer system_action for navigation.",
+                    inputSchema: o(["key": s("A single key, e.g. h, or a name: return, tab, space, escape, delete, up, down, left, right"),
                                     "modifiers": ["type": "array", "items": ["type": "string", "enum": ["command", "shift", "option", "control"]], "description": "Modifier keys"]], ["key"])),
-            MCPTool(name: "start_screen_share", description: "Start sharing the device screen with no touch on the device: opens the Device Mirroring app, taps its broadcast button and Start Sharing, waits for the picture, then returns to the app that was in front. Needs the Agent Bridge.", inputSchema: o([:])),
+            MCPTool(name: "start_screen_share", description: "Start sharing the device screen with no touch on the device: opens the Device Mirroring app and its broadcast sheet, taps Start Sharing, waits for the picture, then goes back to the previous app.", inputSchema: o([:])),
             MCPTool(name: "stop_screen_share", description: "Stop sharing the device screen.", inputSchema: o([:])),
             MCPTool(name: "start_camera", description: "Turn on the device camera stream (the Device Mirroring app must be open). Then use camera_frame.",
                     inputSchema: o(["position": ["type": "string", "enum": ["front", "back"], "description": "Which camera. Default front."]])),
             MCPTool(name: "stop_camera", description: "Turn off the device camera stream.", inputSchema: o([:])),
             MCPTool(name: "get_clipboard", description: "Plain text on the device's clipboard.", inputSchema: o([:])),
             MCPTool(name: "set_clipboard", description: "Put plain text on the device's clipboard.", inputSchema: o(["text": s("Text to copy")], ["text"])),
-            MCPTool(name: "send_file_to_ipad", description: "Send a file to the device's Device Mirroring app; it is saved in Files, On My iPhone or On My iPad, Device Mirroring, Received. Give a path the Mac app can read (inside ~/Downloads, because the app is sandboxed), or name plus content_base64 for small files. The app must be open; the Mac brings it forward with the Agent Bridge if it can. Max 2 GB.",
+            MCPTool(name: "send_file_to_ipad", description: "Send a file to the device's Device Mirroring app; it is saved in Files, On My iPhone or On My iPad, Device Mirroring, Received. Give a path the Mac app can read, or name plus content_base64 for small files. The Mac opens the app if it is not connected. Max 2 GB.",
                     inputSchema: o(["path": s("Path of the file on this Mac"), "name": s("File name when sending content_base64"),
                                     "content_base64": s("File bytes, base64. For small files (up to 20 MB).")])),
             MCPTool(name: "list_received_files", description: "Files the device sent to this Mac (saved in ~/Downloads/Device Mirroring), newest first.",
@@ -322,34 +312,43 @@ public struct AgentToolbox: MCPToolProvider {
                 break
             }
 
-            let bridge = try await hub.agentBridge(deviceId: deviceId)
+            let control = try await hub.control(deviceId: deviceId)
             switch name {
             case "get_ui_tree":
-                let (tree, converted) = try await UIActions.normalizedTree(bridge)
-                var text = UITreeTrimmer.render(tree, maxElements: a["max_elements"]?.intValue ?? 400)
-                if converted > 0 { text += "\nNote: \(converted) system UI elements were reported in portrait points and converted, so every frame above can be tapped." }
-                return .text(text)
+                let read = try await readScreen(deviceId: deviceId, control: control)
+                return .text(ScreenText.render(read.items, maxElements: a["max_elements"]?.intValue ?? 400))
             case "tap_element":
-                guard let label = a["label"]?.stringValue, !label.isEmpty else { throw HubError("Missing label.") }
+                guard let label = a["label"]?.stringValue, !label.trimmingCharacters(in: .whitespaces).isEmpty else { throw HubError("Missing label.") }
                 let index = max(0, a["index"]?.intValue ?? 0)
-                let message = try await UIActions.tapElement(label: label, type: a["type"]?.stringValue, index: index, bridge: bridge)
-                return await done(message, via: bridge)
+                let read = try await readScreen(deviceId: deviceId, control: control)
+                let matches = ScreenText.find(label, in: read.items)
+                guard index < matches.count else {
+                    // Icon-only buttons and missing labels: hand the agent the picture so it can tap by position.
+                    let size = await control.screenSize()
+                    let note = matches.isEmpty
+                        ? "Nothing tapped: no text on the screen matches \"\(label)\". Here is the screen; find the target and tap it by position (points = pixels * \(fmt(size.width)) / image width)."
+                        : "Nothing tapped: only \(matches.count) texts match \"\(label)\"; index \(index) is out of range. Here is the screen; tap by position (points = pixels * \(fmt(size.width)) / image width)."
+                    let png = await Task.detached { FrameImageEncoder.scaledPNG(read.png, maxWidth: 1024) }.value ?? read.png
+                    return ToolResult([.image(png, mimeType: "image/png"), .text(note)])
+                }
+                let e = matches[index]
+                try await control.tap(x: e.centerX, y: e.centerY)
+                return await done("Tapped \"\(e.text)\" at (\(fmt(e.centerX)), \(fmt(e.centerY))).", via: control)
             case "system_action":
                 guard let raw = a["action"]?.stringValue, let action = SystemAction(rawValue: raw) else {
                     throw HubError("action must be one of: \(SystemAction.allCases.map(\.rawValue).joined(separator: ", ")).")
                 }
                 let family = await hub.deviceFamily(deviceId: deviceId)
-                return await done(try await SystemGestures.perform(action, bridge: bridge, family: family, tuning: await hub.gestureTuning()), via: bridge)
+                return await done(try await SystemGestures.perform(action, control: control, family: family, tuning: await hub.gestureTuning()), via: control)
             case "get_orientation":
-                let o = try await bridge.orientation()
-                return .text(o?.toolName ?? "unknown")
+                return .text(try await control.orientation().toolName)
             case "set_orientation":
                 guard let raw = a["orientation"]?.stringValue, let o = InterfaceOrientation(toolName: raw) else {
                     throw HubError("orientation must be portrait, landscape_left, landscape_right or portrait_upside_down.")
                 }
-                let outcome = try await Rotation.rotate(to: o, bridge: bridge)
+                let outcome = try await control.rotate(to: o)
                 switch outcome {
-                case .rotated, .unchanged: return await done(outcome.message, via: bridge)
+                case .rotated, .unchanged: return await done(outcome.message, via: control)
                 default: return .error(outcome.message)
                 }
             case "press_shortcut":
@@ -359,49 +358,49 @@ public struct AgentToolbox: MCPToolProvider {
                     guard let raw = m.stringValue, let mod = KeyModifier(rawValue: raw) else { throw HubError("modifiers can be command, shift, option, control.") }
                     mods.append(mod)
                 }
-                try await bridge.pressShortcut(key: key, modifiers: mods)
-                return await done("Pressed \((mods.map(\.rawValue) + [key]).joined(separator: "+")).", via: bridge)
+                try await control.pressShortcut(key: key, modifiers: mods)
+                return await done("Pressed \((mods.map(\.rawValue) + [key]).joined(separator: "+")).", via: control)
             case "get_clipboard":
-                let text = try await bridge.getClipboard()
+                let text = try await control.clipboardText() ?? ""
                 return .text(text.isEmpty ? "The device clipboard has no text." : text)
             case "set_clipboard":
                 guard let text = a["text"]?.stringValue else { throw HubError("Missing text.") }
-                try await bridge.setClipboard(text)
+                try await control.setClipboardText(text)
                 return .text("Copied \(text.count) characters to the device clipboard.")
             case "tap":
                 let x = try num("x"), y = try num("y")
-                try await bridge.tap(x: x, y: y)
-                return await done("Tapped at (\(fmt(x)), \(fmt(y))).", via: bridge)
+                try await control.tap(x: x, y: y)
+                return await done("Tapped at (\(fmt(x)), \(fmt(y))).", via: control)
             case "double_tap":
                 let x = try num("x"), y = try num("y")
-                try await bridge.doubleTap(x: x, y: y)
-                return await done("Double tapped at (\(fmt(x)), \(fmt(y))).", via: bridge)
+                try await control.doubleTap(x: x, y: y)
+                return await done("Double tapped at (\(fmt(x)), \(fmt(y))).", via: control)
             case "long_press":
                 let x = try num("x"), y = try num("y")
                 let ms = min(max(a["duration_ms"]?.doubleValue ?? 1000, 100), 10_000)
-                try await bridge.longPress(x: x, y: y, seconds: ms / 1000)
-                return await done("Held at (\(fmt(x)), \(fmt(y))) for \(Int(ms)) ms.", via: bridge)
+                try await control.longPress(x: x, y: y, seconds: ms / 1000)
+                return await done("Held at (\(fmt(x)), \(fmt(y))) for \(Int(ms)) ms.", via: control)
             case "swipe":
                 let fx = try num("from_x"), fy = try num("from_y"), tx = try num("to_x"), ty = try num("to_y")
                 let ms = min(max(a["duration_ms"]?.doubleValue ?? 300, 50), 5_000)
-                try await bridge.swipe(fromX: fx, fromY: fy, toX: tx, toY: ty, seconds: ms / 1000)
-                return await done("Swiped from (\(fmt(fx)), \(fmt(fy))) to (\(fmt(tx)), \(fmt(ty))) in \(Int(ms)) ms.", via: bridge)
+                try await control.swipe(fromX: fx, fromY: fy, toX: tx, toY: ty, seconds: ms / 1000)
+                return await done("Swiped from (\(fmt(fx)), \(fmt(fy))) to (\(fmt(tx)), \(fmt(ty))) in \(Int(ms)) ms.", via: control)
             case "type_text":
                 guard let text = a["text"]?.stringValue, !text.isEmpty else { throw HubError("Missing text.") }
-                try await bridge.typeText(text)
-                return await done("Typed \(text.count) characters.", via: bridge)
+                try await control.typeText(text)
+                return await done("Typed \(text.count) characters.", via: control)
             case "press_button":
                 guard let raw = a["button"]?.stringValue, let button = DeviceButton(rawValue: raw) else {
                     throw HubError("button must be home, volumeUp or volumeDown.")
                 }
-                try await bridge.press(button)
-                return await done("Pressed \(button.rawValue).", via: bridge)
+                try await control.press(button)
+                return await done("Pressed \(button.rawValue).", via: control)
             case "launch_app":
                 guard let id = a["bundle_id"]?.stringValue, !id.isEmpty else { throw HubError("Missing bundle_id.") }
-                try await bridge.launchApp(bundleId: id)
-                return await done("Opened \(id).", via: bridge)
+                try await control.launchApp(bundleId: id)
+                return .text("Opened \(id). Take a screenshot to check the result.")
             case "list_apps":
-                return .text(try await bridge.activeApps().encodedString(pretty: true))
+                return .text(JSONValue.from(try await control.installedApps()).encodedString(pretty: true))
             default:
                 return .error("Unknown tool \(name).")
             }
@@ -443,10 +442,15 @@ public struct AgentToolbox: MCPToolProvider {
         return s
     }
 
-    private func done(_ message: String, via bridge: (any AgentBridge)? = nil) async -> ToolResult {
+    /// The newest screen picture at full size and the text on it.
+    private func readScreen(deviceId: String?, control: DeviceControl) async throws -> (png: Data, items: [ScreenTextItem]) {
+        let shot = try await hub.screenshot(deviceId: deviceId, maxWidth: nil)
+        return (shot.png, try await ScreenText.recognize(image: shot.png, screen: await control.screenSize()))
+    }
+
+    private func done(_ message: String, via control: DeviceControl) async -> ToolResult {
         if settleDelay > .zero { try? await Task.sleep(for: settleDelay) }
-        let via = bridge == nil ? "" : " (via \(await bridge!.inputPathName()))"
-        return .text(message + via + " Take a screenshot to check the result.")
+        return .text(message + " (via \(await control.inputPathName())) Take a screenshot to check the result.")
     }
 
     private func fmt(_ v: Double) -> String { v.rounded() == v ? String(Int(v)) : String(format: "%.1f", v) }
