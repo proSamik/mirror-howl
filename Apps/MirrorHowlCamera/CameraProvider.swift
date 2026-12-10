@@ -5,15 +5,15 @@ import Foundation
 import IOKit.audio
 import os
 import VideoToolbox
-import MirrorKit
+import MirrorHowlKit
 
-let cameraLog = Logger(subsystem: "DeviceMirroring.Camera", category: "extension")
+let cameraLog = Logger(subsystem: "MirrorHowl.Camera", category: "extension")
 
-/// "Device Mirroring Camera": a virtual webcam for every Mac app.
+/// "Mirror Howl Camera": a virtual webcam for every Mac app.
 ///
 /// Two streams, as in Apple's WWDC22 "Create camera extensions with Core Media IO":
 /// - a source stream that apps (FaceTime, Zoom, OBS, browsers) read;
-/// - a sink stream that the Device Mirroring Mac app writes the iPhone or iPad camera frames into.
+/// - a sink stream that the Mirror Howl Mac app writes the iPhone or iPad camera frames into.
 /// Frames are sent at 30 fps. When no fresh frame came in (0.5 s), a dark placeholder is sent instead, never a frozen
 /// or garbage picture. While any app reads the camera, the device property "dmus" is "1", so the Mac app can turn the
 /// device camera on (and off again 10 s after the last app stops).
@@ -22,7 +22,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource, @unchecked 
     private var sourceStream: CameraStreamSource!
     private var sinkStream: CameraStreamSink!
 
-    private let queue = DispatchQueue(label: "devicemirroring.camera.frames", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "mirrorhowl.camera.frames", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private var sinkTimer: DispatchSourceTimer?
     private let lock = NSLock()
@@ -88,7 +88,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource, @unchecked 
     func deviceProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionDeviceProperties {
         let p = CMIOExtensionDeviceProperties(dictionary: [:])
         if properties.contains(.deviceTransportType) { p.transportType = kIOAudioDeviceTransportTypeVirtual }
-        if properties.contains(.deviceModel) { p.model = "Device Mirroring" }
+        if properties.contains(.deviceModel) { p.model = "Mirror Howl" }
         if properties.contains(Self.inUse) {
             let used = lock.withLock { sourceClients > 0 }
             p.setPropertyState(CMIOExtensionPropertyState<AnyObject>(value: (used ? "1" : "0") as NSString), forProperty: Self.inUse)
@@ -280,7 +280,7 @@ final class CameraStreamSink: NSObject, CMIOExtensionStreamSource, @unchecked Se
     func startStream() throws {
         guard let client else {
             cameraLog.error("input stream: start without a client")
-            throw NSError(domain: "DeviceMirroring.Camera", code: 1)
+            throw NSError(domain: "MirrorHowl.Camera", code: 1)
         }
         owner.startSink(client: client)
     }
@@ -312,7 +312,7 @@ final class CameraProviderSource: NSObject, CMIOExtensionProviderSource, @unchec
 
     func providerProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionProviderProperties {
         let p = CMIOExtensionProviderProperties(dictionary: [:])
-        if properties.contains(.providerManufacturer) { p.manufacturer = "Device Mirroring" }
+        if properties.contains(.providerManufacturer) { p.manufacturer = "Mirror Howl" }
         return p
     }
 
