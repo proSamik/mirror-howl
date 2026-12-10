@@ -68,9 +68,19 @@ class MacFinder(context: Context) {
         discovery = null
     }
 
-    /** Looks the Mac up again (its address may have changed). Resolves still waiting from before are dropped. */
+    /** Called (on a binder thread) each time a Mac's address is resolved. */
+    @Volatile var onResolved: ((DiscoveredMac) -> Unit)? = null
+    private var lastRefresh = 0L
+
+    /**
+     * Looks the Mac up again (its address may have changed). Resolves still waiting from before are dropped. At most
+     * every 10 s: restarting discovery again at once (two failures in a row) can leave Android's NSD with none running.
+     */
     @Synchronized
     fun refresh() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastRefresh < 10_000) return
+        lastRefresh = now
         stop()
         toResolve.clear()
         resolving = false
@@ -113,6 +123,7 @@ class MacFinder(context: Context) {
                 if (host != null) {
                     val address = InetSocketAddress(host, resolved.port)
                     _macs.update { list -> list.map { if (it.name == resolved.serviceName) it.copy(address = address, id = id) else it } }
+                    onResolved?.invoke(DiscoveredMac(resolved.serviceName, address, id))
                 }
                 finished(ticket)
             }
