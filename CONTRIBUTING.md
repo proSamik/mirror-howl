@@ -11,15 +11,14 @@ Thanks for helping. Bug reports, fixes and new ideas are all welcome.
 
 | Path | What it is |
 |------|------------|
-| `MirrorKit/` | Swift package shared by all targets: wire protocol, pairing, files, coordinate mapping, device frames, gestures, MCP JSON-RPC, WebDriverAgent client, Mac camera logic. Has unit tests (Swift Testing). |
+| `MirrorKit/` | Swift package shared by all targets: wire protocol, pairing, files, coordinate mapping, device frames, gestures, MCP JSON-RPC, WebDriverAgent client, Mac camera logic, the CoreDevice protocol for fast touch (RemoteXPC, Indigo HID). Has unit tests (Swift Testing). |
 | `Apps/MirrorPad/` | iPhone and iPad app: pairing, broadcast button, camera, files. |
 | `Apps/MirrorPadBroadcast/` | ReplayKit broadcast upload extension: screen to H.264 to the Mac. |
 | `Apps/PadShared/` | Code used by both the device app and the extension (connection, encoder, settings). |
 | `Apps/MirrorMac/` | Mac app: receiver, decoder, device windows, MCP server host, Mac camera feeder, settings. |
 | `Apps/MirrorCamera/` | Core Media IO camera extension ("Device Mirroring Camera"), embedded in the Mac app. |
-| `helper/` | `devicemirroring-hid.py`, the fast-touch helper (CoreDevice HID through pymobiledevice3), started by the Mac app per device. |
 | `mcp/` | Zero-dependency Node stdio proxy for the MCP server, and its test. |
-| `scripts/` | Installers: the Agent Bridge (WebDriverAgent) and the fast-touch helper. |
+| `scripts/` | Installer for the Agent Bridge (WebDriverAgent). |
 | `docs/` | Protocol and MCP tool reference. |
 | `project.yml` | xcodegen spec. The `.xcodeproj` is generated and not committed. |
 
