@@ -44,9 +44,31 @@ final class PadModel {
     /// The one message at the top of the screen (plain words, one at a time). Clears itself when the problem is fixed.
     var banner: FriendlyError.Message?
 
+    /// Opens the system's sharing sheet with Device Mirroring chosen; iOS always asks there.
+    func startSharing() { BroadcastPicker.open() }
+
+    /// Asks the broadcast extension to end the broadcast, with no system sheet.
+    func stopSharing() {
+        BroadcastSignal.post(BroadcastSignal.stop)
+        // An extension that was killed cannot answer: then the remembered state is stale.
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if self.settings.isBroadcasting, self.isSharing { self.settings.isBroadcasting = false; self.isSharing = false }
+        }
+    }
+
+    /// Not in the background, as last told to the Mac.
+    @ObservationIgnored private var inFront = false
+
     /// The app went to the background or came back. The broadcast extension is a separate process and keeps sharing the
-    /// screen either way; only the camera depends on the app (iPhone pauses it in the background).
-    func scenePhaseChanged(active: Bool) {
+    /// screen either way; only the camera depends on the app (iPhone pauses it in the background). The Mac is told
+    /// whether the app is in front, so it knows whether to go back to another app after it brought this one forward.
+    func scenePhaseChanged(active: Bool, inFront: Bool) {
+        if active { isSharing = settings.isBroadcasting } // no notifications arrive while suspended
+        if inFront != self.inFront {
+            self.inFront = inFront
+            control?.send(.json(.appState, AppState(inFront: inFront)))
+        }
         guard cameraOn else { return }
         if active {
             clearBanner([.cameraPaused])
@@ -79,10 +101,12 @@ final class PadModel {
     @ObservationIgnored private let fileAcks = PendingReplies<FileAck>()
     @ObservationIgnored private var receivingName = ""
 
-    var wifiAddress: String? { NetworkAddresses.localIPv4().first }
     /// "iPhone" or "iPad", for wording.
     var deviceWord: String { UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad" }
 
+    /// The broadcast extension is sharing the screen (it says so through the App Group).
+    var isSharing = false
+    @ObservationIgnored private var sharingObserver: BroadcastSignal.Observer?
     @ObservationIgnored private var browser: NWBrowser?
     @ObservationIgnored private var control: MirrorClient?
     @ObservationIgnored private let camera = CameraStreamer()
@@ -104,6 +128,10 @@ final class PadModel {
     }
 
     func start() {
+        isSharing = settings.isBroadcasting
+        sharingObserver = BroadcastSignal.observe(BroadcastSignal.changed) { [weak self] in
+            Task { @MainActor in guard let self else { return }; self.isSharing = self.settings.isBroadcasting }
+        }
         saveDeviceDetails()
         startBrowsing()
         loadReceived()
@@ -116,7 +144,10 @@ final class PadModel {
         if let screen {
             let scale = screen.nativeScale
             settings.screenScale = scale
-            settings.screenPoints = CGSize(width: screen.nativeBounds.width / scale, height: screen.nativeBounds.height / scale)
+            // UIKit's own point size, upright (bounds follow the interface; nativeBounds / nativeScale is off by a
+            // fraction of a point with Display Zoom's More Space).
+            let b = screen.bounds.size
+            settings.screenPoints = CGSize(width: min(b.width, b.height), height: max(b.width, b.height))
             // Private key, read only for drawing the Mac window's shape (open-source, self-installed build).
             settings.displayCornerRadius = (screen.value(forKey: "_displayCornerRadius") as? NSNumber)?.doubleValue
         }
@@ -289,6 +320,10 @@ final class PadModel {
                 }
                 if frame.type == .cameraCommand, let cmd = try? frame.decodeJSON(CameraCommand.self) {
                     Task { @MainActor in await self.applyCameraCommand(cmd) }
+                    return
+                }
+                if frame.type == .openBroadcastPicker {
+                    Task { @MainActor in BroadcastPicker.open() }
                 }
             }
         }
@@ -310,6 +345,9 @@ final class PadModel {
             connectionStatus = "Connected to \(macName ?? "Mac")"
             setKeepAwake(true)
             sendDeviceInfo()
+            // The scene phase is only reported on changes; read it now for this connection.
+            inFront = UIApplication.shared.applicationState != .background
+            client.send(.json(.appState, AppState(inFront: inFront)))
             if cameraOn { Task { await startCamera() } }
         case .connecting:
             connectionStatus = "Connecting to \(macName ?? "Mac")"
