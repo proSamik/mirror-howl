@@ -76,8 +76,22 @@ final class CameraExtensionInstaller: NSObject, OSSystemExtensionRequestDelegate
         onStatus?(.failed("The camera extension could not be changed. Try again, or check System Settings, Login Items & Extensions."))
     }
 
+    private var triedUpdate = false
+
+    /// The build of the extension inside this app.
+    static var bundledVersion: String? {
+        let url = Bundle.main.bundleURL.appending(path: "Contents/Library/SystemExtensions/\(extensionID).systemextension")
+        return Bundle(url: url)?.infoDictionary?["CFBundleVersion"] as? String
+    }
+
     func request(_ request: OSSystemExtensionRequest, foundProperties properties: [OSSystemExtensionProperties]) {
-        if properties.contains(where: { $0.isEnabled }) { onStatus?(.active) }
+        if let enabled = properties.first(where: { $0.isEnabled }), let bundled = Self.bundledVersion,
+           enabled.bundleVersion != bundled, Self.isInApplicationsFolder, !triedUpdate {
+            triedUpdate = true // once per launch, never in a loop
+            // This app carries a different build: replace the installed one (no approval needed for an update).
+            cameraLog.info("updating the camera extension from build \(enabled.bundleVersion, privacy: .public) to \(bundled, privacy: .public)")
+            install()
+        } else if properties.contains(where: { $0.isEnabled }) { onStatus?(.active) }
         else if properties.contains(where: { $0.isAwaitingUserApproval }) { onStatus?(.waitingForApproval) }
         else { onStatus?(Self.isInApplicationsFolder ? .notInstalled : .needsApplicationsFolder) }
     }
@@ -122,11 +136,17 @@ final class CameraSinkWriter: @unchecked Sendable {
 
     var isRunning: Bool { lock.withLock { running } }
 
-    /// The camera device, found by name.
+    /// The camera device, found by name. Its id changes whenever the extension restarts (an update, a crash, a
+    /// reinstall), so a remembered id is used only while it is still in the device list; otherwise the writer
+    /// forgets its stream and starts again on the new device.
     private func findDevice() -> CMIOObjectID? {
-        if let id = lock.withLock({ deviceID }) { return id }
-        for id in Self.objects(CMIOObjectID(kCMIOObjectSystemObject), selector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices))
-        where Self.string(id, selector: CMIOObjectPropertySelector(kCMIOObjectPropertyName)) == VirtualCamera.deviceName {
+        let devices = Self.objects(CMIOObjectID(kCMIOObjectSystemObject), selector: CMIOObjectPropertySelector(kCMIOHardwarePropertyDevices))
+        if let id = lock.withLock({ deviceID }) {
+            if devices.contains(id) { return id }
+            cameraLog.info("Device Mirroring Camera restarted: finding it again")
+            lock.withLock { deviceID = nil; sinkStreamID = nil; queue = nil; running = false }
+        }
+        for id in devices where Self.string(id, selector: CMIOObjectPropertySelector(kCMIOObjectPropertyName)) == VirtualCamera.deviceName {
             lock.withLock { deviceID = id }
             return id
         }
@@ -142,8 +162,8 @@ final class CameraSinkWriter: @unchecked Sendable {
     }
 
     func start() -> Bool {
+        guard let device = findDevice() else { return false } // also drops a stream on a device that is gone
         if isRunning { return true }
-        guard let device = findDevice() else { return false }
         let streams = Self.objects(device, selector: CMIOObjectPropertySelector(kCMIODevicePropertyStreams))
         guard let sink = streams.first(where: { Self.string($0, selector: CMIOObjectPropertySelector(kCMIOObjectPropertyName)) == VirtualCamera.sinkStreamName })
                 ?? streams.last else { return false }
