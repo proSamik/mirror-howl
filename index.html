@@ -126,7 +126,7 @@
           <figcaption>Mac: the device list.</figcaption>
         </figure>
         <figure>
-          <div class="frame"><img src="assets/mac-pair.png" width="1080" height="1056" loading="lazy" alt="Pair New Device on the Mac: steps, a QR code and the 6-digit code"></div>
+          <div class="frame"><img src="assets/mac-pair.png" width="1080" height="1056" loading="lazy" alt="Pair New Device on the Mac with demo data: steps, a QR code and the 6-digit code for a Mac named Studio Mac"></div>
           <figcaption>Mac: Pair New Device.</figcaption>
         </figure>
         <figure>
@@ -158,7 +158,7 @@
           <figcaption>Settings: Control.</figcaption>
         </figure>
         <figure>
-          <div class="frame"><img src="assets/mac-settings-camera.png" width="1040" height="1056" loading="lazy" alt="Mac Settings, Mac Camera: the webcam settings for Mirror Howl Camera"></div>
+          <div class="frame"><img src="assets/mac-settings-camera.png" width="520" height="528" loading="lazy" alt="Mac Settings, Mac Camera: use the iPhone or iPad as a Mac camera, the camera extension's state and the device it shows"></div>
           <figcaption>Settings: Mac Camera.</figcaption>
         </figure>
         <figure>
@@ -174,7 +174,7 @@
           <figcaption>Android: camera and files.</figcaption>
         </figure>
       </div>
-      <p class="fineprint">Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16, a realme Android phone and a MacBook Air, in light mode. The Mac's name is blurred.</p>
+      <p class="fineprint">Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16, a realme Android phone and a MacBook Air, in light mode where the device allows it. The Mac's name is blurred in the iPhone app, and the pairing window shows demo data (Studio Mac).</p>
     </div>
   </section>
 
@@ -185,7 +185,7 @@
 
       <figure class="diagram">
         <a href="assets/architecture.png"><img src="assets/architecture.png" width="4488" height="2388" loading="lazy" alt="Architecture diagram. On the iPhone or iPad: the Mirror Howl app, the broadcast extension, the share extension and the CoreDevice services of iOS 27. On the Android phone or tablet: Mirror Howl for Android with MediaProjection screen, accessibility service control, CameraX camera and files, using the same protocol over the Wi-Fi router. On the Mac: the connection server, the UDP video receiver, hardware decode, the device list with one window per device, the input router, fast touch and the CoreDevice client, screen reading with Vision, the MCP server and the camera extension. Other apps on the Mac: FaceTime, Zoom, OBS and browsers use the camera; AI agents use the MCP server."></a>
-        <figcaption>The parts on the iPhone or iPad, on Android, on the Mac, and the other Mac apps that use them.</figcaption>
+        <figcaption>The parts on the iPhone or iPad, on Android, on the Mac, and the other Mac apps that use them. Source: <a href="https://github.com/proSamik/mirror-howl/blob/main/docs/images/architecture.excalidraw">architecture.excalidraw</a>, edit it in <a href="https://github.dev/proSamik/mirror-howl/blob/main/docs/images/architecture.excalidraw">VS Code online</a>.</figcaption>
       </figure>
 
       <ol class="steps">
@@ -209,29 +209,32 @@
           <tbody>
             <tr><th scope="row">iPad Pro 11-inch (M4)</th><td class="num good">18 ms</td><td class="num good">24 ms</td><td class="num">24 ms</td><td class="num">98 ms</td></tr>
             <tr><th scope="row">iPhone 16</th><td class="num good">21 ms</td><td class="num good">29 ms</td><td class="num">34 ms</td><td class="num">110 ms</td></tr>
+            <tr><th scope="row">realme narzo N53 (Android 15)</th><td class="num">no AWDL</td><td class="num">no AWDL</td><td class="num">16 ms</td><td class="num">60 ms</td></tr>
           </tbody>
         </table>
       </div>
       <p class="fineprint">Lower is better. p50 is the typical frame, p95 is the worst 5% of frames.</p>
       <p>Through the router the typical delay is about 1.5 times higher and the worst frames are about 4 times later. That shows up as stutter while scrolling. The router is still used as a fallback when the direct link is not ready within 3 seconds.</p>
+      <p>Android has no AWDL, so an Android phone or tablet always streams through the Wi-Fi router. The realme narzo N53 measured about 16 ms typical and about 60 ms worst 5% over UDP. USB is only used to install the Android app, never for video.</p>
 
       <figure class="diagram">
-        <a href="assets/network-paths.png"><img src="assets/network-paths.png" width="3128" height="1828" loading="lazy" alt="Diagram comparing the two network paths for an iPhone or iPad: one hop to the Mac over peer-to-peer Wi-Fi (iPad 18 ms typical, 24 ms worst 5%; iPhone 21 ms and 29 ms), or two hops through the Wi-Fi router with its queue (iPad 24 ms and 98 ms; iPhone 34 ms and 110 ms)"></a>
-        <figcaption>One direct hop, or two hops through the router.</figcaption>
+        <a href="assets/network-paths.png"><img src="assets/network-paths.png" width="3128" height="2688" loading="lazy" alt="Three ways a screen frame reaches the Mac. Direct (default): an iPhone or iPad sends straight to the Mac over peer-to-peer Wi-Fi (AWDL), 18 ms typical and 24 ms worst 5% on iPad, 21 and 29 ms on iPhone. Router: the same devices through the Wi-Fi router, 24 and 98 ms on iPad, 34 and 110 ms on iPhone. Android: always through the router because Android has no AWDL; a realme narzo N53 on Android 15 measured about 16 ms typical and about 60 ms worst 5%. USB only installs the Android app and never carries video."></a>
+        <figcaption>One direct hop, two hops through the router, and Android through the router. Source: <a href="https://github.com/proSamik/mirror-howl/blob/main/docs/images/network-paths.excalidraw">network-paths.excalidraw</a>, edit it in <a href="https://github.dev/proSamik/mirror-howl/blob/main/docs/images/network-paths.excalidraw">VS Code online</a>.</figcaption>
       </figure>
 
       <h3>The video path</h3>
       <p>Each frame goes from ReplayKit to the hardware encoder, is split into signed datagrams and crosses the direct link. The Mac checks each signature, decodes in hardware and shows the newest frame. Lost data gets a fresh keyframe, and the bit rate follows the loss the Mac reports every second.</p>
+      <p>On Android, MediaProjection mirrors the screen into an OpenGL renderer that draws the last frame again 4 times a second while the screen is still, and MediaCodec encodes it in HEVC or H.264. The same signed UDP datagrams go through the Wi-Fi router to the same Mac receiver, with the same keyframe requests and bit rate feedback.</p>
       <figure class="diagram">
-        <a href="assets/video-path.png"><img src="assets/video-path.png" width="4128" height="1528" loading="lazy" alt="Video path diagram: ReplayKit screen frame, hardware encoder, datagrams signed with HMAC-SHA256, UDP over AWDL, the Mac's receiver, hardware decode with VideoToolbox, newest frame shown. Keyframe requests and bit rate changes go back over the TCP control connection. Fallbacks: TCP when UDP is not ready, the router when the direct link is not up in 3 seconds."></a>
-        <figcaption>From the device screen to the Mac window.</figcaption>
+        <a href="assets/video-path.png"><img src="assets/video-path.png" width="4848" height="1888" loading="lazy" alt="The video path for both device types. iPhone or iPad: ReplayKit screen frame, hardware HEVC encoder (H.264 fallback), datagrams each signed with HMAC-SHA256, sent over UDP on AWDL. Android: MediaProjection mirrors the screen into a VirtualDisplay, an OpenGL renderer redraws the last frame 4 times a second on a still screen, MediaCodec encodes HEVC or H.264, and the same signed datagrams go over UDP through the Wi-Fi router. Both arrive at the same Mac UDP receiver, which checks signatures, decodes in hardware with VideoToolbox and shows the newest frame. One shared feedback loop over the TCP control connection asks either encoder for a keyframe after lost data and adjusts its bit rate."></a>
+        <figcaption>From the device screen to the Mac window, for iPhone or iPad and for Android. Source: <a href="https://github.com/proSamik/mirror-howl/blob/main/docs/images/video-path.excalidraw">video-path.excalidraw</a>, edit it in <a href="https://github.dev/proSamik/mirror-howl/blob/main/docs/images/video-path.excalidraw">VS Code online</a>.</figcaption>
       </figure>
 
       <h3>The control path</h3>
       <p>Clicks and keys in a window, and the tools an agent calls, go to one input router per device. Touches, buttons and typing go through fast touch. Apps, screenshots, the clipboard, the lock state and rotation use other CoreDevice services on the same tunnel. Agents read the screen with text recognition on the newest picture. To start sharing, the device app opens the iOS sharing sheet and the Mac taps its Start Sharing with fast touch. On Android, control goes over the app's own connection to its accessibility service.</p>
       <figure class="diagram">
         <a href="assets/control-path.png"><img src="assets/control-path.png" width="3688" height="2288" loading="lazy" alt="Control path diagram: you in a device window and AI agents through the MCP server send input to the input router. For iPhone and iPad it goes through fast touch and the CoreDevice client over the CoreDevice tunnel. Start Sharing finds the button on the system sharing sheet with Vision text search and taps it with fast touch. For Android, control messages 0x60 to 0x67 go over the app's own TCP connection to its accessibility service."></a>
-        <figcaption>How your clicks and an agent's tool calls reach the device.</figcaption>
+        <figcaption>How your clicks and an agent's tool calls reach the device. Source: <a href="https://github.com/proSamik/mirror-howl/blob/main/docs/images/control-path.excalidraw">control-path.excalidraw</a>, edit it in <a href="https://github.dev/proSamik/mirror-howl/blob/main/docs/images/control-path.excalidraw">VS Code online</a>.</figcaption>
       </figure>
     </div>
   </section>
@@ -310,7 +313,7 @@ open MirrorHowl.xcodeproj</code></pre></div>
         <li>Everything stays on your local network. There is no cloud service, no account and no analytics.</li>
         <li>The screen and camera go straight from the device to your Mac, not through your router, unless you pick Router or the direct link is not available.</li>
         <li>Only paired devices are accepted. You approve each pairing on the Mac or the device (QR code, a matching number on both, or a one-time 6-digit code), and the device gets a long random token.</li>
-        <li>The Mac window locks at launch and after 15 minutes idle. Unlock it with Touch ID or your Mac login.</li>
+        <li>Optional app lock: turn on Settings, Devices, Require Touch ID to open, and the mirror window locks at launch and after idle time until Touch ID or your Mac login. It is off by default.</li>
         <li>The MCP server only listens on <code>127.0.0.1</code>, and agents need the token.</li>
         <li>The video is signed but not encrypted. Someone nearby who captures the Wi-Fi traffic could see it. Use it where you trust the people around you.</li>
         <li>Control of iPhone and iPad uses private developer services of iOS 27. Apple can change them. Without them the Mac still mirrors the screen but cannot control it.</li>
