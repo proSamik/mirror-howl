@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import MirrorKit
+import MirrorHowlKit
 
 /// Settings (⌘,): everything that is not the iPad screen.
 struct SettingsView: View {
@@ -28,7 +28,7 @@ struct IPadsSettings: View {
                     HStack {
                         Image(systemName: model.device(paired.deviceId)?.family.symbol ?? "ipad.and.iphone").foregroundStyle(.secondary)
                         VStack(alignment: .leading) {
-                            Text(paired.name)
+                            Text(model.displayName(paired.deviceId))
                             Text(model.device(paired.deviceId).map { $0.isConnected ? "Connected: \($0.connectionLabel)" : "Not connected" } ?? "Not connected")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -37,6 +37,13 @@ struct IPadsSettings: View {
                     }
                 }
                 OpenPairingButton()
+            }
+            Section {
+                Picker("Appearance", selection: $model.appearance) {
+                    ForEach(AppAppearance.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+            } footer: {
+                Text("System follows the Mac. The device frame and its toolbar stay black.")
             }
             Section {
                 Picker("Connection", selection: $model.connectionMode) {
@@ -101,7 +108,7 @@ struct AgentSettings: View {
             } header: {
                 Text("Clients that only speak stdio")
             } footer: {
-                Text("Uses mcp/device-mirroring-mcp.mjs from the repository (Node 18 or later). The server only listens on this Mac.")
+                Text("Uses mcp/mirror-howl-mcp.mjs from the repository (Node 18 or later). The server only listens on this Mac.")
             }
         }
         .formStyle(.grouped)
@@ -110,6 +117,8 @@ struct AgentSettings: View {
 
 struct FilesSettings: View {
     @Environment(MacModel.self) private var model
+    /// The file waiting for "Move to Trash" to be confirmed.
+    @State private var trashing: ReceivedFileInfo?
 
     var body: some View {
         Form {
@@ -123,19 +132,50 @@ struct FilesSettings: View {
             } footer: {
                 Text("Files and photos sent from your iPhone or iPad, and screenshots you save, go here. To send files to a device, drop them on its mirrored screen.")
             }
-            Section("Recent") {
+            Section {
                 if model.received.isEmpty { Text("Nothing yet").foregroundStyle(.secondary) }
                 ForEach(model.received.prefix(12)) { file in
                     HStack {
                         Text(file.name).lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file.path)]) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file.path)]) }
                             .buttonStyle(.borderless)
+                        Menu {
+                            recentActions(file)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("More")
                     }
+                    .contextMenu { recentActions(file) }
+                }
+            } header: {
+                HStack {
+                    Text("Recent")
+                    Spacer()
+                    Button("Clear") { model.removeFromRecent(model.received) }
+                        .buttonStyle(.borderless)
+                        .disabled(model.received.isEmpty)
+                        .help("Clears the list. The files stay in the folder.")
                 }
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog("Move \(trashing?.name ?? "this file") to the Trash?", isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }),
+                            titleVisibility: .visible) {
+            Button("Move to Trash", role: .destructive) { if let file = trashing { model.trash(file) }; trashing = nil }
+        }
+    }
+
+    @ViewBuilder private func recentActions(_ file: ReceivedFileInfo) -> some View {
+        Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: file.path)) }
+        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file.path)]) }
+        Divider()
+        Button("Remove from List") { model.removeFromRecent([file]) }
+        Button("Move to Trash…", role: .destructive) { trashing = file }
     }
 }
 
@@ -160,9 +200,9 @@ struct MacCameraSettings: View {
                         .disabled(cam.status == .notInstalled || cam.status == .needsApplicationsFolder)
                 }
             } header: {
-                Text("Device Mirroring Camera")
+                Text("Mirror Howl Camera")
             } footer: {
-                Text("Shows your iPhone or iPad camera as a webcam named Device Mirroring Camera in FaceTime, Zoom, OBS, browsers and other apps. When an app starts using it, the device camera turns on (front camera); it turns off 10 seconds after the last app stops. The app must be in the Applications folder to install the extension. After installing, approve it in System Settings, General, Login Items & Extensions, Camera Extensions.")
+                Text("Shows your iPhone or iPad camera as a webcam named Mirror Howl Camera in FaceTime, Zoom, OBS, browsers and other apps. When an app starts using it, the device camera turns on (front camera); it turns off 10 seconds after the last app stops. The app must be in the Applications folder to install the extension. After installing, approve it in System Settings, General, Login Items & Extensions, Camera Extensions.")
             }
         }
         .formStyle(.grouped)
@@ -178,6 +218,19 @@ struct ControlSettings: View {
             Section {
                 if model.connectedDevices.isEmpty { Text("No device connected").foregroundStyle(.secondary) }
                 ForEach(model.connectedDevices) { d in
+                    if !d.family.isApple {
+                        // No CoreDevice on Android: its accessibility service is the control, no fast touch or retry.
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Image(systemName: d.family.symbol)
+                                Text(d.name).bold()
+                                Spacer()
+                                Text(d.fastTouchReady ? "Accessibility" : "Off on the phone")
+                                    .foregroundStyle(d.fastTouchReady ? .green : .orange)
+                            }
+                            Text(d.fastTouchStatus).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Image(systemName: d.family.symbol)
@@ -190,6 +243,7 @@ struct ControlSettings: View {
                         if let udid = d.hardwareUDID { Text("UDID \(udid)").font(.caption2).foregroundStyle(.tertiary).textSelection(.enabled) }
                         Button("Retry Fast Touch") { d.startFastTouch(force: true) }
                             .controlSize(.small)
+                    }
                     }
                 }
             } header: { Text("Devices") } footer: {
