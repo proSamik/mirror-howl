@@ -63,6 +63,7 @@ public enum DeviceFrame {
         switch family {
         case .ipad: return max(6, shortSide * 0.0186)
         case .iphone: return max(8, shortSide * 0.14)
+        case .android: return max(8, shortSide * 0.08) // phones vary; a gentle rounding
         }
     }
 
