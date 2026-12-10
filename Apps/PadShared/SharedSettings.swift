@@ -106,6 +106,12 @@ struct SharedSettings: @unchecked Sendable {
 
     var isPaired: Bool { token != nil && macServiceName != nil }
 
+    /// The broadcast extension is sharing the screen. Written by the extension, read by the app.
+    var isBroadcasting: Bool {
+        get { defaults.bool(forKey: "broadcasting") }
+        nonmutating set { defaults.set(newValue, forKey: "broadcasting") }
+    }
+
     func forgetMac() {
         for key in ["token", "macServiceName", "macName", "macHost", "macPort"] { defaults.removeObject(forKey: key) }
     }
@@ -129,7 +135,35 @@ struct SharedSettings: @unchecked Sendable {
         return DeviceInfo(deviceId: deviceId, name: deviceName, model: deviceModel, systemName: systemName, systemVersion: systemVersion,
                           screenWidthPoints: points.width, screenHeightPoints: points.height,
                           screenWidthPixels: Int(pixels.width), screenHeightPixels: Int(pixels.height),
-                          scale: scale, orientation: orientation, wifiAddress: NetworkAddresses.localIPv4().first,
-                          appBundleId: appBundleId, deviceFamily: family, displayCornerRadius: displayCornerRadius)
+                          scale: scale, orientation: orientation, appBundleId: appBundleId, deviceFamily: family, displayCornerRadius: displayCornerRadius)
+    }
+}
+
+/// Darwin notifications between the app and its broadcast extension (separate processes): the extension says when
+/// sharing started or ended, the app asks it to stop.
+enum BroadcastSignal {
+    private static var prefix: String { SharedSettings.appGroup ?? "devicemirroring" }
+    static var changed: String { prefix + ".broadcastChanged" }
+    static var stop: String { prefix + ".stopBroadcast" }
+
+    static func post(_ name: String) {
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true)
+    }
+
+    /// Calls `handler` (on any thread) for every post of `name`, as long as the returned observer is kept.
+    static func observe(_ name: String, _ handler: @escaping @Sendable () -> Void) -> Observer {
+        let o = Observer(handler)
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(o).toOpaque(),
+                                        { _, observer, _, _, _ in
+                                            guard let observer else { return }
+                                            Unmanaged<Observer>.fromOpaque(observer).takeUnretainedValue().handler()
+                                        }, name as CFString, nil, .deliverImmediately)
+        return o
+    }
+
+    final class Observer: Sendable {
+        let handler: @Sendable () -> Void
+        init(_ handler: @escaping @Sendable () -> Void) { self.handler = handler }
+        deinit { CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque()) }
     }
 }
