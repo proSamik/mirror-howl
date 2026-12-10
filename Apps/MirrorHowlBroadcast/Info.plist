@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Device Mirroring</string>
+	<string>Mirror Howl</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -21,7 +21,7 @@
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>MirrorAppGroup</key>
-	<string>group.$(BUNDLE_ID_PREFIX).devicemirroring</string>
+	<string>group.$(BUNDLE_ID_PREFIX).mirrorhowl</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_devmirror._tcp</string>
@@ -36,6 +36,6 @@
 		<string>RPBroadcastProcessModeSampleBuffer</string>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Device Mirroring sends this iPad's screen to your Mac on the local network.</string>
+	<string>Mirror Howl sends this device's screen to your Mac on the local network.</string>
 </dict>
 </plist>
