@@ -150,8 +150,8 @@ figcaption { font-size: 14.5px; line-height: 1.5; color: var(--muted); margin-to
 
 /* Diagrams */
 .diagram { margin: 32px 0 16px; }
-.diagram a { display: block; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); transition: box-shadow 0.2s; }
-.diagram a:hover { box-shadow: var(--shadow-hover); }
+.diagram > a { display: block; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); transition: box-shadow 0.2s; }
+.diagram > a:hover { box-shadow: var(--shadow-hover); }
 .diagram img { width: 100%; }
 .diagram figcaption { text-align: center; }
 
