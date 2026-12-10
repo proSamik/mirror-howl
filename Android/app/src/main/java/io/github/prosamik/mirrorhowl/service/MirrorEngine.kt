@@ -344,7 +344,9 @@ object MirrorEngine {
                 c.macName?.let { if (it != settings.macName) settings.macName = it }
                 receiver = Files.Receiver(app, ::fileEvent)
                 _state.update { it.copy(connected = true, status = "Connected", macName = settings.macName, message = null) }
-                c.send(Frame.json(MessageType.DEVICE_INFO, ScreenGeometry.deviceInfo(app, settings.deviceId)))
+                val info = ScreenGeometry.deviceInfo(app, settings.deviceId)
+                Log.i(TAG, "screen shape: corners ${info.cornerRadii} dp, cutout ${info.cutout}") // to check what the Mac draws
+                c.send(Frame.json(MessageType.DEVICE_INFO, info))
                 c.send(Frame.json(MessageType.APP_STATE, AppState(inFront)))
                 sendControlState()
                 if (_state.value.cameraOn) startCamera(_state.value.cameraBack)
