@@ -1,10 +1,10 @@
 import Foundation
 import Network
 import os
-import MirrorKit
+import MirrorHowlKit
 
-/// Connection log: Console, subsystem DeviceMirroring, category network.
-let networkLog = Logger(subsystem: "DeviceMirroring", category: "network")
+/// Connection log: Console, subsystem MirrorHowl, category network.
+let networkLog = Logger(subsystem: "MirrorHowl", category: "network")
 
 /// One TCP connection from an iPad (its app or its broadcast extension).
 final class PeerConnection: @unchecked Sendable, Identifiable {
@@ -40,7 +40,7 @@ final class PeerConnection: @unchecked Sendable, Identifiable {
 
     init(_ connection: NWConnection) {
         self.connection = connection
-        self.queue = DispatchQueue(label: "devicemirroring.peer")
+        self.queue = DispatchQueue(label: "mirrorhowl.peer")
     }
 
     var deviceId: String? { lock.withLock { _deviceId } }
@@ -104,7 +104,13 @@ final class PeerConnection: @unchecked Sendable, Identifiable {
             if let data, !data.isEmpty {
                 self.lastReceived = Date()
                 do {
+                    // A trusted device may speak a newer protocol: unknown messages are skipped, logged once each.
+                    self.parser.skipsUnknown = self.isAuthenticated
+                    let known = self.parser.skippedTypes
                     for frame in try self.parser.append(data) { self.onFrame?(self, frame) }
+                    for t in self.parser.skippedTypes.subtracting(known) {
+                        networkLog.info("skipping unknown message type 0x\(String(t, radix: 16), privacy: .public) from \(self.deviceId ?? "?", privacy: .public)")
+                    }
                 } catch {
                     self.close()
                     return
@@ -178,13 +184,22 @@ final class PeerConnection: @unchecked Sendable, Identifiable {
 /// Advertises `_devmirror._tcp` with Bonjour and accepts iPad connections.
 final class MirrorServer: @unchecked Sendable {
     private var listener: NWListener?
-    private let queue = DispatchQueue(label: "devicemirroring.listener")
+    private let queue = DispatchQueue(label: "mirrorhowl.listener")
     let serviceName: String
 
     var onStateChange: (@Sendable (String) -> Void)?
     var onNewPeer: (@Sendable (PeerConnection) -> Void)?
 
-    init(serviceName: String) { self.serviceName = serviceName }
+    /// The Mac's id in the advert's TXT record (`id`), so a pairing link can find this Mac by Bonjour.
+    let macId: String
+
+    init(serviceName: String, macId: String) {
+        self.serviceName = serviceName
+        self.macId = macId
+    }
+
+    /// The TCP port devices connect to (for the pairing link), once listening.
+    var port: UInt16? { listener?.port?.rawValue }
 
     func start() throws {
         let tcp = NWProtocolTCP.Options()
@@ -195,8 +210,17 @@ final class MirrorServer: @unchecked Sendable {
         params.serviceClass = .interactiveVideo
         // Advertise and accept over peer-to-peer Wi-Fi (AWDL) too, like Continuity.
         params.includePeerToPeer = true
-        let listener = try NWListener(using: params)
-        listener.service = NWListener.Service(name: serviceName, type: MirrorProtocol.bonjourType)
+        // A fixed port, so a device that remembers the last address and port finds the Mac again after a relaunch
+        // (Android's NSD can be slow); any free port when it is taken.
+        let listener: NWListener
+        if let fixed = try? NWListener(using: params, on: NWEndpoint.Port(rawValue: MirrorProtocol.defaultListenerPort)!) {
+            listener = fixed
+        } else {
+            listener = try NWListener(using: params)
+        }
+        var txt = NWTXTRecord()
+        txt["id"] = macId
+        listener.service = NWListener.Service(name: serviceName, type: MirrorProtocol.bonjourType, txtRecord: txt)
         listener.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:
