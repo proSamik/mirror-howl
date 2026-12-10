@@ -1063,11 +1063,13 @@ final class DeviceController: Identifiable {
     /// Fast path: wait for the app to report the sheet (up to 2.5 s), then tap the learned spot at once. Returns the
     /// point tapped; the automation taps it again only while the sheet still shows Start.
     private func quickStartTap(since start: Date) async -> (x: Double, y: Double)? {
+        // The report can arrive with the app's "opened the sheet" message, a moment before this start began.
+        let since = start.addingTimeInterval(-1)
         for _ in 0..<250 {
-            if let s = sheetFrame, s.at >= start { break }
+            if let s = sheetFrame, s.at >= since { break }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        guard let sheet = sheetFrame, sheet.at >= start,
+        guard let sheet = sheetFrame, sheet.at >= since,
               let data = UserDefaults.standard.data(forKey: sheetTapKey), let tap = try? JSONDecoder().decode(SheetTap.self, from: data),
               let control = try? control() else { return nil }
         let p = tap.point(in: sheet.frame)
