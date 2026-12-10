@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 @Suite("Coordinate mapping")
 struct CoordinateMapperTests {
