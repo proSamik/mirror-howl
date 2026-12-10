@@ -28,7 +28,7 @@ struct TransferItem: Identifiable, Equatable {
     var done: Bool
 }
 
-/// One iPad: its screen and camera streams, its info and its Agent Bridge (WebDriverAgent) client.
+/// One device: its screen and camera streams, its info, and its control (fast touch and its CoreDevice services).
 @MainActor
 @Observable
 final class DeviceController: Identifiable {
@@ -53,7 +53,7 @@ final class DeviceController: Identifiable {
     var cameraOn = false
     var cameraPosition: CameraPosition = .front
     /// Sharing is on: the broadcast extension is connected. ReplayKit sends few or no frames while the screen does not
-    /// change, so this does not wait for a frame (an Agent Bridge screenshot fills in until the first one).
+    /// change, so this does not wait for a frame (a CoreDevice screenshot fills in until the first one).
     var hasScreen: Bool { peers.values.contains(.broadcast) }
     /// A decoded stream picture exists.
     var hasScreenPicture: Bool { screenSize != .zero }
@@ -112,32 +112,22 @@ final class DeviceController: Identifiable {
     @ObservationIgnored private var lastCameraFrame = Date.distantPast
     @ObservationIgnored private let imageEncoder = FrameImageEncoder()
 
-    // Agent Bridge
-    var remoteHost: String?
-    /// Address typed by the user, wins over the detected one.
-    var bridgeHostOverride: String {
-        didSet { UserDefaults.standard.set(bridgeHostOverride, forKey: "bridgeHost.\(id)"); rebuildBridge() }
-    }
-    var bridgeReady = false
-    var bridgeMessage = "Not checked yet"
+    // Control
+    /// From SpringBoard's lock state.
     var isLocked = false
-    var windowSize: CGSizeValue?
-    /// The interface orientation from the Agent Bridge (GET /orientation). The broadcast buffer's own orientation is
-    /// not reliable for this (iPadOS 27 sends it already rotated, marked "up").
+    /// The front interface's orientation, from SpringBoard. The broadcast buffer's own orientation is not reliable for
+    /// this (iPadOS 27 sends it already rotated, marked "up").
     var interfaceOrientation: MirrorKit.InterfaceOrientation?
-    @ObservationIgnored private var bridge: WDAClient?
-    /// A second client for status polling and other non-input calls (only session-free routes), so input never waits
-    /// behind them in our queue.
-    @ObservationIgnored private var statusBridge: WDAClient?
+    /// The device app is in front (it says so when that changes).
+    var appInFront = false
     /// Inputs queued or running (Debug overlay; stale-picture checks wait for 0).
     private(set) var inputDepth = 0
     @ObservationIgnored private var lastInputAt = Date.distantPast
-    @ObservationIgnored private var bridgeShotInFlight = false
+    @ObservationIgnored private var stillShotInFlight = false
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var actionTask: Task<Void, Never>?
     @ObservationIgnored private var pendingText = ""
     @ObservationIgnored private var textTask: Task<Void, Never>?
-    @ObservationIgnored private var lastWake = Date.distantPast
 
     /// Short feedback shown at the bottom of the window, then faded out.
     var toast: String?
@@ -212,12 +202,12 @@ final class DeviceController: Identifiable {
 
     /// Rotates the device (nil flips between portrait and landscape). The window follows the new shape.
     func rotate(to target: MirrorKit.InterfaceOrientation?) {
-        perform("Rotate") { [weak self] bridge in
-            let outcome = try await Rotation.rotate(to: target, bridge: bridge)
+        perform("Rotate") { [weak self] control in
+            let outcome = try await control.rotate(to: target)
             await MainActor.run {
                 guard let self else { return }
                 switch outcome {
-                case .rotated(let o): self.interfaceOrientation = o; Task { await self.refreshAfterRotation() }
+                case .rotated(let o): self.interfaceOrientation = o
                 case .unchanged: break
                 case .rotationLocked: self.showToast(outcome.message, seconds: 8, action: .openControlCenter)
                 case .appDoesNotRotate: self.showToast(outcome.message)
@@ -226,10 +216,10 @@ final class DeviceController: Identifiable {
         }
     }
 
-    private func refreshAfterRotation() async {
-        guard let bridge = statusBridge else { return }
-        windowSize = try? await bridge.windowSize()
-        if let o = try? await bridge.orientation() { interfaceOrientation = o }
+    /// Asks SpringBoard how the screen is turned now.
+    private func refreshOrientation() async {
+        guard fastTouchReady, let services, let o = try? await services.interfaceOrientation(), o != interfaceOrientation else { return }
+        interfaceOrientation = o
     }
 
     /// Every 5 s: "video latency p50 X ms p95 Y ms, path, codec, size, Mbps" (Console, DeviceMirroring, network).
@@ -265,13 +255,13 @@ final class DeviceController: Identifiable {
     private func updatePoster(_ frame: DecodedFrame) {
         guard Date().timeIntervalSince(lastPosterAt) > 3 else { return }
         lastPosterAt = Date()
-        if let jpeg = imageEncoder.encode(frame.pixelBuffer, orientation: frame.orientation, maxWidth: 240, format: .jpeg(quality: 0.6)) {
+        if let jpeg = imageEncoder.encode(frame.pixelBuffer, orientation: upright(frame), maxWidth: 240, format: .jpeg(quality: 0.6)) {
             posterImage = NSImage(data: jpeg)
         }
     }
 
-    /// Shown over the stream while the stream is stale after an action (from WebDriverAgent's screenshot).
-    var bridgeImage: NSImage?
+    /// Shown over the stream while the stream is stale (a CoreDevice screenshot).
+    var stillImage: NSImage?
     @ObservationIgnored private var lastActionAt: Date?
     @ObservationIgnored private var staleTask: Task<Void, Never>?
 
@@ -318,7 +308,6 @@ final class DeviceController: Identifiable {
     init(id: String, name: String) {
         self.id = id
         self.name = name
-        self.bridgeHostOverride = UserDefaults.standard.string(forKey: "bridgeHost.\(id)") ?? ""
         // Show only the newest frame: if the main thread is behind, older waiting frames are dropped.
         let screenSlot = screenSlot, cameraSlot = cameraSlot
         screenDecoder.onDecoded = { [weak self] frame in
@@ -346,7 +335,6 @@ final class DeviceController: Identifiable {
 
     func attach(_ peer: PeerConnection, role: PeerRole) {
         peers[peer.id] = role
-        if let host = peer.remoteHost { remoteHost = host }
         // A device moving its connection to another path (e.g. to peer-to-peer) opens the new one before closing the
         // old one: keep the picture and the sharing state, only ask for a keyframe on the new connection.
         let switching: Bool
@@ -358,7 +346,7 @@ final class DeviceController: Identifiable {
                 screenDecoder.reset()
                 flushLayers(camera: false, removeImage: false)
             }
-            // Mid-stream (the Mac relaunched): ask for config and a keyframe right away, and show the Agent Bridge's
+            // Mid-stream (the Mac relaunched): ask for config and a keyframe right away, and show a CoreDevice
             // screenshot until the first frame arrives.
             peer.requestKeyframe(channel: .screen)
             if !switching { watchStaleStream(); lastScreenFrameAt = Date(); stallStage = 0 }
@@ -372,7 +360,6 @@ final class DeviceController: Identifiable {
         }
         connectionPath = peer.pathDescription
         networkLog.info("\(self.name, privacy: .public) \(role.rawValue, privacy: .public) \(switching ? "switched to" : "connected over", privacy: .public) \(peer.pathDescription, privacy: .public)")
-        rebuildBridge()
         startPolling()
         if role == .app, !switching { maybeAutoStart(reason: "the app connected") }
     }
@@ -463,6 +450,7 @@ final class DeviceController: Identifiable {
         }
         if role == .app, appPeer === peer {
             appPeer = nil
+            appInFront = false
             fileAcks.failAll(HubError("The Device Mirroring app on \(name) disconnected."))
             cameraReplies.failAll(HubError("The Device Mirroring app on \(name) disconnected."))
             for i in transfers.indices where !transfers[i].done {
@@ -489,10 +477,9 @@ final class DeviceController: Identifiable {
         self.info = info
         startFastTouch()
         name = info.name
-        rebuildBridge()
-        // Rotation changes the window size WebDriverAgent reports.
-        if bridgeReady { Task { await refreshWindowSize() } }
     }
+
+    func appStateChanged(_ state: AppState) { appInFront = state.inFront }
 
     func cameraStatusChanged(_ status: CameraStatus) {
         if let error = status.error { showToast(error, seconds: 8) }
@@ -532,11 +519,6 @@ final class DeviceController: Identifiable {
         return caps
     }
 
-    #if DEBUG
-    func attachDemoPeer(_ peer: PeerConnection) { peers[peer.id] = .broadcast }
-    func presentDemo(_ frame: DecodedFrame) { present(frame, camera: false) }
-    #endif
-
     private func present(_ frame: DecodedFrame, camera: Bool) {
         for layer in (camera ? cameraLayers : screenLayers).allObjects {
             if layer.sampleBufferRenderer.status == .failed { layer.sampleBufferRenderer.flush() }
@@ -560,14 +542,14 @@ final class DeviceController: Identifiable {
                 stallStage = 0
             }
             if screenPaused { screenPaused = false }
-            if bridgeImage != nil { bridgeImage = nil } // the stream is live again
+            if stillImage != nil { stillImage = nil } // the stream is live again
             updatePoster(frame)
             if screenSize != size {
                 // The picture turned between portrait and landscape: ask for the new interface orientation now
                 // (the picture's turn depends on it), not at the next status poll.
                 let turned = screenSize != .zero && (screenSize.width > screenSize.height) != (size.width > size.height)
                 screenSize = size
-                if turned { Task { await self.refreshAfterRotation() } }
+                if turned { Task { await self.refreshOrientation() } }
             }
             if taggedOrientation != frame.orientation { taggedOrientation = frame.orientation }
         }
@@ -589,17 +571,14 @@ final class DeviceController: Identifiable {
     }
 
     /// The device's screen in points, in its current orientation, for sizing the window.
-    /// The point size comes from the device (deviceInfo, else the Agent Bridge's window size), because Display Zoom
-    /// changes it; the model table is the fallback and the shape check. Never the camera picture.
+    /// The point size comes from the device (deviceInfo), because Display Zoom changes it; the model table is the
+    /// fallback and the shape check. Never the camera picture.
     var displayPointSize: CGSize {
         var reported: CGSize?
         if let info, info.screenWidthPoints > 0, info.screenHeightPoints > 0 {
             reported = CGSize(width: info.screenWidthPoints, height: info.screenHeightPoints)
-        } else if let windowSize, windowSize.width > 0, windowSize.height > 0 {
-            reported = CGSize(width: windowSize.width, height: windowSize.height)
         }
         let landscape: Bool? = interfaceOrientation.map(\.isLandscape)
-            ?? windowSize.map { $0.width > $0.height }
             ?? (hasScreen && hasScreenPicture ? screenSize.width > screenSize.height : nil)
         if let r = DeviceScreens.windowScreen(model: info?.model ?? "", reported: reported, landscape: landscape) {
             if r.shapeMismatch, !loggedShapeMismatch {
@@ -613,14 +592,12 @@ final class DeviceController: Identifiable {
     }
     @ObservationIgnored private var loggedShapeMismatch = false
 
-    /// iPad screen size in points in the current orientation (what WebDriverAgent uses).
+    /// Screen size in points in the current orientation, as the device reports it: what input and agents use.
     var deviceSizePoints: CGSize {
-        if let windowSize { return CGSize(width: windowSize.width, height: windowSize.height) }
-        if let info {
-            return CoordinateMapper.orientedDeviceSize(portraitPoints: CGSize(width: info.screenWidthPoints, height: info.screenHeightPoints),
-                                                       orientation: screenOrientation)
-        }
-        return screenSize
+        guard let info, info.screenWidthPoints > 0, info.screenHeightPoints > 0 else { return displayPointSize }
+        let short = min(info.screenWidthPoints, info.screenHeightPoints), long = max(info.screenWidthPoints, info.screenHeightPoints)
+        let landscape = interfaceOrientation?.isLandscape ?? (hasScreenPicture && screenSize.width > screenSize.height)
+        return landscape ? CGSize(width: long, height: short) : CGSize(width: short, height: long)
     }
 
     func summary() -> DeviceSummary {
@@ -630,67 +607,74 @@ final class DeviceController: Identifiable {
                              screenStreaming: hasScreen, cameraStreaming: hasCamera && Date().timeIntervalSince(lastCameraFrame) < 5,
                              screenWidthPoints: pts.width, screenHeightPoints: pts.height,
                              screenWidthPixels: Int(px.width), screenHeightPixels: Int(px.height),
-                             orientation: "\(screenOrientation)", agentBridgeURL: bridge?.baseURL.absoluteString, agentBridgeReady: bridgeReady,
+                             orientation: "\(screenOrientation)", controlReady: fastTouchReady,
                              isLocked: isLocked, iPadAppConnected: isAppConnected, family: family.rawValue,
                              streamCodec: hasScreenPicture ? (screenDecoder.stats.codec == .hevc ? "hevc" : "h264") : nil)
     }
 
     // MARK: Images
 
-    /// Latest picture for agents: the stream frame, or the Agent Bridge's screenshot when the stream is stale
-    /// (ReplayKit can pause while system UI such as the App Switcher is up, or lag behind).
+    /// Latest picture for agents: the stream frame, or a CoreDevice screenshot when there is no stream or it is old.
     func screenshotPNG(maxWidth: Int?) async throws -> Screenshot {
         // The stream frame, unless there is none or it is more than 10 s old. ReplayKit sends nothing while the
-        // screen does not change, so an old frame is usually still right; WebDriverAgent's screenshot takes seconds
-        // and blocks taps behind it.
+        // screen does not change, so an old frame is usually still right; a CoreDevice screenshot takes 0.3 s on the
+        // iPad and seconds on an iPhone (a photo wallpaper makes a big PNG).
         let frame = peers.values.contains(.broadcast) ? screenDecoder.latestFrame : nil
         let age = frame.map { Date().timeIntervalSince($0.receivedAt) }
         if let frame, let age, age <= 10 {
-            return Screenshot(png: try await encode(frame, maxWidth: maxWidth, format: .png), source: .stream)
+            return Screenshot(png: try await encode(frame, orientation: upright(frame), maxWidth: maxWidth, format: .png), source: .stream)
         }
-        if let bridge = statusBridge, bridgeReady, !isLocked, let raw = try? await bridge.screenshot() {
+        if fastTouchReady, !isLocked, let services, let raw = try? await services.screenshotPNG() {
             let png = await Task.detached { FrameImageEncoder.scaledPNG(raw, maxWidth: maxWidth) }.value
-            if let png { return Screenshot(png: png, source: .agentBridge(streamAgeSeconds: age)) }
+            if let png { return Screenshot(png: png, source: .device(streamAgeSeconds: age)) }
         }
-        if let frame { return Screenshot(png: try await encode(frame, maxWidth: maxWidth, format: .png), source: .stream) }
-        if isLocked { wake(); throw HubError.locked }
+        if let frame { return Screenshot(png: try await encode(frame, orientation: upright(frame), maxWidth: maxWidth, format: .png), source: .stream) }
+        if isLocked { throw HubError.locked }
         throw HubError.noScreenFrame
     }
 
     /// Something was done on the device (mouse, menu or agent).
     func noteAction() { lastActionAt = Date() }
 
-    /// While sharing: asks for a keyframe until the first frame, and only if no stream frame came for more than 5 s
-    /// and no input is queued or running, shows one Agent Bridge screenshot (at most one at a time).
+    /// While sharing: asks for a keyframe until the first frame. When no stream frame came for more than 5 s and no
+    /// input is queued or running, shows a CoreDevice screenshot (ReplayKit can pause while system UI is up): once,
+    /// and again only after new input, since a still screen sends no frames and needs no new picture.
     private func watchStaleStream() {
         staleTask?.cancel()
         staleTask = Task { @MainActor [weak self] in
+            var lastStillAt = Date.distantPast
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard let self, self.hasScreen else { return }
                 if !self.hasScreenPicture { self.broadcastPeer?.requestKeyframe(channel: .screen) }
                 let age = self.screenDecoder.latestFrame.map { Date().timeIntervalSince($0.receivedAt) } ?? .infinity
-                guard age > 5, self.inputDepth == 0, !self.bridgeShotInFlight, self.bridgeReady, !self.isLocked,
-                      let bridge = self.statusBridge else { continue }
-                self.bridgeShotInFlight = true
-                let png = try? await bridge.screenshot()
-                self.bridgeShotInFlight = false
+                guard age > 5, self.inputDepth == 0, !self.stillShotInFlight, self.fastTouchReady, !self.isLocked,
+                      self.stillImage == nil || self.lastInputAt > lastStillAt, let services = self.services else { continue }
+                self.stillShotInFlight = true
+                lastStillAt = Date()
+                let png = try? await services.screenshotPNG()
+                self.stillShotInFlight = false
                 // Still stale and still idle? Then show it.
                 let stillStale = (self.screenDecoder.latestFrame.map { Date().timeIntervalSince($0.receivedAt) } ?? .infinity) > 5
-                if stillStale, self.inputDepth == 0, let png, let image = NSImage(data: png) { self.bridgeImage = image }
+                if stillStale, self.inputDepth == 0, let png, let image = NSImage(data: png) { self.stillImage = image }
             }
         }
     }
 
     func cameraJPEG(maxWidth: Int?) async throws -> Data {
         guard let frame = cameraDecoder.latestFrame, Date().timeIntervalSince(frame.receivedAt) < 5 else { throw HubError.noCameraFrame }
-        return try await encode(frame, maxWidth: maxWidth, format: .jpeg(quality: 0.8))
+        return try await encode(frame, orientation: frame.orientation, maxWidth: maxWidth, format: .jpeg(quality: 0.8))
     }
 
-    private func encode(_ frame: DecodedFrame, maxWidth: Int?, format: FrameImageEncoder.Format) async throws -> Data {
+    /// How to turn a screen frame upright: its mark, corrected like the window's picture (DeviceFrame.pictureOrientation).
+    private func upright(_ frame: DecodedFrame) -> DeviceOrientation {
+        DeviceFrame.pictureOrientation(tagged: frame.orientation, interface: interfaceOrientation, model: info?.model ?? "")
+    }
+
+    private func encode(_ frame: DecodedFrame, orientation: DeviceOrientation, maxWidth: Int?, format: FrameImageEncoder.Format) async throws -> Data {
         let encoder = imageEncoder
         let data = await Task.detached(priority: .userInitiated) {
-            encoder.encode(frame.pixelBuffer, orientation: frame.orientation, maxWidth: maxWidth, format: format)
+            encoder.encode(frame.pixelBuffer, orientation: orientation, maxWidth: maxWidth, format: format)
         }.value
         guard let data else { throw HubError("Could not encode the image.") }
         return data
@@ -699,7 +683,7 @@ final class DeviceController: Identifiable {
     /// PNG of the current frame, synchronously (for drag and drop out of the mirror window).
     func currentFramePNG() -> Data? {
         guard let frame = screenDecoder.latestFrame else { return nil }
-        return imageEncoder.encode(frame.pixelBuffer, orientation: frame.orientation, maxWidth: nil, format: .png)
+        return imageEncoder.encode(frame.pixelBuffer, orientation: upright(frame), maxWidth: nil, format: .png)
     }
 
     /// Saves the current frame to ~/Downloads/Device Mirroring and returns the file.
@@ -719,66 +703,38 @@ final class DeviceController: Identifiable {
         return f
     }()
 
-    // MARK: Agent Bridge
+    // MARK: Control
 
-    /// Host used for WebDriverAgent: the typed address, else the iPad's Wi-Fi address, else the connection's address.
-    var bridgeHost: String? {
-        let typed = bridgeHostOverride.trimmingCharacters(in: .whitespaces)
-        if !typed.isEmpty { return typed }
-        return info?.wifiAddress ?? remoteHost
-    }
-
-    /// Bundle id of the iPad app, to bring it forward. Falls back to this Mac app's prefix + ".MirrorPad".
+    /// Bundle id of the device app, to bring it forward. Falls back to this Mac app's prefix + ".MirrorPad".
     var appBundleId: String? {
         if let id = info?.appBundleId, !id.isEmpty { return id }
         guard let mine = Bundle.main.bundleIdentifier, mine.hasSuffix(".MirrorMac") else { return nil }
         return String(mine.dropLast(".MirrorMac".count)) + ".MirrorPad"
     }
 
-    /// Test hook: point the bridge at any URL (used by the demo device).
-    func setBridgeURL(_ url: URL) {
-        bridge = WDAClient(baseURL: url)
-        statusBridge = WDAClient(baseURL: url, timeout: 20)
-        bridgeReady = false
-        bridgeMessage = "Checking \(url.absoluteString)"
-        startPolling()
+    /// Control of the device: fast touch and its CoreDevice services. Throws when fast touch is not set up at all.
+    func control() throws -> DeviceControl {
+        guard hid != nil else { throw HubError("Fast touch isn't set up for \(name): \(fastTouchStatus)") }
+        return deviceControl
     }
 
-    private func rebuildBridge() {
-        guard let host = bridgeHost, let url = WDAClient.url(host: host) else { return }
-        if bridge?.baseURL != url {
-            bridge = WDAClient(baseURL: url)
-            statusBridge = WDAClient(baseURL: url, timeout: 20)
-            bridgeReady = false
-            windowSize = nil
-            bridgeMessage = "Checking \(url.absoluteString)"
-            if isConnected { startPolling() }
-        }
-    }
-
-    /// Control of the device: touches and buttons through fast touch (CoreDevice HID) when it is ready, everything
-    /// else through the Agent Bridge. Throws when neither is set up.
-    func agentBridge() throws -> CompositeBridge {
-        guard bridge != nil || hid != nil else {
-            throw HubError("Control isn't set up for \(name). Install fast touch in Settings, Control, or start the Agent Bridge.")
-        }
-        return controlBridge
-    }
-
-    var controlBridge: CompositeBridge {
-        CompositeBridge(wda: bridge, fast: hid, geometry: { [weak self] in
+    var deviceControl: DeviceControl {
+        DeviceControl(touch: hid, services: services, geometry: { [weak self] in
             await MainActor.run {
                 guard let self else { return (CGSizeValue(width: 1, height: 1), .portrait) }
-                let s = self.displayPointSize
+                let s = self.deviceSizePoints
                 let o = self.interfaceOrientation ?? (s.width > s.height ? .landscapeRight : .portrait)
                 return (CGSizeValue(width: s.width, height: s.height), o)
             }
+        }, notReady: { [weak self] in
+            await MainActor.run { self.map { "Fast touch isn't ready for \($0.name): \($0.fastTouchStatus)" } ?? "The device is gone." }
         })
     }
 
     // MARK: Fast touch (CoreDevice HID)
 
     @ObservationIgnored private(set) var hid: CoreDeviceHID?
+    @ObservationIgnored private(set) var services: CoreDeviceServices?
     var fastTouchStatus = "Not set up"
     var fastTouchReady = false
     var hardwareUDID: String?
@@ -787,7 +743,7 @@ final class DeviceController: Identifiable {
     // MARK: Live touch (the finger follows the mouse)
 
     /// True when mouse input can stream as live touches (fast touch ready). Otherwise the window classifies clicks,
-    /// holds and drags after the mouse is released and sends them through the Agent Bridge.
+    /// holds and drags after the mouse is released and sends them as whole gestures (they wait for fast touch).
     var liveTouchAvailable: Bool { fastTouchReady && hid != nil }
     @ObservationIgnored private var liveTouchId = 0
     @ObservationIgnored private var liveDownAt: Date?
@@ -795,7 +751,7 @@ final class DeviceController: Identifiable {
     /// Sends live touch events (device points) to fast touch at once, without waiting for anything.
     func liveTouch(_ events: [LiveTouchEvent]) {
         guard let hid, !events.isEmpty else { return }
-        let s = displayPointSize
+        let s = deviceSizePoints
         let size = CGSizeValue(width: s.width, height: s.height)
         let orientation = interfaceOrientation ?? (s.width > s.height ? .landscapeRight : .portrait)
         for e in events {
@@ -836,6 +792,7 @@ final class DeviceController: Identifiable {
         fastTouchStarting = true
         hid?.stop()
         hid = nil
+        services = nil
         fastTouchStatus = "Looking for \(name)"
         Task { [weak self] in
             guard let self else { return }
@@ -847,9 +804,16 @@ final class DeviceController: Identifiable {
             self.hardwareUDID = udid
             let fast = CoreDeviceHID(udid: udid, deviceName: self.name)
             fast.onStatus = { [weak self] text, ready in
-                Task { @MainActor in self?.fastTouchStatus = text; self?.fastTouchReady = ready }
+                Task { @MainActor in
+                    guard let self else { return }
+                    let wasReady = self.fastTouchReady
+                    self.fastTouchStatus = text
+                    self.fastTouchReady = ready
+                    if ready, !wasReady { await self.refreshStatus(); self.maybeAutoStart(reason: "fast touch is ready") }
+                }
             }
             self.hid = fast
+            self.services = CoreDeviceServices(hid: fast)
             fast.start()
         }
     }
@@ -860,70 +824,47 @@ final class DeviceController: Identifiable {
             while !Task.isCancelled {
                 guard let self else { return }
                 // Never in front of input: skip while input runs, and poll less while the user is clicking.
-                if self.inputDepth == 0 { await self.checkBridge() }
+                if self.inputDepth == 0 { await self.refreshStatus() }
                 let busy = Date().timeIntervalSince(self.lastInputAt) < 30
                 try? await Task.sleep(for: .seconds(busy ? 10 : 5))
             }
         }
     }
 
-    func checkBridge() async {
-        guard let bridge = statusBridge else { bridgeReady = false; bridgeMessage = "No address for the Agent Bridge"; return }
-        do {
-            _ = try await bridge.status()
-            let wasReady = bridgeReady
-            if !bridgeReady { bridgeReady = true; await refreshWindowSize() }
-            if let o = try? await bridge.orientation(), o != interfaceOrientation {
-                interfaceOrientation = o
-                await refreshWindowSize() // rotation: the window size swaps
-            }
-            let locked = (try? await bridge.isLocked()) ?? false
-            let wasLocked = isLocked
-            isLocked = locked
-            if locked != wasLocked { networkLog.info("\(self.name, privacy: .public) is \(locked ? "locked" : "unlocked", privacy: .public) (Agent Bridge)") }
-            bridgeMessage = locked ? HubError.locked.message : "Agent Bridge ready"
-            if !wasReady { maybeAutoStart(reason: "the Agent Bridge is ready") }
-            if wasLocked && !locked { maybeAutoStart(reason: "the device was unlocked") }
-        } catch {
-            bridgeReady = false
-            bridgeMessage = "Agent Bridge not reachable at \(bridge.baseURL.absoluteString)"
-        }
-    }
-
-    private func refreshWindowSize() async {
-        guard let bridge = statusBridge else { return }
-        windowSize = try? await bridge.windowSize()
-    }
-
-    /// Wakes the screen at most every 10 s. Never types a passcode.
-    private func wake() {
-        guard let bridge, Date().timeIntervalSince(lastWake) > 10 else { return }
-        lastWake = Date()
-        Task { try? await bridge.unlock() }
+    /// The lock state and the interface orientation, from SpringBoard (about 50 and 100 ms).
+    func refreshStatus() async {
+        guard fastTouchReady, let services else { return }
+        await refreshOrientation()
+        guard let locked = try? await services.isLocked() else { return }
+        let wasLocked = isLocked
+        isLocked = locked
+        guard locked != wasLocked else { return }
+        networkLog.info("\(self.name, privacy: .public) is \(locked ? "locked" : "unlocked", privacy: .public)")
+        if !locked { maybeAutoStart(reason: "the device was unlocked") }
     }
 
     /// Runs mirror-window actions one after another, in order.
-    func perform(_ label: String, _ action: @escaping @Sendable (any AgentBridge) async throws -> Void) {
-        guard bridge != nil || hid != nil else {
-            traceInput("\(label) ignored: no control set up")
-            showToast("Control isn't set up. See Settings, Control.")
+    func perform(_ label: String, _ action: @escaping @Sendable (DeviceControl) async throws -> Void) {
+        guard hid != nil else {
+            traceInput("\(label) ignored: fast touch is not set up")
+            showToast("Fast touch isn't set up. See Settings, Control.")
             return
         }
-        if !fastTouchReady, !bridgeReady { showToast("Connecting to \(name)") }
-        let bridge = controlBridge
+        if !fastTouchReady { showToast("Connecting to \(name)") }
+        let control = deviceControl
         traceInput("dispatch \(label)")
         let previous = actionTask
         let queued = Date()
         inputDepth += 1
         lastInputAt = queued
-        bridgeImage = nil // input wins over a stale picture
+        stillImage = nil // input wins over a stale picture
         actionTask = Task { [weak self] in
             await previous?.value
             defer { self?.inputDepth -= 1 }
             do {
-                try await action(bridge)
+                try await action(control)
                 let ms = Int(Date().timeIntervalSince(queued) * 1000)
-                traceInput("\(label) done in \(ms) ms via \(await bridge.inputPathName()) (click to reply)")
+                traceInput("\(label) done in \(ms) ms via \(await control.inputPathName()) (click to reply)")
                 self?.lastInputMilliseconds = ms
                 self?.noteAction()
             } catch {
@@ -934,15 +875,15 @@ final class DeviceController: Identifiable {
     }
 
     /// Mouse and keyboard input through the device's input backend, on the same ordered queue as other actions.
-    func input(_ label: String, _ action: @escaping @Sendable (any AgentBridge) async throws -> Void) {
+    func input(_ label: String, _ action: @escaping @Sendable (DeviceControl) async throws -> Void) {
         perform(label) { try await action($0) }
     }
 
     /// Home Screen, App Switcher, Control Center... (gestures computed from the current window size).
     func system(_ action: SystemAction) {
         let family = self.family
-        perform(action.title) { bridge in
-            let message = try await SystemGestures.perform(action, bridge: bridge, family: family, tuning: Self.gestureTuning())
+        perform(action.title) { control in
+            let message = try await SystemGestures.perform(action, control: control, family: family, tuning: Self.gestureTuning())
             if message.contains("did not") { await MainActor.run { self.showToast(message) } }
         }
     }
@@ -973,7 +914,7 @@ final class DeviceController: Identifiable {
     // MARK: Screen sharing
 
     private func maybeAutoStart(reason: String) {
-        guard autoStartSharing, !userStoppedSharing, !hasScreen, !isStartingShare, !isLocked, bridgeReady, isAppConnected,
+        guard autoStartSharing, !userStoppedSharing, !hasScreen, !isStartingShare, !isLocked, fastTouchReady, isAppConnected,
               Date().timeIntervalSince(lastAutoStart) > 20 else { return }
         lastAutoStart = Date()
         agentLog.info("auto-starting screen sharing because \(reason, privacy: .public)")
@@ -983,15 +924,23 @@ final class DeviceController: Identifiable {
     func startScreenShare() async throws -> String {
         if hasScreen { return "The screen is already shared." }
         guard !isStartingShare else { throw HubError("Screen sharing is already starting. Wait a few seconds, then take a screenshot.") }
-        let bridge = try agentBridge()
-        guard bridgeReady else { throw HubError("The Agent Bridge isn't running for this \(family.name), so the Mac can't start sharing. Or tap Share Screen in Device Mirroring on the \(family.name).") }
-        guard let bundle = appBundleId else { throw HubError("The app's bundle id is unknown. Open Device Mirroring on \(name) once.") }
+        let control = try control()
+        guard fastTouchReady else { throw HubError("Fast touch isn't ready for this \(family.name), so the Mac can't start sharing. Or tap Start Sharing in Device Mirroring on the \(family.name).") }
         isStartingShare = true
         userStoppedSharing = false
         shareMessage = "Starting sharing"
         defer { isStartingShare = false }
-        let automation = ScreenShareAutomation(bridge: bridge, appBundleId: bundle, isStreaming: { [weak self] in
+        let automation = ScreenShareAutomation(control: control, openPicker: { [weak self] in
+            guard let self else { return }
+            try await self.openBroadcastPicker()
+        }, readScreen: { [weak self] in
+            guard let self else { return [] }
+            let shot = try await self.screenshotPNG(maxWidth: nil)
+            return try await ScreenText.recognize(image: shot.png, screen: await control.screenSize())
+        }, isStreaming: { [weak self] in
             await MainActor.run { self?.hasScreen ?? false }
+        }, appInFront: { [weak self] in
+            await MainActor.run { self.map { $0.isAppConnected && $0.appInFront } ?? false }
         })
         do {
             // Never leave "Starting" up: give the whole flow 45 s.
@@ -1006,11 +955,21 @@ final class DeviceController: Identifiable {
                 return first
             }
             shareMessage = nil
+            agentLog.info("\(self.name, privacy: .public): \(message, privacy: .public)")
             return message
         } catch {
+            agentLog.error("\(self.name, privacy: .public): starting sharing failed: \(error.localizedDescription, privacy: .public)")
             shareMessage = FriendlyError.text(for: error, device: family.name, context: "start sharing")
             throw error
         }
+    }
+
+    /// Brings the device app to the front and has it open its broadcast picker (the system's Start Sharing sheet).
+    private func openBroadcastPicker() async throws {
+        let peer = try await connectedAppPeer(bringToFront: true)
+        // The picker only opens while the app is in front: wait for it to say so.
+        for _ in 0..<30 where !appInFront { try? await Task.sleep(for: .milliseconds(100)) }
+        peer.send(Frame(type: .openBroadcastPicker))
     }
 
     func stopScreenShare() async throws -> String {
@@ -1023,13 +982,16 @@ final class DeviceController: Identifiable {
 
     // MARK: iPad app (camera, files)
 
-    /// The app connection, bringing the iPad app forward with the Agent Bridge if needed.
-    private func connectedAppPeer() async throws -> PeerConnection {
-        if let appPeer { return appPeer }
-        guard let bridge, bridgeReady, let bundle = appBundleId, !isLocked else {
-            throw isLocked ? HubError.locked : HubError.appNotConnected
+    /// The app connection, opening the device app (or bringing it to the front) when it is not connected, or always
+    /// with `bringToFront`.
+    private func connectedAppPeer(bringToFront: Bool = false) async throws -> PeerConnection {
+        if let appPeer, !bringToFront { return appPeer }
+        guard let bundle = appBundleId, !isLocked else { throw isLocked ? HubError.locked : HubError.appNotConnected }
+        guard fastTouchReady, let services else {
+            if let appPeer { return appPeer }
+            throw HubError.appNotConnected
         }
-        try await bridge.activateApp(bundleId: bundle)
+        try await services.launchApp(bundleId: bundle)
         for _ in 0..<50 {
             if let appPeer { return appPeer }
             try? await Task.sleep(for: .milliseconds(200))
@@ -1095,24 +1057,28 @@ final class DeviceController: Identifiable {
             showToast("The Mac clipboard has no text.")
             return
         }
-        guard let bridge = statusBridge else { showToast("Agent Bridge not set up"); return }
         Task { [weak self] in
-            do { try await bridge.setClipboard(text); self?.showToast("Sent the Mac clipboard to \(self?.name ?? "the device")") }
-            catch { self?.showToast(FriendlyError.text(for: error, context: "set clipboard")) }
+            guard let self else { return }
+            do {
+                try await self.control().setClipboardText(text)
+                self.showToast("Sent the Mac clipboard to \(self.name)")
+            } catch { self.showToast(FriendlyError.text(for: error, context: "set clipboard")) }
         }
     }
 
     func copyIPadClipboard() {
-        guard let bridge = statusBridge else { showToast("Agent Bridge not set up"); return }
         Task { [weak self] in
+            guard let self else { return }
             do {
-                let text = try await bridge.getClipboard()
                 // Keep the Mac clipboard as it is when there is nothing to copy.
-                guard !text.isEmpty else { self?.showToast("The \(self?.family.name ?? "device") clipboard has no text"); return }
+                guard let text = try await self.control().clipboardText(), !text.isEmpty else {
+                    self.showToast("The \(self.family.name) clipboard has no text")
+                    return
+                }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
-                self?.showToast("Copied the \(self?.family.name ?? "device") clipboard")
-            } catch { self?.showToast(FriendlyError.text(for: error, context: "get clipboard")) }
+                self.showToast("Copied the \(self.family.name) clipboard")
+            } catch { self.showToast(FriendlyError.text(for: error, context: "get clipboard")) }
         }
     }
 }
@@ -1141,40 +1107,3 @@ enum MacFolders {
         return url
     }
 }
-
-#if DEBUG
-import CoreVideo
-
-extension DeviceController {
-    /// Demo device: fake broadcast peer, generated frames, bridge at `bridgeURL`.
-    func attachDemo(bridgeURL: URL) {
-        let fake = PeerConnection(NWConnectionStub.make())
-        attachDemoPeer(fake)
-        setBridgeURL(bridgeURL)
-        var pb: CVPixelBuffer?
-        let attrs: [CFString: Any] = [kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any]]
-        CVPixelBufferCreate(nil, 1918, 1322, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb)
-        guard let buffer = pb else { return }
-        CVPixelBufferLockBaseAddress(buffer, [])
-        if let base = CVPixelBufferGetBaseAddress(buffer) {
-            let row = CVPixelBufferGetBytesPerRow(buffer)
-            for y in 0..<1322 {
-                let p = base.advanced(by: y * row).assumingMemoryBound(to: UInt8.self)
-                for x in 0..<1918 { p[x * 4] = UInt8(x % 256); p[x * 4 + 1] = UInt8(y % 256); p[x * 4 + 2] = 90; p[x * 4 + 3] = 255 }
-            }
-        }
-        CVPixelBufferUnlockBaseAddress(buffer, [])
-        let frame = DecodedFrame(pixelBuffer: buffer, orientation: .up, receivedAt: Date())
-        Task { @MainActor [weak self] in
-            while let self, self.isConnected {
-                self.presentDemo(frame)
-                try? await Task.sleep(for: .milliseconds(500))
-            }
-        }
-    }
-}
-
-enum NWConnectionStub {
-    static func make() -> NWConnection { NWConnection(host: "127.0.0.1", port: 9, using: .tcp) }
-}
-#endif
