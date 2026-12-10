@@ -5,15 +5,19 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import io.github.prosamik.mirrorhowl.net.DeviceAdvertiser
 import io.github.prosamik.mirrorhowl.net.DiscoveredMac
+import io.github.prosamik.mirrorhowl.net.InviteConnection
 import io.github.prosamik.mirrorhowl.net.MacFinder
 import io.github.prosamik.mirrorhowl.net.MirrorConnection
 import io.github.prosamik.mirrorhowl.net.Settings
 import io.github.prosamik.mirrorhowl.protocol.AppState
+import io.github.prosamik.mirrorhowl.protocol.ApprovalPairing
 import io.github.prosamik.mirrorhowl.protocol.CameraCapabilities
 import io.github.prosamik.mirrorhowl.protocol.CameraCommand
 import io.github.prosamik.mirrorhowl.protocol.CameraSettings
@@ -29,6 +33,12 @@ import io.github.prosamik.mirrorhowl.protocol.GlobalActionRequest
 import io.github.prosamik.mirrorhowl.protocol.Hello
 import io.github.prosamik.mirrorhowl.protocol.InputText
 import io.github.prosamik.mirrorhowl.protocol.MessageType
+import io.github.prosamik.mirrorhowl.protocol.MirrorProtocol
+import io.github.prosamik.mirrorhowl.protocol.PairApprovalRequest
+import io.github.prosamik.mirrorhowl.protocol.PairChallenge
+import io.github.prosamik.mirrorhowl.protocol.PairDecision
+import io.github.prosamik.mirrorhowl.protocol.PairInvite
+import io.github.prosamik.mirrorhowl.protocol.PairLink
 import io.github.prosamik.mirrorhowl.protocol.PairRequest
 import io.github.prosamik.mirrorhowl.protocol.PairResult
 import io.github.prosamik.mirrorhowl.protocol.TouchEvent
@@ -60,7 +70,15 @@ data class EngineState(
     val received: List<ReceivedItem> = emptyList(),
     /** One message for the person, in plain words; cleared when the problem goes away. */
     val message: String? = null,
+    /** Pairing by approval, asked from here: the number both screens show while the Mac's user decides. */
+    val approvalNumber: String? = null,
+    /** A Mac asking to pair (its invite): the person allows it here. */
+    val invite: InvitePrompt? = null,
+    /** A scanned or opened pairing link, waiting for the person to confirm. */
+    val pendingLink: PairLink? = null,
 )
+
+data class InvitePrompt(val macName: String, val number: String)
 
 /**
  * The app's core, one per process: the connection to the paired Mac (role "app"), pairing, screen sharing, the camera,
@@ -76,6 +94,7 @@ object MirrorEngine {
         private set
     lateinit var finder: MacFinder
         private set
+    private lateinit var advertiser: DeviceAdvertiser
     private val _state = MutableStateFlow(EngineState())
     val state: StateFlow<EngineState> = _state
 
@@ -90,12 +109,16 @@ object MirrorEngine {
     private var inFront = false
     private var nextTransferId = 1L
     private val fileAcks = ConcurrentHashMap<Long, (FileAck) -> Unit>()
+    // A Mac's invite: shown (prompt) or allowed and waiting for the token (accepted).
+    private var invite: Pair<InviteConnection, PairInvite>? = null
+    private var acceptedInvite: Pair<InviteConnection, PairInvite>? = null
 
     fun init(context: Context) {
         if (::app.isInitialized) return
         app = context.applicationContext
         settings = Settings(app)
         finder = MacFinder(app)
+        advertiser = DeviceAdvertiser(app)
         _state.update { it.copy(paired = settings.isPaired, macName = settings.macName, control = ControlService.isOn) }
         finder.start()
         refreshReceived()
@@ -106,24 +129,28 @@ object MirrorEngine {
 
     // MARK: Pairing
 
-    /** Pairs with a Mac from the list (NSD) or typed in ("192.168.1.20:51234"). */
-    fun pair(mac: DiscoveredMac, code: String) = post {
-        val address = mac.address ?: finder.addressOf(mac.name)
-        if (address == null) { _state.update { it.copy(pairingError = "Still looking for ${mac.name}. Try again in a moment.") }; return@post }
+    /**
+     * Pairs with a Mac: by approval when [code] is null (both screens show a number and the Mac's user allows it), else
+     * with the 6-digit code the Mac shows. Tries [DiscoveredMac.extra] (a link's hosts, a typed address), then NSD.
+     */
+    fun pair(mac: DiscoveredMac, code: String?) = post {
+        val addresses = (mac.extra + listOfNotNull(mac.address ?: finder.find(mac.id.orEmpty(), mac.name)?.address))
+            .distinctBy { "${it.hostString}:${it.port}" }
+        if (addresses.isEmpty()) { _state.update { it.copy(pairingError = "Still looking for ${mac.name}. Try again in a moment.") }; return@post }
         pairingConnection?.close()
-        _state.update { it.copy(pairing = true, pairingError = null) }
-        val request = PairRequest(code = code.filter(Char::isDigit), deviceId = settings.deviceId, deviceName = ScreenGeometry.deviceName(app))
+        _state.update { it.copy(pairing = true, pairingError = null, approvalNumber = null) }
+        val name = ScreenGeometry.deviceName(app)
+        val nonce = ApprovalPairing.makeNonce()
+        val opening = if (code != null) {
+            MirrorConnection.Opening.Pair(PairRequest(code = code.filter(Char::isDigit), deviceId = settings.deviceId, deviceName = name))
+        } else {
+            MirrorConnection.Opening.Approval(PairApprovalRequest(deviceFamily = "android", deviceId = settings.deviceId, deviceName = name, model = Build.MODEL, nonce = nonce))
+        }
         lateinit var c: MirrorConnection
-        c = MirrorConnection(MirrorConnection.Opening.Pair(request), listOf(address), object : MirrorConnection.Listener {
+        c = MirrorConnection(opening, addresses, object : MirrorConnection.Listener {
             override fun onPairResult(connection: MirrorConnection, result: PairResult, remote: InetSocketAddress) {
                 // Before Ready: the token must be stored first.
-                if (result.ok && result.token != null) {
-                    settings.token = result.token
-                    settings.macServiceName = mac.name
-                    settings.macName = result.macName ?: mac.name
-                    settings.macHost = remote.address.hostAddress
-                    settings.macPort = remote.port
-                }
+                if (result.ok && result.token != null) storePairing(result.token, mac.name, result.macName ?: mac.name, remote)
             }
 
             override fun onState(connection: MirrorConnection, state: MirrorConnection.State) = post {
@@ -133,22 +160,134 @@ object MirrorEngine {
                 when (state) {
                     MirrorConnection.State.Ready -> {
                         pairingConnection = null
-                        _state.update { it.copy(pairing = false, paired = true, macName = settings.macName) }
+                        _state.update { it.copy(pairing = false, approvalNumber = null, paired = true, macName = settings.macName) }
+                        updateAdvert()
                         adopt(c) // the Mac trusts this connection already: it becomes the app connection
                     }
                     is MirrorConnection.State.Failed -> {
                         pairingConnection = null
-                        _state.update { it.copy(pairing = false, pairingError = state.message) }
+                        _state.update { it.copy(pairing = false, approvalNumber = null, pairingError = state.message) }
                     }
                     else -> {}
                 }
             }
 
-            override fun onFrame(connection: MirrorConnection, frame: Frame) = handleFrame(connection, frame)
+            override fun onFrame(connection: MirrorConnection, frame: Frame) {
+                if (frame.type != MessageType.PAIR_CHALLENGE) return handleFrame(connection, frame)
+                val number = runCatching { frame.decode<PairChallenge>() }.getOrNull()?.let { ApprovalPairing.number(nonce, it.nonce) }
+                post { if (pairingConnection === c) _state.update { it.copy(approvalNumber = number) } }
+            }
         })
         pairingConnection = c
         c.start()
-        main.postDelayed({ if (pairingConnection === c) { c.close(); pairingConnection = null; _state.update { it.copy(pairing = false, pairingError = "The Mac did not answer. Check that it shows a pairing code.") } } }, 15_000)
+        // Never spin forever: a code is answered at once (6 s per address to connect); the Mac's user gets a minute to allow.
+        val timeoutMs = if (code != null) 15_000L + 6_000L * (addresses.size - 1) else (ApprovalPairing.TIMEOUT_SECONDS + 10) * 1000
+        main.postDelayed({
+            if (pairingConnection !== c) return@postDelayed
+            c.close(); pairingConnection = null
+            val error = if (code != null) "The Mac did not answer. Check that it shows a pairing code." else "The Mac did not answer in time. Try again."
+            _state.update { it.copy(pairing = false, approvalNumber = null, pairingError = error) }
+        }, timeoutMs)
+    }
+
+    /** Cancel in the pairing dialog. */
+    fun cancelPairing() = post {
+        pairingConnection?.close()
+        pairingConnection = null
+        _state.update { it.copy(pairing = false, approvalNumber = null, pairingError = null) }
+    }
+
+    private fun storePairing(token: String, serviceName: String, macName: String, remote: InetSocketAddress?) {
+        settings.token = token
+        settings.macServiceName = serviceName
+        settings.macName = macName
+        settings.macHost = remote?.address?.hostAddress
+        settings.macPort = remote?.port ?: 0
+    }
+
+    // MARK: Pairing link (QR code)
+
+    /** A `mirrorhowl://pair` link from the Camera app, Lens or the scanner; the person confirms it first. */
+    fun openLink(link: PairLink) = post { _state.update { it.copy(pendingLink = link, pairingError = null) } }
+
+    fun dismissLink() = post { _state.update { it.copy(pendingLink = null) } }
+
+    /** The Mac of a link: its hosts with its port first, then the Mac NSD found with the link's id (else name). */
+    fun macFor(link: PairLink): DiscoveredMac {
+        val found = finder.find(link.id, link.name)
+        val hosts = link.port?.let { port -> link.hosts.map { InetSocketAddress.createUnresolved(it, port) } }.orEmpty()
+        return DiscoveredMac(link.name, found?.address, link.id.ifEmpty { null }, hosts)
+    }
+
+    // MARK: Invites (pairing by approval, asked by the Mac)
+
+    /** Advertise while the app is in front and not paired, so the Mac lists this phone; stop otherwise. */
+    private fun updateAdvert() {
+        if (!inFront || settings.isPaired) { advertiser.stop(); return }
+        val name = ScreenGeometry.deviceName(app)
+        advertiser.start(name, ApprovalPairing.advertTxt(settings.deviceId, name, Build.MODEL)) { conn -> post { accept(conn) } }
+    }
+
+    private fun accept(conn: InviteConnection) {
+        val nonce = ApprovalPairing.makeNonce()
+        conn.onFrame = { frame -> post { inviteFrame(conn, frame, nonce) } }
+        conn.onClose = {
+            post {
+                if (invite?.first === conn) { invite = null; _state.update { it.copy(invite = null) } }
+                if (acceptedInvite?.first === conn) acceptedInvite = null
+            }
+        }
+        conn.start()
+        // An invite never stays open longer than the prompt.
+        main.postDelayed({ conn.close() }, (ApprovalPairing.TIMEOUT_SECONDS + 10) * 1000)
+    }
+
+    private fun inviteFrame(conn: InviteConnection, frame: Frame, nonce: String) {
+        when (frame.type) {
+            MessageType.PAIR_INVITE -> {
+                val pi = runCatching { frame.decode<PairInvite>() }.getOrNull()
+                val number = pi?.let { ApprovalPairing.number(nonce, it.nonce) }
+                // One prompt at a time, only while not paired and not pairing from here.
+                if (pi == null || number == null || pi.protocolVersion != MirrorProtocol.VERSION || settings.isPaired ||
+                    _state.value.pairing || invite != null || acceptedInvite != null
+                ) {
+                    conn.send(Frame.json(MessageType.PAIR_DECISION, PairDecision(allow = false)), thenClose = true)
+                    return
+                }
+                conn.send(Frame.json(MessageType.PAIR_CHALLENGE, PairChallenge(nonce)))
+                invite = conn to pi
+                _state.update { it.copy(invite = InvitePrompt(pi.macName, number)) }
+            }
+            MessageType.PAIR_RESULT -> {
+                val (accepted, pi) = acceptedInvite?.takeIf { it.first === conn } ?: return
+                acceptedInvite = null
+                accepted.close()
+                val result = runCatching { frame.decode<PairResult>() }.getOrNull()
+                val token = result?.token
+                if (result?.ok != true || token.isNullOrEmpty()) {
+                    _state.update { it.copy(message = result?.error ?: "Pairing failed.") }
+                    return
+                }
+                storePairing(token, pi.serviceName, result.macName ?: pi.macName, null)
+                _state.update { it.copy(paired = true, macName = settings.macName) }
+                updateAdvert()
+                connect()
+            }
+            // The Mac's user clicked Cancel.
+            MessageType.GOODBYE -> conn.close()
+            else -> {}
+        }
+    }
+
+    /** Allow or Don't Allow in the invite prompt. Allowing tells the Mac who this phone is; it answers with the token. */
+    fun answerInvite(allow: Boolean) = post {
+        val (conn, pi) = invite ?: return@post
+        invite = null
+        _state.update { it.copy(invite = null) }
+        if (!allow) { conn.send(Frame.json(MessageType.PAIR_DECISION, PairDecision(allow = false)), thenClose = true); return@post }
+        acceptedInvite = conn to pi
+        val decision = PairDecision(allow = true, deviceFamily = "android", deviceId = settings.deviceId, deviceName = ScreenGeometry.deviceName(app), model = Build.MODEL)
+        conn.send(Frame.json(MessageType.PAIR_DECISION, decision))
     }
 
     fun clearPairingError() = _state.update { it.copy(pairingError = null) }
@@ -161,6 +300,7 @@ object MirrorEngine {
         reconnect?.let { main.removeCallbacks(it) }
         settings.forgetMac()
         _state.update { EngineState(received = it.received, control = it.control) }
+        updateAdvert()
         MirrorService.refresh(app)
     }
 
@@ -244,6 +384,7 @@ object MirrorEngine {
     fun setInFront(front: Boolean) = post {
         if (front == inFront) return@post
         inFront = front
+        updateAdvert()
         connection?.takeIf { it.isReady }?.send(Frame.json(MessageType.APP_STATE, AppState(front)))
         if (front) { refreshReceived(); controlChanged() }
     }
