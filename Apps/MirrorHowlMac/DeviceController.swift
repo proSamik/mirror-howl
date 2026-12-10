@@ -4,18 +4,18 @@ import Foundation
 import Network
 import Observation
 import os
-import MirrorKit
+import MirrorHowlKit
 
-let inputLog = Logger(subsystem: "DeviceMirroring", category: "input")
+let inputLog = Logger(subsystem: "MirrorHowl", category: "input")
 
-/// Input trace: unified log (Console, subsystem DeviceMirroring, category input) and, in Debug builds, stderr.
+/// Input trace: unified log (Console, subsystem MirrorHowl, category input) and, in Debug builds, stderr.
 func traceInput(_ message: String) {
     inputLog.info("\(message, privacy: .public)")
     #if DEBUG
     FileHandle.standardError.write(Data("[input] \(message)\n".utf8))
     #endif
 }
-let agentLog = Logger(subsystem: "DeviceMirroring", category: "agent")
+let agentLog = Logger(subsystem: "MirrorHowl", category: "agent")
 
 /// A file going to or coming from the iPad, for the progress list.
 struct TransferItem: Identifiable, Equatable {
@@ -33,7 +33,13 @@ struct TransferItem: Identifiable, Equatable {
 @Observable
 final class DeviceController: Identifiable {
     let id: String
+    /// The name people see: the device's own, or the one given on the Mac, told apart from other devices with the
+    /// same name (MacModel.refreshNames).
     var name: String
+    /// The device's own name (CoreDevice finds the device by it).
+    private(set) var reportedName: String
+    /// The device's name or model changed: MacModel tells same-named devices apart again.
+    @ObservationIgnored var onIdentityChange: (() -> Void)?
     var info: DeviceInfo?
     /// Connections from this iPad, by role.
     private(set) var peers: [UUID: PeerRole] = [:]
@@ -117,7 +123,7 @@ final class DeviceController: Identifiable {
     var isLocked = false
     /// The front interface's orientation, from SpringBoard. The broadcast buffer's own orientation is not reliable for
     /// this (iPadOS 27 sends it already rotated, marked "up").
-    var interfaceOrientation: MirrorKit.InterfaceOrientation?
+    var interfaceOrientation: MirrorHowlKit.InterfaceOrientation?
     /// The device app is in front (it says so when that changes).
     var appInFront = false
     /// Inputs queued or running (Debug overlay; stale-picture checks wait for 0).
@@ -174,6 +180,11 @@ final class DeviceController: Identifiable {
     var mainView: MainView = .screen
 
     /// Shows the camera in the main view, starting it only if it is off.
+    /// ⌃⌘C: the screen and the camera take turns in the window.
+    func toggleScreenCamera() {
+        if mainView == .camera, hasCamera { mainView = .screen } else { showCamera() }
+    }
+
     func showCamera() {
         mainView = .camera
         guard !cameraOn else { return }
@@ -201,7 +212,7 @@ final class DeviceController: Identifiable {
     }
 
     /// Rotates the device (nil flips between portrait and landscape). The window follows the new shape.
-    func rotate(to target: MirrorKit.InterfaceOrientation?) {
+    func rotate(to target: MirrorHowlKit.InterfaceOrientation?) {
         perform("Rotate") { [weak self] control in
             let outcome = try await control.rotate(to: target)
             await MainActor.run {
@@ -222,7 +233,7 @@ final class DeviceController: Identifiable {
         interfaceOrientation = o
     }
 
-    /// Every 5 s: "video latency p50 X ms p95 Y ms, path, codec, size, Mbps" (Console, DeviceMirroring, network).
+    /// Every 5 s: "video latency p50 X ms p95 Y ms, path, codec, size, Mbps" (Console, MirrorHowl, network).
     private func logLatencyIfDue() {
         let now = Date()
         guard now.timeIntervalSince(lastLatencyLog) >= 5 else { return }
@@ -308,6 +319,7 @@ final class DeviceController: Identifiable {
     init(id: String, name: String) {
         self.id = id
         self.name = name
+        self.reportedName = name
         // Show only the newest frame: if the main thread is behind, older waiting frames are dropped.
         let screenSlot = screenSlot, cameraSlot = cameraSlot
         screenDecoder.onDecoded = { [weak self] frame in
@@ -331,7 +343,8 @@ final class DeviceController: Identifiable {
         }
     }
 
-    var isConnected: Bool { !peers.isEmpty }
+    /// The app or the broadcast is connected (a share extension sending files alone does not count).
+    var isConnected: Bool { peers.values.contains { $0 != .share } }
 
     func attach(_ peer: PeerConnection, role: PeerRole) {
         peers[peer.id] = role
@@ -349,7 +362,7 @@ final class DeviceController: Identifiable {
             // Mid-stream (the Mac relaunched): ask for config and a keyframe right away, and show a CoreDevice
             // screenshot until the first frame arrives.
             peer.requestKeyframe(channel: .screen)
-            if !switching { watchStaleStream(); lastScreenFrameAt = Date(); stallStage = 0 }
+            if !switching { watchStaleStream(); lastScreenFrameAt = Date(); stallStage = 0; onSharingStarted?() }
             shareMessage = nil
             startStallDetector()
         case .app:
@@ -357,6 +370,11 @@ final class DeviceController: Identifiable {
             appPeer = peer
             if !switching { userStoppedSharing = false }
             peer.requestKeyframe(channel: .camera)
+            // Android control goes over this connection (unused for iPhone and iPad).
+            android.send = { [weak peer] frame in peer?.send(frame) }
+        case .share:
+            // Files only, beside the app's own connection: nothing else changes.
+            return
         }
         connectionPath = peer.pathDescription
         networkLog.info("\(self.name, privacy: .public) \(role.rawValue, privacy: .public) \(switching ? "switched to" : "connected over", privacy: .public) \(peer.pathDescription, privacy: .public)")
@@ -369,16 +387,26 @@ final class DeviceController: Identifiable {
     /// ReplayKit paused the broadcast (the device locked): the window says so instead of showing a frozen picture.
     var screenPaused = false
     @ObservationIgnored var extensionMemoryMB: Int?
+    @ObservationIgnored private var lastMemoryLog = Date.distantPast
     @ObservationIgnored var extensionPeakMB: Int?
     @ObservationIgnored var reofferUDP: ((PeerConnection) -> Void)?
+    /// The broadcast connected (not a path switch): MacModel opens the window of a device it just paired.
+    @ObservationIgnored var onSharingStarted: (() -> Void)?
     @ObservationIgnored private var lastScreenFrameAt = Date()
     @ObservationIgnored private var stallTask: Task<Void, Never>?
     @ObservationIgnored private var stallStage = 0
+    /// No picture after an input: the window dims the last frame and says "Reconnecting" until one arrives.
+    var isReconnecting = false
     @ObservationIgnored private var stallKeyframeAt = Date.distantPast
 
     func extensionStatusChanged(_ status: ExtensionStatus) {
         if let m = status.memoryMB { extensionMemoryMB = m }
         if let p = status.peakMB { extensionPeakMB = p }
+        // Once a minute in the log: the extension is killed near 50 MB.
+        if status.memoryMB != nil, Date().timeIntervalSince(lastMemoryLog) > 60 {
+            lastMemoryLog = Date()
+            networkLog.info("\(self.name, privacy: .public): broadcast extension memory \(self.extensionMemoryMB ?? 0) MB, peak \(self.extensionPeakMB ?? 0) MB")
+        }
         guard let paused = status.paused, paused != screenPaused else { return }
         screenPaused = paused
         networkLog.info("\(self.name, privacy: .public): screen sharing \(paused ? "paused (device locked?)" : "resumed", privacy: .public)")
@@ -394,7 +422,7 @@ final class DeviceController: Identifiable {
         guard stallTask == nil else { return }
         stallTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .milliseconds(500))
                 guard let self, self.broadcastPeer != nil else { self?.stallTask = nil; return }
                 self.checkStall()
             }
@@ -405,19 +433,22 @@ final class DeviceController: Identifiable {
         guard let peer = broadcastPeer, !screenPaused, !isLocked else { stallStage = 0; return }
         let now = Date()
         let age = now.timeIntervalSince(lastScreenFrameAt)
-        let afterInput = lastInputAt > lastScreenFrameAt && now.timeIntervalSince(lastInputAt) > 2
+        // A changing screen sends frames, a still one a sharp refresh 0.25 s after the last: 1 s with nothing after an
+        // input is a stall.
+        let afterInput = lastInputAt > lastScreenFrameAt && now.timeIntervalSince(lastInputAt) > 1
         switch stallStage {
         case 0:
-            guard afterInput || age > 10 else { return }
+            // A still Android screen may send no frame for many seconds (no refresh on every phone): not a stall.
+            guard afterInput || (age > 10 && family.isApple) else { return }
             stallStage = afterInput ? 1 : 3
             stallKeyframeAt = now
-            logStall(peer, age: age, step: afterInput ? "no frame 2 s after input, asking for a keyframe" : "no frame for 10 s, asking for a keyframe")
+            logStall(peer, age: age, step: afterInput ? "no frame 1 s after input, asking for a keyframe" : "no frame for 10 s, asking for a keyframe")
             peer.requestKeyframe(channel: .screen, minInterval: 0)
+            if afterInput { isReconnecting = true }
         case 1:
-            guard now.timeIntervalSince(stallKeyframeAt) > 2, lastScreenFrameAt < stallKeyframeAt else { return }
+            guard now.timeIntervalSince(stallKeyframeAt) >= 1, lastScreenFrameAt < stallKeyframeAt else { return }
             stallStage = 2
-            logStall(peer, age: age, step: "still no frame, offering UDP again")
-            showToast("Reconnecting video", seconds: 4)
+            logStall(peer, age: age, step: "still no frame, offering UDP again (TCP meanwhile)")
             reofferUDP?(peer)
         default:
             break // waits for a frame (present resets the stage)
@@ -446,13 +477,20 @@ final class DeviceController: Identifiable {
                 // Crashed, killed (memory) or the network dropped: say so and offer Start Sharing, not a frozen picture.
                 networkLog.error("\(self.name, privacy: .public): screen sharing ended without goodbye (extension memory \(self.extensionMemoryMB.map(String.init) ?? "?", privacy: .public) MB, peak \(self.extensionPeakMB.map(String.init) ?? "?", privacy: .public) MB)")
                 shareMessage = "Screen sharing stopped on the \(family.name)."
+                // Ended by itself (killed, network): start it again when the user wants it on automatically.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(1))
+                    self.maybeAutoStart(reason: "sharing ended without a goodbye")
+                }
             }
         }
         if role == .app, appPeer === peer {
             appPeer = nil
+            android.send = nil
+            android.failAll(HubError("The Mirror Howl app on \(name) disconnected."))
             appInFront = false
-            fileAcks.failAll(HubError("The Device Mirroring app on \(name) disconnected."))
-            cameraReplies.failAll(HubError("The Device Mirroring app on \(name) disconnected."))
+            fileAcks.failAll(HubError("The Mirror Howl app on \(name) disconnected."))
+            cameraReplies.failAll(HubError("The Mirror Howl app on \(name) disconnected."))
             for i in transfers.indices where !transfers[i].done {
                 transfers[i].done = true
                 transfers[i].status = "Stopped: the app on \(name) disconnected"
@@ -476,7 +514,11 @@ final class DeviceController: Identifiable {
     func update(_ info: DeviceInfo) {
         self.info = info
         startFastTouch()
-        name = info.name
+        reportedName = info.name
+        // The device list shows the right symbol and name before the device connects next time.
+        UserDefaults.standard.set(info.family.rawValue, forKey: MacModel.familyKey(id))
+        UserDefaults.standard.set(info.model, forKey: MacModel.modelKey(id))
+        onIdentityChange?()
     }
 
     func appStateChanged(_ state: AppState) { appInFront = state.inFront }
@@ -514,7 +556,7 @@ final class DeviceController: Identifiable {
         var dropped: [String] = []
         if let caps = cameraCaps { (send, dropped) = settings.filtered(by: caps) }
         peer.send(.json(.cameraSettings, send))
-        var caps = try await capabilityReplies.wait(1, timeout: .seconds(10), timeoutError: HubError("The Device Mirroring app on \(name) did not answer. Make sure it is open and up to date."))
+        var caps = try await capabilityReplies.wait(1, timeout: .seconds(10), timeoutError: HubError("The Mirror Howl app on \(name) did not answer. Make sure it is open and up to date."))
         if !dropped.isEmpty { caps.error = ([caps.error].compactMap { $0 } + dropped).joined(separator: " ") }
         return caps
     }
@@ -530,7 +572,8 @@ final class DeviceController: Identifiable {
             if !cameraOn { cameraOn = true }
             if cameraSize != size { cameraSize = size }
         } else {
-            if let peer = broadcastPeer, let ms = peer.clockSync.latencyMilliseconds(deviceCapture: frame.capturedMicros, macShown: MonoClock.nowMicros()),
+            if !frame.isRefresh, let peer = broadcastPeer,
+               let ms = peer.clockSync.latencyMilliseconds(deviceCapture: frame.capturedMicros, macShown: MonoClock.nowMicros()),
                ms > -50, ms < 5000 {
                 videoLatency.add(ms)
                 latencyByTransport[peer.transport(.screen), default: RollingStats()].add(ms)
@@ -538,9 +581,10 @@ final class DeviceController: Identifiable {
             }
             lastScreenFrameAt = Date()
             if stallStage != 0 {
-                networkLog.info("\(self.name, privacy: .public): video is back after a stall")
+                networkLog.info("\(self.name, privacy: .public): video is back after a stall (\(Int(Date().timeIntervalSince(self.stallKeyframeAt) * 1000)) ms after the keyframe request)")
                 stallStage = 0
             }
+            if isReconnecting { isReconnecting = false }
             if screenPaused { screenPaused = false }
             if stillImage != nil { stillImage = nil } // the stream is live again
             updatePoster(frame)
@@ -549,6 +593,7 @@ final class DeviceController: Identifiable {
                 // (the picture's turn depends on it), not at the next status poll.
                 let turned = screenSize != .zero && (screenSize.width > screenSize.height) != (size.width > size.height)
                 screenSize = size
+                android.screenSize = CGSizeValue(width: deviceSizePoints.width, height: deviceSizePoints.height)
                 if turned { Task { await self.refreshOrientation() } }
             }
             if taggedOrientation != frame.orientation { taggedOrientation = frame.orientation }
@@ -608,6 +653,8 @@ final class DeviceController: Identifiable {
                              screenWidthPoints: pts.width, screenHeightPoints: pts.height,
                              screenWidthPixels: Int(px.width), screenHeightPixels: Int(px.height),
                              orientation: "\(screenOrientation)", controlReady: fastTouchReady,
+                             inputPath: !family.isApple ? (android.controlOn ? "accessibility" : "accessibility (off on the phone)")
+                                 : fastTouchReady ? "fast touch (CoreDevice)" : "not set up",
                              isLocked: isLocked, iPadAppConnected: isAppConnected, family: family.rawValue,
                              streamCodec: hasScreenPicture ? (screenDecoder.stats.codec == .hevc ? "hevc" : "h264") : nil)
     }
@@ -686,7 +733,7 @@ final class DeviceController: Identifiable {
         return imageEncoder.encode(frame.pixelBuffer, orientation: upright(frame), maxWidth: nil, format: .png)
     }
 
-    /// Saves the current frame to ~/Downloads/Device Mirroring and returns the file.
+    /// Saves the current frame to ~/Downloads/Mirror Howl and returns the file.
     @discardableResult
     func saveScreenshot() async throws -> URL {
         let png = try await screenshotPNG(maxWidth: nil).png
@@ -705,21 +752,25 @@ final class DeviceController: Identifiable {
 
     // MARK: Control
 
-    /// Bundle id of the device app, to bring it forward. Falls back to this Mac app's prefix + ".MirrorPad".
+    /// Bundle id of the device app, to bring it forward. Falls back to this Mac app's prefix + ".MirrorHowl".
     var appBundleId: String? {
         if let id = info?.appBundleId, !id.isEmpty { return id }
-        guard let mine = Bundle.main.bundleIdentifier, mine.hasSuffix(".MirrorMac") else { return nil }
-        return String(mine.dropLast(".MirrorMac".count)) + ".MirrorPad"
+        guard let mine = Bundle.main.bundleIdentifier, mine.hasSuffix(".MirrorHowlMac") else { return nil }
+        return String(mine.dropLast(".MirrorHowlMac".count)) + ".MirrorHowl"
     }
 
     /// Control of the device: fast touch and its CoreDevice services. Throws when fast touch is not set up at all.
     func control() throws -> DeviceControl {
+        if !family.isApple {
+            guard android.controlOn else { throw HubError("Control is off on \(name). \(Self.androidControlOff)") }
+            return deviceControl
+        }
         guard hid != nil else { throw HubError("Fast touch isn't set up for \(name): \(fastTouchStatus)") }
         return deviceControl
     }
 
     var deviceControl: DeviceControl {
-        DeviceControl(touch: hid, services: services, geometry: { [weak self] in
+        DeviceControl(touch: family.isApple ? hid : android, services: family.isApple ? services : nil, geometry: { [weak self] in
             await MainActor.run {
                 guard let self else { return (CGSizeValue(width: 1, height: 1), .portrait) }
                 let s = self.deviceSizePoints
@@ -727,7 +778,11 @@ final class DeviceController: Identifiable {
                 return (CGSizeValue(width: s.width, height: s.height), o)
             }
         }, notReady: { [weak self] in
-            await MainActor.run { self.map { "Fast touch isn't ready for \($0.name): \($0.fastTouchStatus)" } ?? "The device is gone." }
+            await MainActor.run {
+                guard let self else { return "The device is gone." }
+                return self.family.isApple ? "Fast touch isn't ready for \(self.name): \(self.fastTouchStatus)"
+                    : "Control is off on \(self.name). \(Self.androidControlOff)"
+            }
         })
     }
 
@@ -744,12 +799,14 @@ final class DeviceController: Identifiable {
 
     /// True when mouse input can stream as live touches (fast touch ready). Otherwise the window classifies clicks,
     /// holds and drags after the mouse is released and sends them as whole gestures (they wait for fast touch).
-    var liveTouchAvailable: Bool { fastTouchReady && hid != nil }
+    var liveTouchAvailable: Bool { family.isApple ? fastTouchReady && hid != nil : android.controlOn }
+    @ObservationIgnored private var lastAndroidMove = Date.distantPast
     @ObservationIgnored private var liveTouchId = 0
     @ObservationIgnored private var liveDownAt: Date?
 
     /// Sends live touch events (device points) to fast touch at once, without waiting for anything.
     func liveTouch(_ events: [LiveTouchEvent]) {
+        if !family.isApple { androidLiveTouch(events); return }
         guard let hid, !events.isEmpty else { return }
         let s = deviceSizePoints
         let size = CGSizeValue(width: s.width, height: s.height)
@@ -761,6 +818,28 @@ final class DeviceController: Identifiable {
                 traceInput("live touch \(liveTouchId) up after \(Int(Date().timeIntervalSince(at) * 1000)) ms via fast touch")
                 liveDownAt = nil
                 noteAction()
+            }
+        }
+    }
+
+    /// Android: the mouse as one finger (0x60), moves at most every 16 ms (the doc's limit; up carries the last point).
+    private func androidLiveTouch(_ events: [LiveTouchEvent]) {
+        for e in events {
+            switch e {
+            case .down(let x, let y):
+                liveTouchId += 1; liveDownAt = Date(); lastInputAt = Date()
+                android.liveTouch(.down, x: x, y: y)
+            case .move(let x, let y):
+                guard Date().timeIntervalSince(lastAndroidMove) >= 0.016 else { continue }
+                lastAndroidMove = Date()
+                android.liveTouch(.move, x: x, y: y)
+            case .up(let x, let y):
+                android.liveTouch(.up, x: x, y: y)
+                if let at = liveDownAt { traceInput("live touch \(liveTouchId) up after \(Int(Date().timeIntervalSince(at) * 1000)) ms via Android control") }
+                liveDownAt = nil
+                noteAction()
+            case .cancel:
+                android.liveTouch(.cancel, x: 0, y: 0)
             }
         }
     }
@@ -787,7 +866,27 @@ final class DeviceController: Identifiable {
     }
 
     /// Finds the device's UDID with devicectl and starts its fast touch (once).
+    // MARK: Android control (docs/android.md): the app's accessibility service, over the app connection
+
+    /// Control for an Android phone (idle for iPhone and iPad).
+    @ObservationIgnored let android = AndroidInjector()
+    /// What to do on the phone while its control is off.
+    static let androidControlOff = "Turn on control on the phone: Settings, Accessibility, Mirror Howl, On."
+
+    func controlStateChanged(_ state: AndroidControlState) {
+        guard !family.isApple else { return }
+        android.controlOn = state.accessibility
+        fastTouchReady = state.accessibility
+        fastTouchStatus = state.accessibility ? "Control on (accessibility service)" : Self.androidControlOff
+        networkLog.info("\(self.name, privacy: .public): Android control \(state.accessibility ? "on" : "off", privacy: .public), sharing \(state.screenSharing ? "on" : "off", privacy: .public)")
+    }
+
     func startFastTouch(force: Bool = false) {
+        guard family.isApple else {
+            if !fastTouchReady { fastTouchStatus = Self.androidControlOff }
+            android.screenSize = CGSizeValue(width: deviceSizePoints.width, height: deviceSizePoints.height)
+            return
+        }
         guard force || (hid == nil && !fastTouchStarting), let model = info?.model else { return }
         fastTouchStarting = true
         hid?.stop()
@@ -797,12 +896,12 @@ final class DeviceController: Identifiable {
         Task { [weak self] in
             guard let self else { return }
             defer { self.fastTouchStarting = false }
-            guard let udid = await DeviceDirectory.udid(model: model, name: self.name) else {
+            guard let udid = await DeviceDirectory.udid(model: model, name: self.reportedName) else {
                 self.fastTouchStatus = "This Mac can't see \(self.name) as a developer device. Turn on Developer Mode and connect it to this Mac once with a cable."
                 return
             }
             self.hardwareUDID = udid
-            let fast = CoreDeviceHID(udid: udid, deviceName: self.name)
+            let fast = CoreDeviceHID(udid: udid, deviceName: self.reportedName)
             fast.onStatus = { [weak self] text, ready in
                 Task { @MainActor in
                     guard let self else { return }
@@ -845,12 +944,21 @@ final class DeviceController: Identifiable {
 
     /// Runs mirror-window actions one after another, in order.
     func perform(_ label: String, _ action: @escaping @Sendable (DeviceControl) async throws -> Void) {
-        guard hid != nil else {
-            traceInput("\(label) ignored: fast touch is not set up")
-            showToast("Fast touch isn't set up. See Settings, Control.")
-            return
+        if !family.isApple {
+            // Android: its accessibility service is the input path (no CoreDevice, no fast touch).
+            guard android.controlOn else {
+                traceInput("\(label) ignored: Android control is off")
+                showToast(Self.androidControlOff)
+                return
+            }
+        } else {
+            guard hid != nil else {
+                traceInput("\(label) ignored: fast touch is not set up")
+                showToast("Fast touch isn't set up. See Settings, Control.")
+                return
+            }
+            if !fastTouchReady { showToast("Connecting to \(name)") }
         }
-        if !fastTouchReady { showToast("Connecting to \(name)") }
         let control = deviceControl
         traceInput("dispatch \(label)")
         let previous = actionTask
@@ -907,7 +1015,17 @@ final class DeviceController: Identifiable {
             guard let self, !Task.isCancelled, !self.pendingText.isEmpty else { return }
             let chunk = self.pendingText
             self.pendingText = ""
-            self.input("Typing") { try await $0.typeText(chunk) }
+            guard !self.family.isApple else { self.input("Typing") { try await $0.typeText(chunk) }; return }
+            // Android types text, and Return presses the keyboard's action key: one inputText per line. It has no key
+            // presses, so Delete and Tab are left out.
+            if chunk.contains("\u{8}") { self.showToast("Delete isn't available on Android yet.") }
+            let clean = chunk.filter { $0 != "\u{8}" && $0 != "\t" }
+            let lines = clean.split(separator: "\n", omittingEmptySubsequences: false)
+            for (i, line) in lines.enumerated() {
+                let submit = i < lines.count - 1
+                guard submit || !line.isEmpty else { continue }
+                self.input("Typing") { try await $0.typeText(String(line) + (submit ? "\n" : "")) }
+            }
         }
     }
 
@@ -921,17 +1039,64 @@ final class DeviceController: Identifiable {
         Task { _ = try? await startScreenShare() }
     }
 
-    func startScreenShare() async throws -> String {
+    /// The user tapped Start Sharing in the device app, which is opening the system sheet: tap its Start Sharing from
+    /// here when fast touch can, so one tap on the device is enough. Otherwise the user taps it as before.
+    func confirmSheetOpenedByApp() {
+        guard fastTouchReady, !hasScreen, !isStartingShare, !isLocked else { return }
+        agentLog.info("\(self.name, privacy: .public): the app opened the sharing sheet, tapping Start Sharing")
+        Task { _ = try? await startScreenShare(sheetOpenedByApp: true) }
+    }
+
+    /// The sharing sheet the device app last reported on screen, and when.
+    @ObservationIgnored private var sheetFrame: (frame: SheetFrame, at: Date)?
+
+    func sheetShown(_ frame: SheetFrame) {
+        sheetFrame = (frame, Date())
+        agentLog.info("\(self.name, privacy: .public): the sharing sheet is up")
+    }
+
+    /// Learned Start button spot for this model and orientation (UserDefaults, see SheetTap).
+    private var sheetTapKey: String {
+        "sheetTap." + SheetTap.key(model: info?.model ?? family.name, landscape: interfaceOrientation?.isLandscape ?? false)
+    }
+
+    /// Fast path: wait for the app to report the sheet (up to 2.5 s), then tap the learned spot.
+    private func quickStartTap(since start: Date) async -> Bool {
+        for _ in 0..<50 {
+            if let s = sheetFrame, s.at >= start { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard let sheet = sheetFrame, sheet.at >= start,
+              let data = UserDefaults.standard.data(forKey: sheetTapKey), let tap = try? JSONDecoder().decode(SheetTap.self, from: data),
+              let control = try? control() else { return false }
+        let p = tap.point(in: sheet.frame)
+        agentLog.info("\(self.name, privacy: .public): sheet up after \(Int(sheet.at.timeIntervalSince(start) * 1000)) ms, tapping the learned Start spot")
+        return (try? await control.tap(x: p.x, y: p.y)) != nil
+    }
+
+    private func learnSheetTap(x: Double, y: Double, since start: Date) {
+        guard let sheet = sheetFrame, sheet.at >= start, let tap = SheetTap(tapX: x, tapY: y, sheet: sheet.frame),
+              let data = try? JSONEncoder().encode(tap) else { return }
+        UserDefaults.standard.set(data, forKey: sheetTapKey)
+        agentLog.info("\(self.name, privacy: .public): learned the sheet's Start spot for \(self.sheetTapKey, privacy: .public)")
+    }
+
+    func startScreenShare(sheetOpenedByApp: Bool = false) async throws -> String {
         if hasScreen { return "The screen is already shared." }
+        if !family.isApple { return try await startAndroidShare() }
         guard !isStartingShare else { throw HubError("Screen sharing is already starting. Wait a few seconds, then take a screenshot.") }
         let control = try control()
-        guard fastTouchReady else { throw HubError("Fast touch isn't ready for this \(family.name), so the Mac can't start sharing. Or tap Start Sharing in Device Mirroring on the \(family.name).") }
+        guard fastTouchReady else { throw HubError("Fast touch isn't ready for this \(family.name), so the Mac can't start sharing. Or tap Start Sharing in Mirror Howl on the \(family.name).") }
         isStartingShare = true
         userStoppedSharing = false
         shareMessage = "Starting sharing"
         defer { isStartingShare = false }
-        let automation = ScreenShareAutomation(control: control, openPicker: { [weak self] in
+        // The device app already opened the sheet: the first "open" only waits for it; later ones (after an alert) open it.
+        let pickerOpen = PickerOnce(skipFirst: sheetOpenedByApp)
+        let startedAt = Date()
+        var automation = ScreenShareAutomation(control: control, openPicker: { [weak self] in
             guard let self else { return }
+            if pickerOpen.skip() { return }
             try await self.openBroadcastPicker()
         }, readScreen: { [weak self] in
             guard let self else { return [] }
@@ -942,26 +1107,39 @@ final class DeviceController: Identifiable {
         }, appInFront: { [weak self] in
             await MainActor.run { self.map { $0.isAppConnected && $0.appInFront } ?? false }
         })
+        automation.quickStart = { [weak self] in await self?.quickStartTap(since: startedAt) ?? false }
+        automation.onStartedByTap = { [weak self] x, y in await self?.learnSheetTap(x: x, y: y, since: startedAt) }
+        let flow = automation
         do {
-            // Never leave "Starting" up: give the whole flow 45 s.
-            let message = try await withThrowingTaskGroup(of: String.self) { group in
-                group.addTask { try await automation.start() }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(45))
-                    throw HubError("Starting sharing took too long. Take a screenshot to see the device, or tap Start Sharing on it.")
-                }
-                let first = try await group.next()!
-                group.cancelAll()
-                return first
+            // Never leave "Starting" up: give the whole flow 45 s. Not a task group: it would wait for a step that hangs
+            // (a CoreDevice request that never answers) and keep "Starting" up forever.
+            let message = try await Deadline.run(seconds: 45, timeoutError: HubError("Starting sharing took too long. Take a screenshot to see the device, or tap Start Sharing on it.")) {
+                try await flow.start()
             }
             shareMessage = nil
-            agentLog.info("\(self.name, privacy: .public): \(message, privacy: .public)")
+            agentLog.info("\(self.name, privacy: .public): \(message, privacy: .public) (\(Int(Date().timeIntervalSince(startedAt) * 1000)) ms)")
             return message
         } catch {
             agentLog.error("\(self.name, privacy: .public): starting sharing failed: \(error.localizedDescription, privacy: .public)")
             shareMessage = FriendlyError.text(for: error, device: family.name, context: "start sharing")
             throw error
         }
+    }
+
+    /// Android: the app opens Android's consent dialog and, with control on, its accessibility service taps Start.
+    private func startAndroidShare() async throws -> String {
+        guard let appPeer else { throw HubError.appNotConnected }
+        guard !isStartingShare else { throw HubError("Screen sharing is already starting.") }
+        isStartingShare = true
+        defer { isStartingShare = false }
+        let started = Date()
+        appPeer.send(Frame(type: .openBroadcastPicker))
+        for _ in 0..<200 where !hasScreen { try? await Task.sleep(for: .milliseconds(100)) }
+        guard hasScreen else {
+            throw HubError(android.controlOn ? "The phone did not start sharing. Take a look at the phone." : "Tap Start on the phone. \(Self.androidControlOff)")
+        }
+        agentLog.info("\(self.name, privacy: .public): Android sharing started (\(Int(Date().timeIntervalSince(started) * 1000)) ms)")
+        return "Screen sharing started."
     }
 
     /// Brings the device app to the front and has it open its broadcast picker (the system's Start Sharing sheet).
@@ -977,7 +1155,28 @@ final class DeviceController: Identifiable {
         userStoppedSharing = true
         peer.send(.json(.stopBroadcast, Goodbye(reason: "Sharing was stopped from the Mac.")))
         for _ in 0..<30 where broadcastPeer != nil { try? await Task.sleep(for: .milliseconds(100)) }
+        if broadcastPeer == nil { Task { await dismissStoppedAlert() } }
         return broadcastPeer == nil ? "Screen sharing stopped." : "Asked \(name) to stop sharing."
+    }
+
+    /// iOS answers a stop with its "Live Broadcast ... has stopped" alert: close it (OK) so the device is left as it
+    /// was and the next Start Sharing is not blocked by it.
+    private func dismissStoppedAlert() async {
+        guard fastTouchReady, let control = try? control() else { return }
+        var taps = 0
+        for _ in 0..<6 {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let shot = try? await screenshotPNG(maxWidth: nil),
+                  let items = try? await ScreenText.recognize(image: shot.png, screen: await control.screenSize()) else { continue }
+            guard ScreenShareAutomation.isStoppedAlert(items) else { if taps > 0 { return }; continue }
+            // OK, again if the alert stays (an iPhone alert can ignore a tap), then Home, which always closes it.
+            if taps < 2, let ok = ScreenShareAutomation.button(["OK"], in: items) {
+                try? await control.tap(x: ok.centerX, y: ok.centerY)
+            } else {
+                try? await control.press(.home)
+            }
+            taps += 1
+        }
     }
 
     // MARK: iPad app (camera, files)
@@ -1003,7 +1202,7 @@ final class DeviceController: Identifiable {
         if !on, !isAppConnected { cameraOn = false; return "The camera is off." }
         let peer = try await connectedAppPeer()
         peer.send(.json(.cameraCommand, CameraCommand(on: on, position: position)))
-        let status = try await cameraReplies.wait(0, timeout: .seconds(8), timeoutError: HubError("The Device Mirroring app on \(name) did not answer. Make sure it is open and up to date."))
+        let status = try await cameraReplies.wait(0, timeout: .seconds(8), timeoutError: HubError("The Mirror Howl app on \(name) did not answer. Make sure it is open and up to date."))
         if let error = status.error { throw HubError(error) }
         return status.on ? "The \(status.position.rawValue) camera is on. Use camera_frame to see it." : "The camera is off."
     }
@@ -1026,7 +1225,7 @@ final class DeviceController: Identifiable {
             let ack = try await fileAcks.wait(transferId, timeout: .seconds(120), timeoutError: HubError("\(self.name) did not confirm \(display)."))
             guard ack.ok else { throw HubError(ack.error ?? "\(self.name) could not save \(display).") }
             finishTransfer("out-\(transferId)", status: "Saved on \(self.name)")
-            return "Sent \(display) to \(self.name). It is in Files, On My \(family.name), Device Mirroring, Received, as \(ack.savedName ?? display)."
+            return "Sent \(display) to \(self.name). It is in Files, On My \(family.name), Mirror Howl, Received, as \(ack.savedName ?? display)."
         } catch {
             finishTransfer("out-\(transferId)", status: FriendlyError.text(for: error, device: family.name, context: "send file"))
             throw error
@@ -1085,7 +1284,7 @@ final class DeviceController: Identifiable {
 
 /// Folders the Mac app writes to.
 enum MacFolders {
-    /// ~/Downloads/Device Mirroring (the app has the Downloads entitlement).
+    /// ~/Downloads/Mirror Howl (the app has the Downloads entitlement).
     /// The Mac's own screenshot folder (where ⌘⇧3 saves): `defaults read com.apple.screencapture location`,
     /// else the Desktop.
     static func screenshots() -> URL {
@@ -1102,8 +1301,15 @@ enum MacFolders {
     static func received() throws -> URL {
         var home = FileManager.default.homeDirectoryForCurrentUser.path
         if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir { home = String(cString: dir) } // the real home, not the sandbox container
-        let url = URL(fileURLWithPath: home).appendingPathComponent("Downloads/Device Mirroring", isDirectory: true)
+        let url = URL(fileURLWithPath: home).appendingPathComponent("Downloads/Mirror Howl", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
+}
+
+/// Skips the first "open the picker" once (the device app opened the sheet itself), thread-safe.
+final class PickerOnce: Sendable {
+    private let pending: OSAllocatedUnfairLock<Bool>
+    init(skipFirst: Bool) { pending = OSAllocatedUnfairLock(initialState: skipFirst) }
+    func skip() -> Bool { pending.withLock { p in defer { p = false }; return p } }
 }
