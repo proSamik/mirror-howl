@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 @Suite("System navigation gestures")
 struct SystemNavigationTests {
