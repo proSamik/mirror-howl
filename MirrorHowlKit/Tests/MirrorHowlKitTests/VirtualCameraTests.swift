@@ -2,7 +2,7 @@ import CoreGraphics
 import CoreVideo
 import Foundation
 import Testing
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 @Suite("Mac camera extension logic")
 struct VirtualCameraTests {
