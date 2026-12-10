@@ -1,7 +1,7 @@
 import CoreMedia
 import Foundation
 import ReplayKit
-import MirrorKit
+import MirrorHowlKit
 
 /// Broadcast Upload Extension: receives the whole iPad screen from ReplayKit, encodes it to H.264 and sends it
 /// to the paired Mac on the screen channel. Runs in its own process with a ~50 MB memory limit, so nothing is
@@ -29,7 +29,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         guard let token = settings.token, settings.isPaired else {
-            finish("Pair with your Mac first: open Device Mirroring and enter the code shown on the Mac.")
+            finish("Pair with your Mac first: open Mirror Howl and enter the code shown on the Mac.")
             return
         }
         setBroadcasting(true)
@@ -100,7 +100,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         reportMemory()
     }
 
-    /// The extension may use about 50 MB. Every 5 s: logs it (Console, DeviceMirroring, network) and tells the Mac, so
+    /// The extension may use about 50 MB. Every 5 s: logs it (Console, MirrorHowl, network) and tells the Mac, so
     /// a kill near the limit can be told apart from a network problem.
     private func reportMemory() {
         var info = task_vm_info_data_t()
@@ -145,7 +145,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         let already = stateLock.withLock { () -> Bool in defer { finished = true }; return finished }
         guard !already else { return }
         setBroadcasting(false)
-        let error = NSError(domain: "DeviceMirroring", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        let error = NSError(domain: "MirrorHowl", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
         DispatchQueue.main.async { self.finishBroadcastWithError(error) }
     }
 
