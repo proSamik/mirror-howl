@@ -46,6 +46,14 @@ strong { color: var(--text-2); font-weight: 650; }
 
 code, pre { font-family: var(--mono); font-size: 0.875em; }
 :not(pre) > code { background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.1em 0.4em; color: var(--text-2); overflow-wrap: anywhere; }
+kbd {
+  font-family: var(--font); font-size: 0.85em; font-weight: 600; color: var(--text-2); white-space: nowrap;
+  background: #fff; border: 1px solid #d9d9d9; border-bottom-width: 2px; border-radius: 6px; padding: 0.1em 0.45em;
+}
+
+/* Keyboard shortcuts */
+.keys { list-style: none; padding: 0; margin: 0 0 40px; display: flex; flex-wrap: wrap; gap: 10px 12px; max-width: 880px; }
+.keys li { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--muted); background: var(--soft); border: 1px solid var(--line); border-radius: 999px; padding: 5px 14px 5px 6px; }
 
 .skip {
   position: absolute; left: -9999px; top: 0; z-index: 100;
