@@ -20,7 +20,7 @@ xcuserdata/
 # Swift Package Manager
 .build/
 .swiftpm/
-MirrorKit/Package.resolved
+MirrorHowlKit/Package.resolved
 
 # Signing and secrets (never commit)
 Config/*.local.xcconfig
