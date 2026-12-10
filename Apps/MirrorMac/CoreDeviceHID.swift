@@ -4,40 +4,6 @@ import MirrorKit
 
 let hidLog = Logger(subsystem: "DeviceMirroring", category: "input")
 
-/// Where the fast-touch helper lives (scripts/install-hid-helper.sh puts it there).
-enum HIDHelperInstall {
-    static var folder: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Device Mirroring/hid", isDirectory: true)
-    }
-    static var python: URL { folder.appendingPathComponent("venv/bin/python3") }
-    static var script: URL { folder.appendingPathComponent("devicemirroring-hid.py") }
-    static var isInstalled: Bool {
-        FileManager.default.isExecutableFile(atPath: python.path) && FileManager.default.fileExists(atPath: script.path)
-    }
-
-    /// The installer bundled in the app (same as scripts/install-hid-helper.sh in the repository).
-    static var bundledInstaller: URL? { Bundle.main.url(forResource: "install-hid-helper", withExtension: "sh") }
-
-    /// Runs the installer; returns the last lines of its output.
-    static func install() async -> (ok: Bool, output: String) {
-        guard let script = bundledInstaller else { return (false, "The installer is missing from the app. Run scripts/install-hid-helper.sh from the repository.") }
-        return await withCheckedContinuation { cont in
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/bin/bash")
-            p.arguments = [script.path]
-            let pipe = Pipe()
-            p.standardOutput = pipe
-            p.standardError = pipe
-            p.terminationHandler = { proc in
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                let text = String(decoding: data, as: UTF8.self).split(separator: "\n").suffix(4).joined(separator: "\n")
-                cont.resume(returning: (proc.terminationStatus == 0, text))
-            }
-            do { try p.run() } catch { cont.resume(returning: (false, "Could not run the installer.")) }
-        }
-    }
-}
-
 /// Finds a device's hardware UDID (what CoreDevice uses) with `xcrun devicectl list devices`.
 /// Our protocol has its own device id; we match by model ("iPad16,3"), and by name when two have the same model.
 enum DeviceDirectory {
@@ -70,28 +36,149 @@ enum DeviceDirectory {
     }
 }
 
-/// One `devicemirroring-hid` process for one device: newline-delimited JSON over stdin/stdout. Keeps the tunnel open,
-/// restarts after a crash (with backoff), and reports "not ready" meanwhile so input falls back to the Agent Bridge.
-final class HIDHelper: TouchInjector, @unchecked Sendable {
+
+/// The open path to one device's HID service: the tunnel assertion, the RSD connection that listed the services,
+/// the Indigo HID service that takes touches and buttons, and the universal HID service, used only to ping.
+private final class HIDLink: Sendable {
+    let id: Int
+    let tunnel: CoreDeviceTunnel
+    let rsd: RemoteXPCConnection
+    let indigo: RemoteXPCConnection
+    let tunnelMs: Int, serviceMs: Int
+    /// Opened in the background (it takes up to 0.6 s and only pings need it); nil until then, or after close.
+    private let probeSlot = Locked<(probe: RemoteXPCConnection?, closed: Bool)>((nil, false))
+    var probe: RemoteXPCConnection? { probeSlot.value.probe }
+
+    private init(id: Int, tunnel: CoreDeviceTunnel, rsd: RemoteXPCConnection, indigo: RemoteXPCConnection, tunnelMs: Int, serviceMs: Int) {
+        self.id = id; self.tunnel = tunnel; self.rsd = rsd; self.indigo = indigo
+        self.tunnelMs = tunnelMs; self.serviceMs = serviceMs
+    }
+
+    static func open(udid: String, id: Int) async throws -> HIDLink {
+        let clock = ContinuousClock()
+        let t0 = clock.now
+        let tunnel = try await CoreDeviceTunnel.open(udid: udid)
+        do {
+            let (rsd, ports) = try await connectRSD(tunnel)
+            let t1 = clock.now
+            guard let port = ports[CoreDeviceProtocol.indigoService] else {
+                rsd.close()
+                throw HubError("The device does not offer its HID service. Turn on Developer Mode, and open Xcode's Devices window once so the developer disk image is mounted.")
+            }
+            let indigo = RemoteXPCConnection(host: tunnel.address, port: port, name: "indigo HID")
+            do { try await indigo.open() } catch { rsd.close(); throw error }
+            let link = HIDLink(id: id, tunnel: tunnel, rsd: rsd, indigo: indigo,
+                               tunnelMs: (t1 - t0).milliseconds, serviceMs: (clock.now - t1).milliseconds)
+            if let p = ports[CoreDeviceProtocol.universalHIDService] { link.openProbe(port: p) }
+            return link
+        } catch {
+            await tunnel.close()
+            throw error
+        }
+    }
+
+    /// Without the probe, a ping only proves the app is alive.
+    private func openProbe(port: Int) {
+        let c = RemoteXPCConnection(host: tunnel.address, port: port, name: "universal HID")
+        Task {
+            let opened = (try? await c.open()) != nil
+            let keep = probeSlot.withValue { slot -> Bool in
+                guard opened, !slot.closed else { return false }
+                slot.probe = c
+                return true
+            }
+            if !keep { c.close() }
+        }
+    }
+
+    /// The RSD handshake on remoted's port. Right after the tunnel comes up the device may reset that connection and
+    /// remoted redials on a new port, so the port is looked up again on every attempt.
+    private static func connectRSD(_ tunnel: CoreDeviceTunnel) async throws -> (RemoteXPCConnection, [String: Int]) {
+        guard let uuid = await CoreDeviceTunnel.remotedUUID() else { throw HubError("Could not read remoted's identity (remotectl dumpstate).") }
+        var lastError: Error?
+        for attempt in 0..<5 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(500)) }
+            for port in await tunnel.rsdPorts() {
+                let c = RemoteXPCConnection(host: tunnel.address, port: port, name: "RSD")
+                do {
+                    try await c.open()
+                    try await c.send(CoreDeviceProtocol.rsdHandshake(uuid: uuid))
+                    let peer = try await c.nextMessage(timeout: 10)
+                    return (c, CoreDeviceProtocol.servicePorts(peerInfo: peer))
+                } catch {
+                    lastError = error
+                    c.close()
+                }
+            }
+        }
+        throw lastError ?? HubError("Could not find remoted's RSD connection on the tunnel to [\(tunnel.address)].")
+    }
+
+    func close() async {
+        // The device handles events asynchronously: closing a live connection at once can drop the last one.
+        if !indigo.isClosed { try? await Task.sleep(for: .milliseconds(100)) }
+        indigo.close()
+        probeSlot.withValue { slot in slot.closed = true; return slot.probe }?.close()
+        rsd.close()
+        await tunnel.close()
+    }
+}
+
+/// Fast touch for one device, inside the app: keeps the CoreDevice tunnel and the Indigo HID service open, so a tap
+/// takes about 30 ms instead of about 1.3 s through WebDriverAgent. Reports "not ready" while it connects, so input
+/// falls back to the Agent Bridge, and reconnects (with backoff) when the tunnel drops.
+///
+/// Requests run in order on one worker. Live touches (`stream`) need no answer; when moves back up, only the newest
+/// move of a touch is sent. Positions are 0...1 in the panel's native portrait orientation.
+final class CoreDeviceHID: TouchInjector, @unchecked Sendable {
     let udid: String
     let deviceName: String
     var injectorName: String { "fast touch (CoreDevice)" }
 
+    private enum Op {
+        case tap(x: Double, y: Double, hold: Double)
+        case path([NativeTouch.Point], edge: Int)
+        case button(page: Int, code: Int, hold: Double)
+        case down(touch: Int, x: Double, y: Double, edge: Int)
+        case move(touch: Int, x: Double, y: Double)
+        case up(touch: Int, x: Double, y: Double)
+        case cancel(touch: Int)
+        case reconnect(reason: String, link: Int)
+
+        var name: String {
+            switch self {
+            case .tap: "tap"
+            case .path: "path"
+            case .button: "button"
+            case .down: "down"
+            case .move: "move"
+            case .up: "up"
+            case .cancel: "cancel"
+            case .reconnect: "reconnect"
+            }
+        }
+    }
+
+    private struct Job {
+        var op: Op
+        /// Milliseconds the request took, for requests that wait for an answer.
+        var reply: Once<Double>?
+    }
+
     private let lock = NSLock()
-    private var process: Process?
-    private var input: FileHandle?
-    private var buffer = Data()
     private var ready = false
-    private var nextId = 1
-    private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
-    private var stopped = false
-    private var restartNow = false
-    /// Live touch lines are written in order on this queue (never on the caller's thread).
-    private let writeQueue = DispatchQueue(label: "devicemirroring.hid.write", qos: .userInteractive)
-    private var failures = 0
+    private var stopped = true
+    private var jobs: [Job] = []
+    private var wake: CheckedContinuation<Void, Never>?
+    private var link: HIDLink?
+    private var linkCount = 0
+    private var worker: Task<Void, Never>?
     private(set) var status = "Starting"
     /// Called on any thread when the status changes.
     var onStatus: (@Sendable (String, Bool) -> Void)?
+
+    /// Worker only: each live touch's last position and edge, to resume after a reconnect and to lift on cancel.
+    private var touches: [Int: (x: Double, y: Double, edge: Int)] = [:]
 
     init(udid: String, deviceName: String) {
         self.udid = udid
@@ -101,176 +188,245 @@ final class HIDHelper: TouchInjector, @unchecked Sendable {
     func isReady() async -> Bool { lock.withLock { ready } }
 
     func start() {
-        lock.withLock { stopped = false }
-        launch()
+        let begin = lock.withLock { () -> Bool in
+            guard stopped else { return false }
+            stopped = false
+            return true
+        }
+        guard begin else { return }
+        worker = Task.detached(priority: .userInitiated) { [self] in await run() }
     }
 
     func stop() {
-        let p = lock.withLock { () -> Process? in stopped = true; ready = false; return process }
-        p?.terminate()
+        let w = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            stopped = true; ready = false
+            defer { wake = nil }
+            return wake
+        }
+        w?.resume()
+        worker?.cancel()
         failAll("Fast touch stopped.")
     }
+
+    private var isStopped: Bool { lock.withLock { stopped } }
+    private var currentLink: HIDLink? { lock.withLock { link } }
 
     private func setStatus(_ s: String, ready r: Bool) {
         lock.withLock { status = s; ready = r }
         onStatus?(s, r)
     }
 
-    private func launch() {
-        guard HIDHelperInstall.isInstalled else { setStatus("Fast touch is not installed", ready: false); return }
-        let p = Process()
-        p.executableURL = HIDHelperInstall.python
-        p.arguments = [HIDHelperInstall.script.path, "--udid", udid]
-        let inPipe = Pipe(), outPipe = Pipe()
-        p.standardInput = inPipe
-        p.standardOutput = outPipe
-        p.standardError = FileHandle.nullDevice
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let data = h.availableData
-            if data.isEmpty { h.readabilityHandler = nil; return }
-            self?.received(data)
-        }
-        p.terminationHandler = { [weak self] _ in self?.exited() }
-        do {
-            try p.run()
-            lock.withLock { process = p; input = inPipe.fileHandleForWriting; buffer = Data() }
-            setStatus("Connecting to \(deviceName)", ready: false)
-            hidLog.info("fast touch helper started for \(self.deviceName, privacy: .public)")
-        } catch {
-            setStatus("Fast touch could not start", ready: false)
-        }
-    }
+    // MARK: Worker
 
-    private func exited() {
-        let (wasStopped, n, now) = lock.withLock { () -> (Bool, Int, Bool) in
-            ready = false; process = nil; input = nil; failures += 1
-            defer { restartNow = false }
-            return (stopped, failures, restartNow)
-        }
-        failAll("The fast touch helper stopped.")
-        guard !wasStopped else { return }
-        if now { launch(); return }
-        let delay = min(60.0, pow(2, Double(min(n, 6))))
-        setStatus("Fast touch not available, retrying in \(Int(delay)) s", ready: false)
-        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, !self.lock.withLock({ self.stopped }) else { return }
-            self.launch()
-        }
-    }
-
-    private func received(_ data: Data) {
-        var lines: [Data] = []
-        lock.withLock {
-            buffer.append(data)
-            while let nl = buffer.firstIndex(of: 0x0A) {
-                lines.append(buffer[buffer.startIndex..<nl])
-                buffer = Data(buffer[(nl + 1)...])
-            }
-        }
-        for line in lines {
-            guard let msg = try? JSONValue.decode(line) else { continue }
-            if let event = msg["event"]?.stringValue {
-                if event == "reconnected" {
-                    hidLog.info("fast touch for \(self.deviceName, privacy: .public) reconnected its tunnel in \(msg["ms"]?.intValue ?? -1) ms (\(msg["reason"]?.stringValue ?? "", privacy: .public))")
+    private func run() async {
+        var failures = 0
+        while !isStopped {
+            if currentLink == nil {
+                setStatus("Connecting to \(deviceName)", ready: false)
+                do {
+                    let l = try await openLink()
+                    failures = 0
+                    hidLog.info("fast touch ready for \(self.deviceName, privacy: .public): tunnel \(l.tunnelMs) ms, service \(l.serviceMs) ms")
+                    setStatus("Fast touch ready", ready: true)
+                } catch {
+                    failures += 1
+                    hidLog.error("fast touch for \(self.deviceName, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    failAll("Fast touch can't reach \(deviceName).")
+                    let delay = min(60, 1 << min(failures, 6))
+                    setStatus("Fast touch can't reach \(deviceName). Check Developer Mode and pairing. Retrying in \(delay) s", ready: false)
+                    try? await Task.sleep(for: .seconds(delay))
                     continue
                 }
-                if event == "ready" {
-                    lock.withLock { failures = 0 }
-                    let t = msg["tunnel_ms"]?.intValue ?? -1, s = msg["service_ms"]?.intValue ?? -1
-                    hidLog.info("fast touch ready for \(self.deviceName, privacy: .public): tunnel \(t) ms, service \(s) ms")
-                    setStatus("Fast touch ready", ready: true)
-                } else {
-                    hidLog.error("fast touch for \(self.deviceName, privacy: .public): \(msg["error"]?.stringValue ?? "", privacy: .public)")
-                    setStatus("Fast touch can't reach \(deviceName). Check Developer Mode and pairing.", ready: false)
-                }
-                continue
             }
-            guard let id = msg["id"]?.intValue else { continue }
-            let cont = lock.withLock { pending.removeValue(forKey: id) }
-            if msg["ok"]?.boolValue == true { cont?.resume(returning: msg) }
-            else { cont?.resume(throwing: HubError("Fast touch failed: \(msg["error"]?.stringValue ?? "unknown")")) }
+            guard let job = await nextJob() else { break }
+            await perform(job)
         }
+        await closeLink()
+    }
+
+    private func openLink() async throws -> HIDLink {
+        let id = lock.withLock { linkCount += 1; return linkCount }
+        let l = try await HIDLink.open(udid: udid, id: id)
+        let keep = lock.withLock { () -> Bool in
+            guard !stopped else { return false }
+            link = l
+            return true
+        }
+        if !keep { await l.close(); throw HubError("Fast touch stopped.") }
+        return l
+    }
+
+    private func closeLink() async {
+        let l = lock.withLock { () -> HIDLink? in defer { link = nil }; return link }
+        await l?.close()
+    }
+
+    /// Closes the tunnel and opens it again (Wi-Fi dropped, the Mac slept); live touches keep queueing meanwhile.
+    private func reopen(_ reason: String) async throws {
+        let started = ContinuousClock.now
+        await closeLink()
+        _ = try await openLink()
+        hidLog.info("fast touch for \(self.deviceName, privacy: .public) reconnected its tunnel in \((ContinuousClock.now - started).milliseconds) ms (\(reason, privacy: .public))")
+    }
+
+    private func nextJob() async -> Job? {
+        while true {
+            let (job, done) = lock.withLock { () -> (Job?, Bool) in
+                guard !stopped else { return (nil, true) }
+                guard !jobs.isEmpty else { return (nil, false) }
+                var job = jobs.removeFirst()
+                // Moves backed up: only the newest position of this touch matters (an up carries its own position).
+                if case .move(let touch, _, _) = job.op {
+                    while let next = jobs.first, case .move(let t, _, _) = next.op, t == touch { job = jobs.removeFirst() }
+                }
+                return (job, false)
+            }
+            if done { return nil }
+            if let job { return job }
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                let now = lock.withLock { () -> Bool in
+                    if stopped || !jobs.isEmpty { return true }
+                    wake = c
+                    return false
+                }
+                if now { c.resume() }
+            }
+        }
+    }
+
+    private func enqueue(_ job: Job, first: Bool = false) {
+        let w = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            if first { jobs.insert(job, at: 0) } else { jobs.append(job) }
+            defer { wake = nil }
+            return wake
+        }
+        w?.resume()
     }
 
     private func failAll(_ message: String) {
-        let all = lock.withLock { () -> [CheckedContinuation<JSONValue, Error>] in let a = Array(pending.values); pending.removeAll(); return a }
-        for c in all { c.resume(throwing: HubError(message)) }
+        let pending = lock.withLock { () -> [Job] in defer { jobs.removeAll() }; return jobs }
+        for j in pending { j.reply?.fail(HubError(message)) }
     }
 
-    /// Sends one request and waits for its reply (or a timeout).
-    @discardableResult
-    func request(_ body: [String: JSONValue], timeout: Duration = .seconds(5)) async throws -> JSONValue {
-        let started = Date()
-        let reply: JSONValue = try await withCheckedThrowingContinuation { cont in
-            let (id, handle) = lock.withLock { () -> (Int, FileHandle?) in
-                let id = nextId; nextId += 1
-                if input != nil { pending[id] = cont }
-                return (id, input)
-            }
-            guard let handle else { cont.resume(throwing: HubError("Fast touch is not running.")); return }
-            var b = body
-            b["id"] = .int(id)
-            var line = JSONValue.object(b).encoded()
-            line.append(0x0A)
-            do { try handle.write(contentsOf: line) } catch {
-                lock.withLock { pending.removeValue(forKey: id) }?.resume(throwing: HubError("Fast touch is not running."))
-                return
-            }
-            Task { [weak self] in
-                try? await Task.sleep(for: timeout)
-                self?.lock.withLock { self?.pending.removeValue(forKey: id) }?.resume(throwing: HubError("Fast touch did not answer."))
-            }
-        }
-        let op = body["op"]?.stringValue ?? "?"
-        hidLog.info("input \(op, privacy: .public) via coredevice in \(Int(Date().timeIntervalSince(started) * 1000)) ms (helper \(reply["ms"]?.doubleValue ?? -1, format: .fixed(precision: 1)) ms)")
-        return reply
-    }
-
-    /// One live touch event, fire and forget: no reply, in order, never blocks the caller.
-    func stream(_ body: [String: JSONValue]) {
-        guard let handle = lock.withLock({ ready ? input : nil }) else { return }
-        let line = JSONValue.object(body).encoded() + Data([0x0A])
-        writeQueue.async { try? handle.write(contentsOf: line) }
-    }
-
-    /// A real round trip to the device. Not answered in 1 s: the helper itself is stuck, start it again at once.
-    /// "stale": the helper found the tunnel half dead and is reconnecting it.
-    func checkAlive() async {
-        guard lock.withLock({ ready }) else { return }
+    private func perform(_ job: Job) async {
+        let started = ContinuousClock.now
         do {
-            try await request(["op": "ping"], timeout: .seconds(1))
-        } catch {
-            let message = error.localizedDescription
-            if message.contains("stale") {
-                hidLog.info("fast touch for \(self.deviceName, privacy: .public): tunnel went stale, helper reconnecting")
-            } else {
-                hidLog.error("fast touch for \(self.deviceName, privacy: .public) did not answer a ping in 1 s; restarting the helper")
-                restart()
+            do {
+                try await send(job.op)
+            } catch is RemoteXPCLinkError {
+                if case .reconnect = job.op { throw HubError("reconnecting failed") }
+                // The tunnel dropped: open it again once and retry.
+                try await reopen("send failed")
+                var op = job.op
+                // The device forgot the finger: put it down again where it is now.
+                if case .move(let t, let x, let y) = op { op = .down(touch: t, x: x, y: y, edge: touches[t]?.edge ?? 0) }
+                if case .up = op {} else { try await send(op) }
             }
+            job.reply?.succeed(Double((ContinuousClock.now - started).microseconds) / 1000)
+        } catch {
+            job.reply?.fail(HubError("Fast touch failed: \(error.localizedDescription)"))
         }
     }
 
-    /// Ends the helper and starts it again at once (not with the crash backoff).
-    func restart() {
-        let p = lock.withLock { () -> Process? in restartNow = true; return process }
-        setStatus("Reconnecting fast touch", ready: false)
-        p?.terminate()
+    /// Sends one operation's HID events on the open link.
+    private func send(_ op: Op) async throws {
+        guard let l = currentLink else { throw RemoteXPCLinkError("not connected") }
+        func finger(_ x: Double, _ y: Double, _ phase: CoreDeviceProtocol.TouchPhase, edge: Int = 0) async throws {
+            try await l.indigo.send(CoreDeviceProtocol.digitizer(x: x, y: y, phase: phase, edge: edge))
+        }
+        switch op {
+        case .tap(let x, let y, let hold):
+            try await finger(x, y, .start)
+            try await Task.sleep(for: .seconds(hold))
+            try await finger(x, y, .end)
+        case .path(let points, let edge):
+            guard let last = points.last else { return }
+            let start = ContinuousClock.now
+            for (i, p) in points.enumerated() {
+                try await Task.sleep(until: start + .milliseconds(p.ms), clock: .continuous)
+                try await finger(p.x, p.y, i == 0 ? .start : .position, edge: edge)
+            }
+            try await finger(last.x, last.y, .end, edge: edge)
+        case .button(let page, let code, let hold):
+            try await l.indigo.send(CoreDeviceProtocol.button(page: page, code: code, state: .down))
+            try await Task.sleep(for: .seconds(hold))
+            try await l.indigo.send(CoreDeviceProtocol.button(page: page, code: code, state: .up))
+        case .down(let t, let x, let y, let edge):
+            touches[t] = (x, y, edge)
+            try await finger(x, y, .start, edge: edge)
+        case .move(let t, let x, let y):
+            let edge = touches[t]?.edge ?? 0
+            touches[t] = (x, y, edge)
+            try await finger(x, y, .position, edge: edge)
+        case .up(let t, let x, let y):
+            let edge = touches.removeValue(forKey: t)?.edge ?? 0
+            try await finger(x, y, .end, edge: edge)
+        case .cancel(let t):
+            if let last = touches.removeValue(forKey: t) { try await finger(last.x, last.y, .end, edge: last.edge) }
+        case .reconnect(let reason, let id):
+            // A ping found this link stale; a newer one is already open when the ids differ.
+            if l.id == id { try await reopen(reason) }
+        }
+    }
+
+    // MARK: Requests
+
+    /// Queues an operation and waits for it to be sent (or a timeout, after which a late answer is ignored).
+    private func request(_ op: Op, timeout: Double) async throws {
+        guard !isStopped else { throw HubError("Fast touch is not running.") }
+        let started = ContinuousClock.now
+        let reply = Once<Double>()
+        enqueue(Job(op: op, reply: reply))
+        let ms = try await reply.wait(timeout: timeout, timeoutError: HubError("Fast touch did not answer."))
+        hidLog.info("input \(op.name, privacy: .public) via coredevice in \((ContinuousClock.now - started).milliseconds) ms (sending \(ms, format: .fixed(precision: 1)) ms)")
+    }
+
+    /// One live touch event, fire and forget: no answer, in order, never blocks the caller. The body is
+    /// LiveTouchWire's: op down, move, up or cancel; touch; x and y; edge on down.
+    func stream(_ body: [String: JSONValue]) {
+        guard lock.withLock({ ready }), let name = body["op"]?.stringValue else { return }
+        let touch = body["touch"]?.intValue ?? 0
+        let x = body["x"]?.doubleValue ?? 0, y = body["y"]?.doubleValue ?? 0
+        let op: Op
+        switch name {
+        case "down": op = .down(touch: touch, x: x, y: y, edge: body["edge"]?.intValue ?? 0)
+        case "move": op = .move(touch: touch, x: x, y: y)
+        case "up": op = .up(touch: touch, x: x, y: y)
+        case "cancel": op = .cancel(touch: touch)
+        default: return
+        }
+        enqueue(Job(op: op))
+    }
+
+    /// A real round trip to the device. No answer in 0.7 s: the tunnel is half dead, so it is reopened before the next
+    /// gesture (ahead of anything queued).
+    func checkAlive() async {
+        guard lock.withLock({ ready }), let l = currentLink, let probe = l.probe else { return }
+        do {
+            _ = try await probe.request(CoreDeviceProtocol.connectedServicesRequest, timeout: 0.7)
+        } catch {
+            hidLog.info("fast touch for \(self.deviceName, privacy: .public): tunnel went stale, reconnecting")
+            enqueue(Job(op: .reconnect(reason: "ping got no answer", link: l.id)), first: true)
+        }
     }
 
     // TouchInjector
 
     func tap(nx: Double, ny: Double, hold: Double) async throws {
-        try await request(["op": "tap", "x": .double(nx), "y": .double(ny), "hold": .double(hold)], timeout: .seconds(hold + 1))
+        try await request(.tap(x: nx, y: ny, hold: hold), timeout: hold + 1)
     }
 
     func path(_ points: [NativeTouch.Point], edge: NativeTouch.Edge) async throws {
         let total = (points.last?.ms ?? 0) / 1000
-        try await request(["op": "path", "edge": .int(edge.rawValue),
-                           "points": .array(points.map { [.double($0.x), .double($0.y), .double($0.ms)] })],
-                          timeout: .seconds(total + 1))
+        try await request(.path(points, edge: edge.rawValue), timeout: total + 1)
     }
 
     func button(_ name: HIDButton, hold: Double) async throws {
-        try await request(["op": "button", "page": .int(name.usage.page), "code": .int(name.usage.code), "hold": .double(hold)], timeout: .seconds(hold + 1))
+        try await request(.button(page: name.usage.page, code: name.usage.code, hold: hold), timeout: hold + 1)
     }
+}
+
+extension Duration {
+    var milliseconds: Int { Int(components.seconds * 1000 + components.attoseconds / 1_000_000_000_000_000) }
+    var microseconds: Int { Int(components.seconds * 1_000_000 + components.attoseconds / 1_000_000_000_000) }
 }
