@@ -63,6 +63,20 @@ struct ProtocolTests {
         #expect(try Frame.json(.pairResult, PairResult(ok: true, token: "t", macName: "Mac")).decodeJSON(PairResult.self).token == "t")
     }
 
+    @Test func broadcastPickerAndAppState() throws {
+        // The Mac asks the app to open its picker (no payload); the app says when it comes to the front or leaves it.
+        let open = Frame(type: .openBroadcastPicker, channel: .control, payload: Data())
+        var parser = FrameParser()
+        #expect(try parser.append(open.encoded()) == [open])
+        #expect(MessageType.openBroadcastPicker.rawValue == 0x4C && MessageType.appState.rawValue == 0x4D)
+        let state = Frame.json(.appState, AppState(inFront: true))
+        #expect(String(decoding: state.payload, as: UTF8.self) == #"{"inFront":true}"#)
+        #expect(try state.decodeJSON(AppState.self) == AppState(inFront: true))
+        // An older app's device info with the Wi-Fi address still reads.
+        let old = #"{"deviceId":"D","name":"n","model":"iPad16,3","systemName":"iPadOS","systemVersion":"27","screenWidthPoints":1,"screenHeightPoints":2,"screenWidthPixels":3,"screenHeightPixels":4,"scale":2,"orientation":1,"wifiAddress":"192.168.1.23"}"#
+        #expect(try JSONDecoder().decode(DeviceInfo.self, from: Data(old.utf8)).model == "iPad16,3")
+    }
+
     @Test func videoConfigRoundTrip() throws {
         let sps = Data([0x67, 0x64, 0x00, 0x28, 0xAC]), pps = Data([0x68, 0xEE, 0x3C, 0x80])
         let config = VideoConfig(width: 1440, height: 1080, parameterSets: [sps, pps])
