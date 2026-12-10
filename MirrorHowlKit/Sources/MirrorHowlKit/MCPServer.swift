@@ -89,7 +89,7 @@ public struct MCPServer: Sendable {
             return .error("Not found. The MCP endpoint is /mcp.", status: 404)
         }
         guard let auth = r.headers["authorization"], Pairing.constantTimeEquals(auth, "Bearer \(token)") else {
-            return .error("Missing or wrong token. Copy it from Device Mirroring on the Mac (Agent panel).", status: 401)
+            return .error("Missing or wrong token. Copy it from Mirror Howl on the Mac (Agent panel).", status: 401)
         }
         switch r.method {
         case "POST": break
