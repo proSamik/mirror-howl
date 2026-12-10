@@ -44,7 +44,3 @@ node_modules/
 *.swp
 *~
 .claude/settings.local.json
-
-# Python
-__pycache__/
-*.pyc
