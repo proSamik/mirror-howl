@@ -8,13 +8,9 @@ import MirrorHowlKit
 @MainActor
 @Observable
 final class AppLock {
-    /// Debug builds (run from Xcode while developing) do not lock unless turned on in Settings: a developer sits at
-    /// the Mac, and an idle lock would interrupt long test runs. Release builds lock by default.
-    #if DEBUG
+    /// Off for every build: the app opens like any other. Turned on in Settings, it locks at launch and after idle
+    /// time. Only a choice made in Settings is stored, so users who never changed it get this default.
     static let lockByDefault = false
-    #else
-    static let lockByDefault = true
-    #endif
 
     var requireUnlock: Bool = UserDefaults.standard.object(forKey: "requireUnlock") as? Bool ?? AppLock.lockByDefault {
         didSet {
