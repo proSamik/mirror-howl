@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Device Mirroring</string>
+	<string>Mirror Howl</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -25,12 +25,13 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_devmirror._tcp</string>
+		<string>_mirrorhowl-dev._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Device Mirroring sends your iPhone or iPad camera to the Device Mirroring Camera, the webcam other Mac apps can use.</string>
+	<string>Mirror Howl sends your iPhone or iPad camera to the Mirror Howl Camera, the webcam other Mac apps can use.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Device Mirroring receives your device's screen on your local network.</string>
+	<string>Mirror Howl receives your device's screen on your local network.</string>
 	<key>NSSystemExtensionUsageDescription</key>
-	<string>Installs Device Mirroring Camera, a webcam that shows your iPhone or iPad camera.</string>
+	<string>Installs Mirror Howl Camera, a webcam that shows your iPhone or iPad camera.</string>
 </dict>
 </plist>
