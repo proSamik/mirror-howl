@@ -98,8 +98,8 @@ public enum MessageType: UInt8, Sendable, CaseIterable {
     /// Device app → Mac, no payload: the user tapped Start Sharing in the app, which is opening the system sheet; the Mac
     /// taps the sheet's Start Sharing with fast touch when it can (the user taps it otherwise).
     case confirmBroadcastSheet = 0x4E
-    /// Device app → Mac, JSON `SheetFrame`: the system sharing sheet the app opened is coming up (sent when the app
-    /// resigns active), within this frame (screen points, as the screen is held; the whole screen from iOS). The Mac
+    /// Device app → Mac, JSON `SheetFrame`: the system sharing sheet the app opened is up (sent as soon as the app
+    /// becomes inactive), within this frame (screen points, as the screen is held; the whole screen from iOS). The Mac
     /// taps its Start button at once where it found it before on this model, instead of waiting for a screenshot.
     case broadcastSheetShown = 0x4F
     /// Mac → Android app, binary `AndroidTouch` (10 bytes): live touch from the mirror window. See docs/android.md.
