@@ -778,7 +778,7 @@ final class DeviceController: Identifiable {
 
     // MARK: Fast touch (CoreDevice HID)
 
-    @ObservationIgnored private(set) var hid: HIDHelper?
+    @ObservationIgnored private(set) var hid: CoreDeviceHID?
     var fastTouchStatus = "Not set up"
     var fastTouchReady = false
     var hardwareUDID: String?
@@ -792,7 +792,7 @@ final class DeviceController: Identifiable {
     @ObservationIgnored private var liveTouchId = 0
     @ObservationIgnored private var liveDownAt: Date?
 
-    /// Sends live touch events (device points) to the helper at once, without waiting for anything.
+    /// Sends live touch events (device points) to fast touch at once, without waiting for anything.
     func liveTouch(_ events: [LiveTouchEvent]) {
         guard let hid, !events.isEmpty else { return }
         let s = displayPointSize
@@ -809,7 +809,7 @@ final class DeviceController: Identifiable {
         }
     }
 
-    /// Windows of this device that are key: while one is, the helper is pinged every 5 s so a half-dead tunnel is found
+    /// Windows of this device that are key: while one is, the device is pinged every 5 s so a half-dead tunnel is found
     /// before the next gesture.
     @ObservationIgnored private var keyWindows = 0
     @ObservationIgnored private var pingTask: Task<Void, Never>?
@@ -830,10 +830,9 @@ final class DeviceController: Identifiable {
         }
     }
 
-    /// Finds the device's UDID with devicectl and starts its fast-touch helper (once).
+    /// Finds the device's UDID with devicectl and starts its fast touch (once).
     func startFastTouch(force: Bool = false) {
         guard force || (hid == nil && !fastTouchStarting), let model = info?.model else { return }
-        guard HIDHelperInstall.isInstalled else { fastTouchStatus = "Fast touch is not installed"; return }
         fastTouchStarting = true
         hid?.stop()
         hid = nil
@@ -846,12 +845,12 @@ final class DeviceController: Identifiable {
                 return
             }
             self.hardwareUDID = udid
-            let helper = HIDHelper(udid: udid, deviceName: self.name)
-            helper.onStatus = { [weak self] text, ready in
+            let fast = CoreDeviceHID(udid: udid, deviceName: self.name)
+            fast.onStatus = { [weak self] text, ready in
                 Task { @MainActor in self?.fastTouchStatus = text; self?.fastTouchReady = ready }
             }
-            self.hid = helper
-            helper.start()
+            self.hid = fast
+            fast.start()
         }
     }
 
