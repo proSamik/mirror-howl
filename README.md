@@ -24,7 +24,8 @@ through an MCP server built into the Mac app.
 > Want to live-stream from an iPad Pro with your Mac screen? See [Panda Stream](https://github.com/proSamik/panda-stream).
 
 **Supported:** iPhone (iOS 26 or later) and iPad (iPadOS 26 or later) with a Mac (macOS 26 or later). Fast touch,
-typing and the agent tools need iOS/iPadOS 27 with Developer Mode. Android phones and tablets are in progress.
+typing and the agent tools need iOS/iPadOS 27 with Developer Mode. Android phones and tablets (Android 10 or later):
+mirroring, control through the app's accessibility service, camera and files (new, see [Android](#android)).
 
 This is an open-source, self-install project. It is not on the App Store: you build the apps with Xcode and install
 them yourself. Every iOS build must be signed with your own team. A free Personal Team works, but apps it signs stop
@@ -34,43 +35,62 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 
 <table>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/mac-pair.png" height="360" alt="Pair New Device on the Mac"><br><sub>Mac: pairing</sub></td>
-    <td align="center" valign="top"><img src="docs/images/iphone-app.png" height="360" alt="The Mirror Howl app on iPhone"><br><sub>iPhone app</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-device-list.png" height="360" alt="The Mac device list: paired iPhone and iPad with their state, Webcam, Stop Sharing, Open and Forget, and devices available nearby"><br><sub>Mac: the device list</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-pair.png" height="360" alt="Pair New Device on the Mac: steps, a QR code and the 6-digit code"><br><sub>Mac: Pair New Device</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/ipad-app.png" height="360" alt="The Mirror Howl app on iPad"><br><sub>iPad app</sub></td>
-    <td align="center" valign="top"><img src="docs/images/mac-iphone-window.png" height="360" alt="The iPhone mirrored on the Mac, shaped like the iPhone"><br><sub>iPhone mirrored</sub></td>
+    <td align="center" valign="top"><img src="docs/images/iphone-app.png" height="360" alt="The Mirror Howl app on iPhone: the paired Mac, Start Sharing, camera and files"><br><sub>iPhone app</sub></td>
+    <td align="center" valign="top"><img src="docs/images/ipad-app.png" height="360" alt="The Mirror Howl app on iPad: the paired Mac, Start Sharing, camera and files"><br><sub>iPad app</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/mac-ipad-window.png" height="360" alt="The iPad mirrored on the Mac with the toolbar"><br><sub>iPad mirrored with the toolbar</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-iphone-window.png" height="360" alt="The iPhone mirrored on the Mac: a window shaped like the iPhone, with the Dynamic Island and a slim black bezel"><br><sub>iPhone mirrored</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-ipad-window.png" height="360" alt="The iPad mirrored on the Mac with the toolbar shown: Home, App Switcher, Spotlight, Rotate, Screenshot, Screen or Camera, and more"><br><sub>iPad mirrored, toolbar shown</sub></td>
+  </tr>
+  <tr>
     <td align="center" valign="top"><img src="docs/images/mac-ipad-portrait.png" height="360" alt="The iPad in portrait on the Mac"><br><sub>iPad in portrait</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-settings-devices.png" height="360" alt="Mac Settings, Devices: paired devices, connection Direct (peer-to-peer), start sharing automatically"><br><sub>Settings: Devices</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/mac-settings-devices.png" height="360" alt="Mac Settings, Devices"><br><sub>Settings: Devices</sub></td>
-    <td align="center" valign="top"><img src="docs/images/mac-settings-control.png" height="360" alt="Mac Settings, Control: fast touch ready"><br><sub>Settings: Control</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-settings-control.png" height="360" alt="Mac Settings, Control: fast touch ready for each device"><br><sub>Settings: Control</sub></td>
+    <td align="center" valign="top"><img src="docs/images/android-pair.png" height="360" alt="The Android app, not paired: Scan QR Code, Macs nearby, Enter a Code"><br><sub>Android: pairing</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/images/android-app.png" height="360" alt="The Android app, paired: the Mac, Start Sharing, control from the Mac"><br><sub>Android app</sub></td>
+    <td align="center" valign="top"><img src="docs/images/android-files.png" height="360" alt="The Android app: camera and files, Send to Mac with Files and Photos"><br><sub>Android: camera and files</sub></td>
   </tr>
 </table>
 
-<p align="center"><sub>Move the pointer to the top of a device window for the toolbar. Real screenshots from an iPad Pro 11-inch (M4),
-an iPhone 16 and a MacBook Air. Personal names are blurred.</sub></p>
+<p align="center"><sub>Move the pointer to the top of a device window for the toolbar; each button shows its name and shortcut. The
+window turns with the device. Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16 and a MacBook Air, light
+mode where possible. The Mac's name is blurred.</sub></p>
 
 ## What it does
 
 - **Live mirror.** Each device gets its own window, shaped like the device: its real screen corners, a rim (a slim
   black bezel on iPad), the camera dot or Dynamic Island, at real size (1 Mac point per device point, or the largest
   that fits). Several devices can be connected at once. Move the pointer to the top of a window for Home Screen
-  (⌘1), App Switcher (⌘2), Spotlight (⌘3), Rotate (⌘R), Screenshot (⌘S), the Screen/Camera switch and a "…" menu.
+  (⌃⌘H), App Switcher (⌃⌘A), Spotlight (⌃⌘K), Rotate (⌃⌘R), Screenshot (⌃⌘S), the Screen/Camera switch (⌃⌘C) and a
+  "…" menu; each button shows its name and shortcut on hover. Control-Command keeps clear of the Mac's own shortcuts
+  (⌘S, ⌘R, ⌘H, ⌘1 and ⌃⌘F, ⌃⌘Q, ⌃⌘D, ⌃⌘Space stay with macOS and your apps).
+- **Device list.** With no device open, the main window lists every paired device (state, Webcam, Start or Stop
+  Sharing, Open, Forget) and, under Available, the devices nearby with the app open, each with Pair. The menu bar icon
+  lists them too.
+- **Names and appearance.** Devices with the same name are told apart by model (or a short id); right-click a device
+  in the list to rename it. Settings, Devices, Appearance: System, Light or Dark.
+- **Pairing.** Scan the QR code the Mac shows, or pick the Mac on the device (or the device on the Mac) and check that
+  both show the same number, like Bluetooth. A 6-digit code is the fallback.
 - **Control from the Mac.** Click to tap, drag to swipe, hold to long press, type on the Mac keyboard. With fast touch
   a tap reaches the device in about 30 ms.
-- **Start sharing from the Mac.** The Mac starts the screen broadcast by itself (Settings: Start sharing
-  automatically): it opens the sharing sheet on the device and taps Start Sharing with fast touch.
+- **Start sharing in one tap.** The Mac starts the screen broadcast by itself (Settings: Start sharing
+  automatically), or from Start Sharing on the Mac or in the device app: iOS always shows its sharing sheet, and the
+  Mac taps its Start Sharing with fast touch.
 - **Camera.** Front, back wide, ultra wide and telephoto; zoom; Cinematic (background blur) with a blur slider; Center
   Stage; focus and exposure by clicking the picture; manual ISO, shutter, focus and white balance; HDR, resolution,
   frame rate, stabilization; Video Effects; presets; Mac preview tools (grid, histogram, zebra, focus peaking).
   Only what the active camera supports is shown.
 - **Mac webcam.** "Mirror Howl Camera" in FaceTime, Zoom, OBS, browsers and other apps (720p or 1080p).
 - **Files, screenshots and clipboard.** Drop files on a device window to send them. Send files and photos from the
-  device. Screenshots go to your Mac's screenshot folder. Send the Mac clipboard to the device and back.
+  device app, drop them on it (iPad), or use Share, Mirror Howl in Photos, Files and any app. Screenshots go to your Mac's screenshot folder. Send the Mac clipboard to the device and back.
 - **AI agents.** A built-in MCP server lets agents take screenshots, read the text on the screen, tap (by position
   or text), swipe, type, open apps, use the clipboard and system navigation, rotate, control the camera when asked,
   and send files.
@@ -79,44 +99,56 @@ an iPhone 16 and a MacBook Air. Personal names are blurred.</sub></p>
 
 ![Architecture: the iPhone or iPad, the Mac app and the other apps on the Mac](docs/images/architecture.png)
 
-<sub>Source: [docs/images/architecture.excalidraw](docs/images/architecture.excalidraw) (open it in
-[Excalidraw](https://excalidraw.com) to edit).</sub>
+<sub>Source: [docs/images/architecture.excalidraw](docs/images/architecture.excalidraw). Edit it in
+[VS Code online](https://github.dev/proSamik/mirror-howl/blob/main/docs/images/architecture.excalidraw) (with the
+Excalidraw extension) or at [excalidraw.com](https://excalidraw.com).</sub>
 
-1. **The device app (MirrorPad, shown as Mirror Howl)** finds the Mac with Bonjour, pairs with a 6-digit code, has
-   the Start Sharing and Stop Sharing button, streams the camera on request, and sends and receives files.
-2. **The broadcast extension (MirrorPadBroadcast)** encodes every screen frame at the size iOS gives it (HEVC, or
-   H.264 when HEVC can't start; low-latency, adaptive bit rate) and sends it straight to the Mac.
-3. **The direct link.** The device connects to the Mac over peer-to-peer Wi-Fi (AWDL, the link AirDrop and Continuity
+1. **The device app (MirrorHowl, shown as Mirror Howl)** finds the Mac with Bonjour and pairs (QR code, approval with
+   a matching number, or a 6-digit code). It has the Start Sharing and Stop Sharing button, streams the camera on
+   request, and sends and receives files.
+2. **The broadcast extension (MirrorHowlBroadcast)** encodes every screen frame at the size iOS gives it (HEVC, or
+   H.264 when HEVC can't start; low-latency, adaptive bit rate) and sends it straight to the Mac. When the screen stops
+   changing it sends the last frame once more as a sharp keyframe, so a still screen never stays blurry.
+3. **The share extension (MirrorHowlShare)**: Share, Mirror Howl in Photos, Files or any app. It reads the pairing
+   from the App Group and sends the items over its own short connection, so it works whether the app is open or not.
+4. **The direct link.** The device connects to the Mac over peer-to-peer Wi-Fi (AWDL, the link AirDrop and Continuity
    use), not through your Wi-Fi router. Video goes over UDP on that link (signed datagrams, a fresh keyframe when one
-   is lost), with TCP for control and as the fallback. Measured glass-to-glass latency: about 16-19 ms median (21 ms
-   p95) on iPad and about 20-26 ms median (29-38 ms p95, while swiping non-stop) on iPhone. If the direct link is not
+   is lost), with TCP for control and as the fallback. Measured glass-to-glass latency while swiping non-stop: about
+   18 ms median (24 ms p95) on iPad and about 21 ms median (29 ms p95) on iPhone. If the direct link is not
    ready in 3 seconds, the device connects through the router and tries the direct link again every minute.
    Settings, Connection: **Direct** (default) or **Router**.
-4. **The Mac app (Mirror Howl)** decodes the video in hardware and shows the newest frame at once, one window per
-   device, and runs the MCP server on `127.0.0.1:48300`.
-5. **Fast touch (built in)**: the Mac app sends touches, buttons and keys through iOS 27's CoreDevice HID service, over
+5. **The Mac app (Mirror Howl)** decodes the video in hardware and shows the newest frame at once, lists the devices
+   with one window per device, and runs the MCP server on `127.0.0.1:48300`.
+6. **Fast touch (built in)**: the Mac app sends touches, buttons and keys through iOS 27's CoreDevice HID service, over
    the tunnel macOS already keeps to paired devices. Over the same tunnel it uses CoreDevice's other developer
    services to open and list apps, take screenshots, read and set the clipboard, read the lock state and the
    orientation, and rotate. See [docs/coredevice-hid.md](docs/coredevice-hid.md).
-6. **The Mac camera extension (MirrorCamera)**: a Core Media IO camera extension inside the Mac app.
+7. **The Mac camera extension (MirrorHowlCamera)**: a Core Media IO camera extension inside the Mac app.
+8. **Android (Mirror Howl for Android)**: the same protocol and the same Mac app. The phone shares its screen with
+   MediaProjection over the Wi-Fi router (Android has no AWDL), streams its camera with CameraX and sends and receives
+   files. With no CoreDevice on Android, control goes over the app's own connection: the Mac sends touches, gestures,
+   Home, Back, Recents and text (messages `0x60` to `0x67`, [docs/android.md](docs/android.md)), and the app's
+   accessibility service, turned on once on the phone, carries them out.
 
 ### Direct link vs router
 
 Mirror Howl sends the screen over a direct peer-to-peer Wi-Fi link (AWDL, the link AirDrop uses). Most screen
 sharing tools go through your Wi-Fi router instead, so every frame crosses the air twice and waits in the router's queue
-behind other traffic. Measured on the same devices and network, 40 seconds of non-stop swiping, glass-to-glass:
+behind other traffic. Measured on the same devices and network, 40 seconds of non-stop swiping, glass-to-glass (direct
+measured again for this release; router from the earlier measurement):
 
 | Device | Direct, typical (p50) | Direct, worst 5% (p95) | Router, typical (p50) | Router, worst 5% (p95) |
 |---|---|---|---|---|
-| iPad Pro 11-inch (M4) | 17 ms | 26 ms | 24 ms | 98 ms |
-| iPhone 16 | 21 ms | 34 ms | 34 ms | 110 ms |
+| iPad Pro 11-inch (M4) | 18 ms | 24 ms | 24 ms | 98 ms |
+| iPhone 16 | 21 ms | 29 ms | 34 ms | 110 ms |
 
 Through the router the typical delay is about 1.5 times higher and the worst frames are about 4 times later, which
 shows as stutter while scrolling. The router is still the fallback when the direct link is not ready.
 
 ![Direct link vs router: one hop over peer-to-peer Wi-Fi, or two hops through the router with its queue](docs/images/network-paths.png)
 
-<sub>Source: [docs/images/network-paths.excalidraw](docs/images/network-paths.excalidraw).</sub>
+<sub>Source: [docs/images/network-paths.excalidraw](docs/images/network-paths.excalidraw). Edit it in
+[VS Code online](https://github.dev/proSamik/mirror-howl/blob/main/docs/images/network-paths.excalidraw).</sub>
 
 ### The video path
 
@@ -126,35 +158,68 @@ answered with a fresh keyframe, and the bit rate follows the loss the Mac report
 
 ![Video path: ReplayKit, encoder, signed UDP over AWDL, receiver, hardware decode, newest frame](docs/images/video-path.png)
 
-<sub>Source: [docs/images/video-path.excalidraw](docs/images/video-path.excalidraw).</sub>
+<sub>Source: [docs/images/video-path.excalidraw](docs/images/video-path.excalidraw). Edit it in
+[VS Code online](https://github.dev/proSamik/mirror-howl/blob/main/docs/images/video-path.excalidraw).</sub>
 
 ### The control path
 
 Clicks and keys in a device window, and the tools an agent calls, go to one place per device. Touches, buttons and
 typing go through fast touch; apps, screenshots, the clipboard, the lock state and rotation through the other CoreDevice
-services on the same tunnel. Agents read the screen with text recognition (Vision) on the newest picture, and start
-sharing by having the device app open its sharing sheet, then tapping Start Sharing.
+services on the same tunnel. Agents read the screen with text recognition (Vision) on the newest picture (a CoreDevice
+screenshot when the stream is paused). To start sharing, the device app opens its sharing sheet (asked by the Mac, or
+when you tap Start Sharing in it) and tells the Mac where the sheet is; the Mac taps its Start Sharing with fast touch,
+where text recognition found it the first time on that model.
 
-![Control path: you and AI agents, the input router, fast touch and the Agent Bridge](docs/images/control-path.png)
+![Control path: you and AI agents, the input router, fast touch and the CoreDevice services, and Start Sharing](docs/images/control-path.png)
 
-<sub>Source: [docs/images/control-path.excalidraw](docs/images/control-path.excalidraw).</sub>
+<sub>Source: [docs/images/control-path.excalidraw](docs/images/control-path.excalidraw). Edit it in
+[VS Code online](https://github.dev/proSamik/mirror-howl/blob/main/docs/images/control-path.excalidraw).</sub>
 
 The shared code (wire protocol, pairing, files, coordinate mapping, gestures, camera control, the MCP JSON-RPC handling
-the CoreDevice protocol and the text recognition for agents) lives in the `MirrorKit` Swift package and has unit tests.
+the CoreDevice protocol and the text recognition for agents) lives in the `MirrorHowlKit` Swift package and has unit tests.
 
 See [docs/protocol.md](docs/protocol.md) for the wire protocol and [docs/mcp-tools.md](docs/mcp-tools.md) for the tools.
 
-## Setup
+## Run it yourself
 
 You need a Mac with Xcode 26 or later, an iPhone or iPad with iOS or iPadOS 26 or later (27 for fast touch), Wi-Fi
 turned on on both (the mirror uses a direct peer-to-peer link, like AirDrop), and an Apple ID signed in to Xcode. Keep
 both on the same Wi-Fi network as well: pairing over the network and fast touch use it.
 
+### The quick way: three scripts
+
+```sh
+git clone https://github.com/proSamik/mirror-howl.git
+cd mirror-howl
+scripts/setup.sh          # checks Xcode and xcodegen, asks your Team ID and bundle ID prefix, generates the project
+scripts/install-mac.sh    # builds the Mac app (Release) and installs it as /Applications/Mirror Howl.app, then opens it
+scripts/install-ios.sh    # lists the iPhones and iPads it can see
+scripts/install-ios.sh <UDID>   # or: scripts/install-ios.sh all
+```
+
+- `setup.sh` writes `Config/Signing.local.xcconfig` (git-ignored) from the example: your Team ID is in Xcode,
+  Settings, Accounts; the prefix is your own reverse DNS, for example `com.yourname`.
+- `install-mac.sh` keeps exactly one copy: it replaces `/Applications/Mirror Howl.app`, deletes the build folder and
+  makes macOS forget other copies, so the camera extension and Spotlight always find the right one.
+- `install-ios.sh` installs and opens the app with `devicectl`. The first time, connect the device by cable and trust
+  this Mac, turn on Developer Mode (Settings, Privacy & Security, Developer Mode; the device restarts), and with a free
+  account trust yourself on the device (Settings, General, VPN & Device Management).
+
+Then pair (step 4 below). The numbered steps below do the same by hand in Xcode.
+
+### Android
+
+Build and install the Android app with `scripts/install-android.sh` (JDK 21 and the Android SDK command-line tools; no
+Android Studio): see [Android/README.md](Android/README.md). Then pair it like an iPhone (QR code, the Mac in the list
+with matching numbers, or a code). To control the phone from the Mac, turn on Mirror Howl in the phone's Settings,
+Accessibility, once: taps, swipes, long presses, typing, Home, Back and Recents then work from the Mac window and for
+agents, and Start Sharing from the Mac taps Android's consent for you.
+
 ### 1. Get the code and generate the project
 
 ```sh
-git clone <this repository> device-mirroring
-cd device-mirroring
+git clone https://github.com/proSamik/mirror-howl.git
+cd mirror-howl
 brew install xcodegen          # if you do not have it
 cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig
 ```
@@ -164,12 +229,12 @@ reverse-DNS prefix (for example `com.yourname`). This file is git-ignored. Then:
 
 ```sh
 xcodegen generate
-open DeviceMirroring.xcodeproj
+open MirrorHowl.xcodeproj
 ```
 
 ### 2. Build the Mac app
 
-Pick the **MirrorMac** scheme and **My Mac**, then Run. Allow Local Network access when macOS asks. A Release build opens
+Pick the **MirrorHowlMac** scheme and **My Mac**, then Run. Allow Local Network access when macOS asks. A Release build opens
 locked: unlock it with Touch ID or your Mac login (Settings, ⌘,, can turn this off). A Debug build, the default when you
 Run from Xcode, does not lock.
 
@@ -180,18 +245,23 @@ Runtime.
 ### 3. Build the device app
 
 On the iPhone or iPad, turn on Developer Mode (Settings, Privacy & Security, Developer Mode) and connect it to the Mac
-by cable once. Pick the **MirrorPad** scheme and your device, then Run. With a free account, trust yourself on the
+by cable once. Pick the **MirrorHowl** scheme and your device, then Run. With a free account, trust yourself on the
 device: Settings, General, VPN & Device Management.
 
 ### 4. Pair
 
-<p align="center"><img src="docs/images/mac-pair.png" width="460" alt="Pair New Device on the Mac: open Mirror Howl on the device, pick this Mac, enter the 6-digit code"></p>
+<p align="center"><img src="docs/images/mac-pair.png" width="460" alt="Pair New Device on the Mac: a QR code, the 6-digit code and the devices nearby"></p>
 
-1. The Mac window shows a 6-digit code (later: Device, Pair New Device, ⇧⌘P).
-2. On the device, open Mirror Howl, allow Local Network access, pick your Mac and enter the code (or click Copy on
-   the Mac and Paste on the device).
+The Mac window shows Pair New Device with a QR code (later: Device, Pair New Device, ⇧⌘P). Any of these pairs:
 
-Pairing happens once per device. After that the device connects by itself when the app is open, and its window opens.
+- **Scan the QR code** with the device's Camera app (tap the Mirror Howl banner) or with Scan QR Code in the app,
+  then tap Pair.
+- **Pick the Mac** in the app (Macs nearby). Both screens show the same 6-digit number; click **Allow** on the Mac.
+- **Pick the device** on the Mac (Available, Pair). Both show the same number; tap **Allow** on the device.
+- **Enter a Code** in the app: the code under the QR code (or click Copy on the Mac and Paste on the device).
+
+Allow Local Network access on both when asked. Pairing happens once per device. After that the device connects by
+itself when the app is open; click Open (or the device's row) in the device list to see it.
 
 ### 5. Fast touch
 
@@ -202,8 +272,8 @@ that). Settings, Control shows each device's state: "Fast touch (CoreDevice)" or
 ### 6. Share the screen
 
 The Mac starts sharing by itself when the device app connects (Settings, Devices, Start sharing automatically), or
-click **Start Sharing** in the window. On the device, tap **Start Sharing** in Mirror Howl, then **Start Sharing**
-in the sheet. Stop it from the Mac, with **Stop Sharing** in the device app, from Control Center, or from the status
+click **Start Sharing** in the device list or the window. On the device, tap **Start Sharing** in Mirror Howl: iOS
+shows its sharing sheet, and with fast touch the Mac taps its Start Sharing for you (without fast touch, tap it). Stop it from the Mac, with **Stop Sharing** in the device app, from Control Center, or from the status
 pill.
 
 ### 7. Use the device as a Mac camera (optional)
@@ -223,13 +293,13 @@ Extension capability).
 Settings (⌘,), Agent, has a ready-to-paste command:
 
 ```sh
-claude mcp add --transport http device-mirroring http://127.0.0.1:48300/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http mirror-howl http://127.0.0.1:48300/mcp --header "Authorization: Bearer <token>"
 ```
 
 For MCP clients that only speak stdio, use the zero-dependency proxy (Node 18 or later):
 
 ```sh
-claude mcp add device-mirroring -e DEVICE_MIRRORING_TOKEN=<token> -- node /path/to/device-mirroring/mcp/device-mirroring-mcp.mjs
+claude mcp add mirror-howl -e MIRROR_HOWL_TOKEN=<token> -- node /path/to/mirror-howl/mcp/mirror-howl-mcp.mjs
 ```
 
 ## Camera
@@ -250,17 +320,20 @@ Apple offers a managed entitlement, `com.apple.developer.avfoundation.multitaski
 app keep the camera in the background. It needs Apple's approval for your team (see Apple's documentation for
 [`AVCaptureSession.isMultitaskingCameraAccessEnabled`](https://developer.apple.com/documentation/avfoundation/avcapturesession/ismultitaskingcameraaccessenabled)).
 If you have it, add `ENABLE_MULTITASKING_CAMERA = YES` to your `Config/Signing.local.xcconfig`; the build then uses
-`Apps/MirrorPad/MirrorPad+MultitaskingCamera.entitlements`. iPad does not need it.
+`Apps/MirrorHowl/MirrorHowl+MultitaskingCamera.entitlements`. iPad does not need it.
 
 ## Files and screenshots
 
-- **Mac to device:** drop files on a device's window. They go to the Files app: On My iPhone or On My iPad, Device
-  Mirroring, Received. Photos and videos can also be saved to Photos (a switch in the device app).
-- **Device to Mac:** in the device app, Send Files to Mac or Send Photos to Mac. They go to `~/Downloads/Mirror Howl`.
-- **Screenshots:** ⌘S, the strip button or the menu saves a PNG of the current picture into your Mac's screenshot
+- **Mac to device:** drop files on a device's window. They go to the Files app: On My iPhone or On My iPad, Mirror
+  Howl, Received. In the app, Files lists them: tap one to open it (share it or save it to Photos from there), drag it
+  out on iPad, or Show in Files. Photos and videos can also be saved to Photos by themselves (a switch in the app).
+- **Device to Mac:** in the device app, Files, Send to Mac: Files or Photos; drop items on the app (iPad); or Share,
+  Mirror Howl in any app. They go to `~/Downloads/Mirror Howl`. Settings, Files lists the recent ones (Clear, Remove
+  from List, Move to Trash).
+- **Screenshots:** ⌃⌘S, the strip button or the menu saves a PNG of the current picture into your Mac's screenshot
   folder (the one ⌘⇧3 uses, else the Desktop), named like macOS does. Option-drag the picture out of the window to drop
   a PNG anywhere.
-- The device app must be open to send or receive. Files up to 2 GB.
+- The device app must be open to receive. Files up to 2 GB.
 
 ## Privacy
 
@@ -295,15 +368,15 @@ Everything stays on your local network. There is no cloud service, no account an
 
 Debug builds have an overlay (⌥⌘D) with codec, size, frame rate, bit rate, decode time, glass-to-glass latency (p50
 and p95), the network path (peer-to-peer or router) and the transport (UDP or TCP), the input queue and the last input time. Logs are in Console
-under the subsystem `DeviceMirroring` (categories input, network, encoder, camera, errors).
+under the subsystem `MirrorHowl` (categories input, network, encoder, camera, errors).
 
 ## Build and test from the command line
 
 ```sh
 xcodegen generate
-xcodebuild -project DeviceMirroring.xcodeproj -scheme MirrorPad -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project DeviceMirroring.xcodeproj -scheme MirrorMac -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
-(cd MirrorKit && swift test)
+xcodebuild -project MirrorHowl.xcodeproj -scheme MirrorHowl -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project MirrorHowl.xcodeproj -scheme MirrorHowlMac -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO build
+(cd MirrorHowlKit && swift test)
 node mcp/test/proxy.test.mjs
 ```
 
