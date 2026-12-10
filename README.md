@@ -170,8 +170,9 @@ open DeviceMirroring.xcodeproj
 
 ### 2. Build the Mac app
 
-Pick the **MirrorMac** scheme and **My Mac**, then Run. Allow Local Network access when macOS asks. The app opens
-locked: unlock it with Touch ID or your Mac login (Settings, ⌘,, can turn this off).
+Pick the **MirrorMac** scheme and **My Mac**, then Run. Allow Local Network access when macOS asks. A Release build opens
+locked: unlock it with Touch ID or your Mac login (Settings, ⌘,, can turn this off). A Debug build, the default when you
+Run from Xcode, does not lock.
 
 The Mac app is **not sandboxed**: it starts the fast-touch helper, talks to the system's device pairing service and
 writes to your screenshot folder, which the App Sandbox does not allow. It keeps the Hardened Runtime.
@@ -287,7 +288,8 @@ Everything stays on your local network. There is no cloud service, no account an
 - The screen and camera go straight from the device to your Mac over a direct peer-to-peer Wi-Fi link, not through
   your router (unless you pick Router in Settings, or the direct link is not available).
 - Only paired devices are accepted. Pairing uses a one-time 6-digit code and gives the device a long random token.
-- The Mac window locks at launch and after 15 minutes idle (Touch ID or the Mac login).
+- The Mac window locks at launch and after 15 minutes idle (Touch ID or the Mac login). Debug builds run from Xcode
+  do not lock unless you turn it on in Settings.
 - The MCP server only listens on `127.0.0.1`, and agents need the token.
 - Agents see what is on the device screen. They are told to use the camera only when you ask for it. The camera stays
   off until you, an agent you asked, or an app using Device Mirroring Camera turns it on.
