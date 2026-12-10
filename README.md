@@ -40,14 +40,14 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
   </tr>
   <tr>
     <td align="center" valign="top"><img src="docs/images/iphone-app.png" height="360" alt="The Mirror Howl app on iPhone: the paired Mac, Start Sharing, camera and files"><br><sub>iPhone app</sub></td>
-    <td align="center" valign="top"><img src="docs/images/ipad-app.png" height="360" alt="The Mirror Howl app on iPad: the paired Mac, Start Sharing, camera and files"><br><sub>iPad app</sub></td>
+    <td align="center" valign="top"><img src="docs/images/ipad-app.png" height="360" alt="The Mirror Howl app on iPad while it shares: the paired Mac (name blurred), Stop Sharing, camera and files"><br><sub>iPad app</sub></td>
   </tr>
   <tr>
     <td align="center" valign="top"><img src="docs/images/mac-iphone-window.png" height="360" alt="The iPhone mirrored on the Mac: a window shaped like the iPhone, with the Dynamic Island and a slim black bezel"><br><sub>iPhone mirrored</sub></td>
     <td align="center" valign="top"><img src="docs/images/mac-ipad-window.png" height="360" alt="The iPad mirrored on the Mac with the toolbar shown: Home, App Switcher, Spotlight, Rotate, Screenshot, Screen or Camera, and more"><br><sub>iPad mirrored, toolbar shown</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/mac-ipad-portrait.png" height="360" alt="The iPad in portrait on the Mac"><br><sub>iPad in portrait</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-ipad-portrait.png" height="360" alt="The iPad in portrait on the Mac, Calculator open, with the toolbar shown"><br><sub>iPad in portrait, toolbar shown</sub></td>
     <td align="center" valign="top"><img src="docs/images/mac-settings-devices.png" height="360" alt="Mac Settings, Devices: paired devices, connection Direct (peer-to-peer), start sharing automatically"><br><sub>Settings: Devices</sub></td>
   </tr>
   <tr>
@@ -66,7 +66,7 @@ working after 7 days; rebuild to renew them. A separate App Store version withou
 
 <p align="center"><sub>Move the pointer to the top of a device window for the toolbar; each button shows its name and shortcut. The
 window turns with the device. Real screenshots from an iPad Pro 11-inch (M4), an iPhone 16, a realme narzo N53 and a
-MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone app; Pair New Device shows demo data
+MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone and iPad apps; Pair New Device shows demo data
 (a Debug build launched with `-DMDemoPairing YES`), so its QR code holds no real name or address.</sub></p>
 
 ## What it does
