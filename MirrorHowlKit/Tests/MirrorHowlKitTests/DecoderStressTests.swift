@@ -4,7 +4,7 @@ import CoreVideo
 import Foundation
 import Testing
 import VideoToolbox
-@testable import MirrorKit
+@testable import MirrorHowlKit
 
 /// The 89 s hang: a peer closing reset the decoder on the main thread, and VTDecompressionSessionInvalidate waited for
 /// the remote decoder while holding the lock its output callback needed. Now reset never blocks.
