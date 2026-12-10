@@ -96,8 +96,10 @@ can turn them off afterwards.
 
 ### On the device, once
 
-1. **Pair.** On the Mac open Mirror Howl and click **Pair New Device**. On the device, tap the Mac in the list and type
-   the 6-digit code. (No Mac in the list? Both must be on the same Wi-Fi; you can also type the Mac's `address:port`.)
+1. **Pair.** On the Mac open Mirror Howl and click **Pair New Device**. On the device, tap **Scan QR Code** and scan
+   the code the Mac shows (the Camera app or Google Lens works too). Or tap the Mac under Macs nearby and check that both
+   show the same number, then click Allow on the Mac. **Enter a Code** is the fallback. (No Mac in the list? Both must
+   be on the same Wi-Fi; you can also type the Mac's `address:port`.)
 2. **Turn on control.** In the app tap **Turn On** under "Control from the Mac" and switch on Mirror Howl. Android
    blocks this for apps installed outside an app store ("Restricted setting"): open **App Info** from the app, tap the
    menu at the top right, choose **Allow restricted settings**, confirm, then switch Mirror Howl on again.
