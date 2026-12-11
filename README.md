@@ -86,9 +86,9 @@ MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone 
   both show the same number, like Bluetooth. A 6-digit code is the fallback.
 - **Control from the Mac.** Click to tap, drag to swipe, hold to long press, type on the Mac keyboard. With fast touch
   a tap reaches the device in about 30 ms.
-- **Start sharing in one tap.** The Mac starts the screen broadcast by itself (Settings: Start sharing
-  automatically), or from Start Sharing on the Mac or in the device app: iOS always shows its sharing sheet, and the
-  Mac taps its Start Sharing with fast touch.
+- **Start sharing in one tap.** The Mac starts the screen broadcast by itself once, when a device first connects
+  (Settings: Start sharing when a device first connects), or from Start Sharing on the Mac or in the device app: iOS
+  always shows its sharing sheet, and the Mac taps its Start Sharing with fast touch.
 - **Camera.** Front, back wide, ultra wide and telephoto; zoom; Cinematic (background blur) with a blur slider; Center
   Stage; focus and exposure by clicking the picture; manual ISO, shutter, focus and white balance; HDR, resolution,
   frame rate, stabilization; Video Effects; presets; Mac preview tools (grid, histogram, zebra, focus peaking).
@@ -122,8 +122,11 @@ Excalidraw extension) or at [excalidraw.com](https://excalidraw.com).</sub>
    18 ms median (24 ms p95) on iPad and about 21 ms median (29 ms p95) on iPhone. If the direct link is not
    ready in 3 seconds, the device connects through the router and tries the direct link again every minute.
    Settings, Connection: **Direct** (default) or **Router**. When the Mac app quits or relaunches, the iPhone, iPad
-   and Android apps notice within a few seconds (the Mac pings every 2 seconds) and say Reconnecting, then connect again
-   by themselves; a screen broadcast that is running keeps trying for 30 seconds and carries on.
+   and Android apps notice within a few seconds (the Mac pings every 2 seconds) and connect again by themselves; a
+   screen broadcast that is running keeps trying for 30 seconds and carries on. On iPhone and iPad the Mac's row says
+   "Paired, connecting…" meanwhile. If the Mac is still away after 15 seconds, it says "Paired, Mac not found" and a
+   message says what to do (open Mirror Howl on the Mac, wake it, same Wi-Fi), with Try Again. Only when iOS reports
+   that Local Network is off for Mirror Howl does the message ask you to turn it on, with Open Settings.
 5. **The Mac app (Mirror Howl)** decodes the video in hardware and shows the newest frame at once, lists the devices
    with one window per device, and runs the MCP server on `127.0.0.1:48300`.
 6. **Fast touch (built in)**: the Mac app sends touches, buttons and keys through iOS 27's CoreDevice HID service, over
@@ -287,8 +290,9 @@ that). Settings, Control shows each device's state: "Fast touch (CoreDevice)" or
 
 ### 6. Share the screen
 
-The Mac starts sharing by itself when the device app connects (Settings, Devices, Start sharing automatically), or
-click **Start Sharing** in the device list or the window. On the device, tap **Start Sharing** in Mirror Howl: iOS
+The Mac starts sharing by itself once each time it opens, the first time the device app connects (Settings, Devices,
+Start sharing when a device first connects). After that, and whenever you stopped sharing (it stays stopped across
+reconnects and restarts until you start it again), click **Start Sharing** in the device list or the window. On the device, tap **Start Sharing** in Mirror Howl: iOS
 shows its sharing sheet, and with fast touch the Mac taps its Start Sharing for you (without fast touch, tap it). Stop it from the Mac, with **Stop Sharing** in the device app, from Control Center, or from the status
 pill.
 
