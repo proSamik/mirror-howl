@@ -10,6 +10,8 @@ struct MirrorHowlMacApp: App {
         // Started as the text recognition helper (a fresh Vision reader, see TextReader): read one picture and exit.
         TextReader.runAsHelperIfAsked()
         TextReader.helperExecutable = Bundle.main.executableURL
+        // Builds before 0.4.0 had another bundle id: bring their settings over before anything reads them.
+        LegacyMigration.copyOldDefaults()
         TextReader.shared.simulateBrokenReader = UserDefaults.standard.bool(forKey: "DMSimulateBrokenTextReader")
         let model = MacModel()
         _model = State(initialValue: model)
