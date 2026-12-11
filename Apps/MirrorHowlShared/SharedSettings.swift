@@ -7,8 +7,28 @@ import MirrorHowlKit
 struct SharedSettings: @unchecked Sendable {
     let defaults: UserDefaults
 
-    /// App Group id from Info.plist (MirrorAppGroup = group.$(BUNDLE_ID_PREFIX).mirrorhowl).
-    static var appGroup: String? { Bundle.main.object(forInfoDictionaryKey: "MirrorAppGroup") as? String }
+    /// The App Group this build is signed for. Normally Info.plist's MirrorAppGroup (group.$(BUNDLE_ID_PREFIX).mirrorhowl).
+    /// A re-signed copy (AltStore, Sideloadly and similar sideloading tools) gets a new group id that Info.plist does not
+    /// know, so the groups in this bundle's embedded.mobileprovision are tried next: the first one iOS gives a container
+    /// for is the one the app and its extensions share.
+    static let appGroup: String? = {
+        let fromInfo = Bundle.main.object(forInfoDictionaryKey: "MirrorAppGroup") as? String
+        let candidates = (fromInfo.map { [$0] } ?? []) + provisionedAppGroups().filter { $0 != fromInfo }
+        let usable = candidates.first { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil }
+        return usable ?? fromInfo
+    }()
+
+    /// App Groups listed in this bundle's embedded.mobileprovision (none in App Store and TestFlight builds).
+    static func provisionedAppGroups() -> [String] {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil),
+              let entitlements = (plist as? [String: Any])?["Entitlements"] as? [String: Any],
+              let groups = entitlements["com.apple.security.application-groups"] as? [String] else { return [] }
+        return groups.filter { !$0.contains("*") }
+    }
 
     init() {
         defaults = Self.appGroup.flatMap { UserDefaults(suiteName: $0) } ?? .standard
