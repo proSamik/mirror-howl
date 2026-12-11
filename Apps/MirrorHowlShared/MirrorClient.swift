@@ -62,6 +62,8 @@ final class MirrorClient: @unchecked Sendable {
     private var attempts: [Attempt] = []
     private var currentAttempt: Attempt?
     private var authenticated = false
+    /// An attempt was blocked by the Local Network privacy setting (not merely unanswered).
+    private var localNetworkDenied = false
     private var timeout: DispatchWorkItem?
     /// The Bonjour endpoint of the Mac (peer-to-peer needs it: an IP address resolves only on the router's network).
     private var serviceEndpoint: NWEndpoint?
@@ -149,6 +151,7 @@ final class MirrorClient: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + wait) {
             self.serviceEndpoint = endpoints.first { if case .service = $0 { return true }; return false }
             self.attempts = Self.plan(endpoints, mode: self.mode)
+            self.localNetworkDenied = false
             self.tryNext()
         }
     }
@@ -190,9 +193,20 @@ final class MirrorClient: @unchecked Sendable {
         return params
     }
 
+    /// Why every attempt failed: Local Network only when iOS said it blocked one; otherwise the Mac didn't answer
+    /// (its app is closed, it is asleep, or it is on another network).
+    private var outOfAttempts: FriendlyError.Kind { localNetworkDenied ? .localNetworkBlocked : .macNotFound }
+
+    /// Notes whether iOS's Local Network setting blocked this attempt (a policy-denied error or path).
+    private func noteDenied(_ error: NWError?, _ c: NWConnection) {
+        guard FriendlyError.isLocalNetworkDenied(error, unsatisfiedReason: c.currentPath?.unsatisfiedReason) else { return }
+        if !localNetworkDenied { networkLog.error("Local Network is off for this app (policy denied)") }
+        localNetworkDenied = true
+    }
+
     private func tryNext() {
         guard !attempts.isEmpty else {
-            setState(.failed(.macNotFound))
+            setState(.failed(outOfAttempts))
             return
         }
         let attempt = attempts.removeFirst()
@@ -235,6 +249,7 @@ final class MirrorClient: @unchecked Sendable {
             }
             receive(c)
         case .failed, .cancelled:
+            if case .failed(let error) = s, !authenticated { noteDenied(error, c) }
             if !authenticated {
                 timeout?.cancel()
                 connection = nil
@@ -248,13 +263,14 @@ final class MirrorClient: @unchecked Sendable {
                 setState(.closed)
             }
         case .waiting(let error):
-            // Often "Local Network" denied (NWError.dns or policy): say so instead of waiting forever.
+            // No answer (no Bonjour service, connection refused) or Local Network denied: don't wait forever. Only
+            // a policy-denied error or path counts as Local Network; anything else means the Mac isn't there.
             networkLog.error("connection waiting: \(error.localizedDescription, privacy: .public)")
             if !authenticated {
+                noteDenied(error, c)
+                _ = FriendlyError.classify(error, context: "connection waiting") // logs the details
                 timeout?.cancel(); c.cancel(); connection = nil
-                if attempts.isEmpty {
-                    setState(.failed(FriendlyError.classify(error, context: "connection waiting")))
-                } else { tryNext() }
+                tryNext()
             }
         default:
             break
