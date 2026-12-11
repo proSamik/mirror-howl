@@ -311,7 +311,9 @@ public enum ConnectionMode: String, Codable, Sendable, CaseIterable {
 /// Mac knows whether to go back to another app after it brought this one forward.
 public struct AppState: Codable, Sendable, Equatable {
     public var inFront: Bool
-    public init(inFront: Bool) { self.inFront = inFront }
+    /// The device's broadcast is running (it may be reconnecting after the Mac app restarted). Missing from older apps.
+    public var sharing: Bool?
+    public init(inFront: Bool, sharing: Bool? = nil) { self.inFront = inFront; self.sharing = sharing }
 }
 
 public struct ExtensionStatus: Codable, Sendable, Equatable {
