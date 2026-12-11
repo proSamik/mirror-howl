@@ -53,9 +53,9 @@ struct IPadsSettings: View {
                 Text("Direct connects the device to this Mac over peer-to-peer Wi-Fi, like AirDrop. It is faster and smoother, especially on iPhone. Router goes through your Wi-Fi network instead.")
             }
             Section {
-                Toggle("Start sharing automatically", isOn: $model.autoStartSharing)
+                Toggle("Start sharing when a device first connects", isOn: $model.autoStartSharing)
             } footer: {
-                Text("When a paired device's app connects or the device is unlocked, the Mac starts screen sharing with fast touch: it opens the sharing sheet and taps Start Sharing. It does not restart sharing you stopped from the Mac.")
+                Text("Once each time this app opens, the first time a paired device's app connects, the Mac starts screen sharing with fast touch: it opens the sharing sheet and taps Start Sharing. After that, sharing starts only when you ask. If you stop sharing, on the device or the Mac, it stays stopped until you start it again.")
             }
             Section {
                 Toggle("Require Touch ID to open", isOn: Bindable(model.appLock).requireUnlock)
