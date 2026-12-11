@@ -98,9 +98,12 @@ public struct ScreenShareAutomation: Sendable {
         var lastTapPoint: (x: Double, y: Double)?
         var alertTaps = 0
         var streaming = false
+        // The last read's error while reads fail: then the sheet may well be up, the Mac just could not read it.
+        var readFailure: Error?
         while clock.now < deadline {
             if await isStreaming() { streaming = true; break }
-            let items = (try? await readScreen()) ?? []
+            let items: [ScreenTextItem]
+            do { items = try await readScreen(); readFailure = nil } catch { items = []; readFailure = error }
             if await isStreaming() { streaming = true; break }
             if Self.isStoppedAlert(items) {
                 // Tap OK; when it is not read or the alert stays (seen on iPhone: it can ignore touches), Home
@@ -122,6 +125,9 @@ public struct ScreenShareAutomation: Sendable {
             }
         }
         guard streaming else {
+            if lastTap == nil, let readFailure {
+                throw HubError("The Mac could not read the device's screen to find Start Sharing (\(readFailure.localizedDescription)). Tap Start Sharing on the device.")
+            }
             throw HubError(lastTap == nil
                 ? "The Start Sharing sheet did not appear on the device. Take a screenshot to see what is on screen."
                 : "Start Sharing was tapped, but no screen picture arrived. Check that the device app is paired and the Mac is on the same Wi-Fi.")
