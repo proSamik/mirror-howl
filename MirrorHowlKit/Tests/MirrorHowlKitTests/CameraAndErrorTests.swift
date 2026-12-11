@@ -57,8 +57,14 @@ struct FriendlyErrorTests {
             #expect(m.text.hasSuffix("."), "\(k)")
             for bad in ["Error", "error", "-1", "NW", "POSIX", "OSStatus", "nil", "Optional"] { #expect(!m.text.contains(bad), "\(k): \(bad)") }
         }
-        #expect(FriendlyError.message(.localNetworkBlocked).text == "Mirror Howl can't see your Mac. Turn on Local Network in Settings.")
+        #expect(FriendlyError.message(.localNetworkBlocked).text == "Mirror Howl needs Local Network to find your Mac. Turn it on in Settings.")
         #expect(FriendlyError.message(.localNetworkBlocked).action == .openSettings)
+        #expect(FriendlyError.message(.macNotFound, mac: "Samik's MacBook Air").text
+                == "Can't reach Samik's MacBook Air. Open Mirror Howl on the Mac, wake it if it's asleep, and keep both on the same Wi-Fi.")
+        #expect(FriendlyError.message(.macNotFound, mac: " ").text.hasPrefix("Can't reach your Mac."))
+        #expect(FriendlyError.message(.macNotFound).action == .tryAgain) // never Open Settings: Local Network is fine
+        #expect(!FriendlyError.message(.macNotFound).text.contains("Local Network"))
+        #expect(FriendlyError.Action.tryAgain.title == "Try Again")
         #expect(FriendlyError.message(.cameraDenied).action == .openSettings)
         #expect(FriendlyError.message(.noSpace(device: "iPhone")).text == "Not enough space on this iPhone.")
         #expect(FriendlyError.message(.unknown).text == "Something went wrong. Try again.")
@@ -68,14 +74,56 @@ struct FriendlyErrorTests {
 
     @Test func systemErrorsAreClassified() {
         #expect(FriendlyError.classify(NWError.posix(.ECONNREFUSED)) == .macNotFound)
-        #expect(FriendlyError.classify(NWError.dns(-65555)) == .localNetworkBlocked)
-        #expect(FriendlyError.classify(NWError.posix(.EPERM)) == .localNetworkBlocked)
+        // Only the policy-denied DNS error means Local Network is off.
+        #expect(FriendlyError.classify(NWError.dns(-65570)) == .localNetworkBlocked)
+        #expect(FriendlyError.classify(NWError.dns(-65555)) == .macNotFound)
+        #expect(FriendlyError.classify(NWError.dns(-65554)) == .macNotFound) // no such record: the Mac app is closed
+        #expect(FriendlyError.classify(NWError.posix(.EPERM)) == .macNotFound)
+        #expect(FriendlyError.classify(NWError.posix(.ENETDOWN)) == .macNotFound)
         #expect(FriendlyError.classify(CocoaError(.fileWriteOutOfSpace), device: "iPad") == .noSpace(device: "iPad"))
         #expect(FriendlyError.classify(NSError(domain: "AVFoundationErrorDomain", code: -11852)) == .cameraDenied)
         #expect(FriendlyError.classify(NSError(domain: "AVFoundationErrorDomain", code: -11804)) == .cameraBusy)
         #expect(FriendlyError.classify(NSError(domain: "com.apple.ReplayKit.RPRecordingErrorDomain", code: -5803)) == .broadcastStopped)
         #expect(FriendlyError.classify(NSError(domain: "Whatever", code: 42)) == .unknown)
         #expect(FriendlyError.classify(FileTransferError("x.mov is larger than the 2 GB limit.")) == .fileTooBig)
+    }
+
+    @Test func localNetworkIsBlamedOnlyWhenDenied() {
+        #expect(FriendlyError.isLocalNetworkDenied(.dns(FriendlyError.policyDeniedCode)))
+        #expect(FriendlyError.isLocalNetworkDenied(nil, unsatisfiedReason: .localNetworkDenied))
+        #expect(FriendlyError.isLocalNetworkDenied(.posix(.ECONNREFUSED), unsatisfiedReason: .localNetworkDenied))
+        #expect(!FriendlyError.isLocalNetworkDenied(nil))
+        #expect(!FriendlyError.isLocalNetworkDenied(.dns(-65554)))
+        #expect(!FriendlyError.isLocalNetworkDenied(.dns(-65537)))
+        #expect(!FriendlyError.isLocalNetworkDenied(.posix(.ECONNREFUSED)))
+        #expect(!FriendlyError.isLocalNetworkDenied(.posix(.ETIMEDOUT), unsatisfiedReason: .notAvailable))
+        #expect(!FriendlyError.isLocalNetworkDenied(.posix(.EPERM), unsatisfiedReason: .wifiDenied))
+    }
+
+    @Test func reconnectStaysQuietThenSaysWhy() {
+        // A Mac app restart takes about 9 s: nothing shown for the first 15 s.
+        #expect(!ReconnectNotice.shouldShow(.macNotFound, failingFor: 0, userAsked: false))
+        #expect(!ReconnectNotice.shouldShow(.macNotFound, failingFor: 9, userAsked: false))
+        #expect(!ReconnectNotice.shouldShow(.macNotFound, failingFor: 14.9, userAsked: false))
+        #expect(ReconnectNotice.shouldShow(.macNotFound, failingFor: 15, userAsked: false))
+        // Try Again: the answer comes at once.
+        #expect(ReconnectNotice.shouldShow(.macNotFound, failingFor: 1, userAsked: true))
+        // Local Network off is said at once.
+        #expect(ReconnectNotice.shouldShow(.localNetworkBlocked, failingFor: 0, userAsked: false))
+        #expect(ReconnectNotice.shouldShow(.notPaired, failingFor: 0, userAsked: false))
+    }
+
+    @Test func macRowAgreesWithTheBanner() {
+        #expect(ReconnectNotice.rowStatus(connected: true, problem: nil) == "Paired, connected")
+        #expect(ReconnectNotice.rowStatus(connected: true, problem: .macNotFound) == "Paired, connected")
+        #expect(ReconnectNotice.rowStatus(connected: false, problem: nil) == "Paired, connecting…")
+        #expect(ReconnectNotice.rowStatus(connected: false, problem: .macNotFound) == "Paired, Mac not found")
+        #expect(ReconnectNotice.rowStatus(connected: false, problem: .localNetworkBlocked) == "Paired, Local Network off")
+        for kind: FriendlyError.Kind in [.macNotFound, .localNetworkBlocked, .notPaired, .versionMismatch] {
+            let row = ReconnectNotice.rowStatus(connected: false, problem: kind)
+            #expect(!FriendlyError.message(kind).text.contains(row.replacingOccurrences(of: "Paired, ", with: "")), "\(kind)")
+            #expect(!row.contains("·"))
+        }
     }
 
     @Test func macReasonsAreClassified() {
@@ -233,5 +281,72 @@ struct ProCameraTests {
         #expect(p.iso == 400 && p.exposureMode == "manual" && p.temperature == 4300 && p.zoom == 2 && p.colorSpace == "sRGB")
         let data = try JSONEncoder().encode(["Studio": p])
         #expect(try JSONDecoder().decode([String: CameraSettings].self, from: data)["Studio"] == p)
+    }
+}
+
+@Suite("Automatic Start Sharing")
+struct AutoShareRuleTests {
+    @Test func startsOnceOnTheFirstConnection() {
+        var rule = AutoShareRule()
+        #expect(rule.mayAutoStart(settingOn: true))
+        #expect(!rule.mayAutoStart(settingOn: false))
+        rule.autoStarting()
+        rule.sharingConnected()
+        // The broadcast crashed (no goodbye) or the device reconnected: not again this session.
+        rule.sharingEnded(saidGoodbye: false, paused: false, locked: false)
+        #expect(!rule.userStopped)
+        #expect(!rule.mayAutoStart(settingOn: true))
+    }
+
+    @Test func aFailedAutomaticStartIsNotRetried() {
+        var rule = AutoShareRule()
+        rule.autoStarting()
+        #expect(!rule.mayAutoStart(settingOn: true))
+    }
+
+    @Test func aStopIsRememberedAcrossSessions() {
+        var rule = AutoShareRule()
+        rule.autoStarting(); rule.sharingConnected()
+        rule.sharingEnded(saidGoodbye: true, paused: false, locked: false) // Stop Sharing on the device
+        #expect(rule.userStopped)
+        // Mac app restart: a new session starts from the remembered stop.
+        let next = AutoShareRule(userStopped: rule.userStopped)
+        #expect(!next.mayAutoStart(settingOn: true))
+    }
+
+    @Test func stopFromTheMacIsRemembered() {
+        var rule = AutoShareRule()
+        rule.sharingConnected()
+        rule.stoppedFromMac()
+        rule.sharingEnded(saidGoodbye: true, paused: false, locked: false)
+        #expect(!AutoShareRule(userStopped: rule.userStopped).mayAutoStart(settingOn: true))
+    }
+
+    @Test func aLockIsNotAStop() {
+        var rule = AutoShareRule()
+        rule.sharingConnected()
+        rule.sharingEnded(saidGoodbye: true, paused: true, locked: false)
+        rule.sharingEnded(saidGoodbye: true, paused: false, locked: true)
+        #expect(!rule.userStopped)
+        #expect(AutoShareRule(userStopped: rule.userStopped).mayAutoStart(settingOn: true))
+    }
+
+    @Test func startingAgainClearsTheStop() {
+        var rule = AutoShareRule(userStopped: true)
+        #expect(!rule.mayAutoStart(settingOn: true))
+        rule.startRequested() // Start Sharing on the Mac or an agent
+        #expect(!rule.userStopped)
+        #expect(!rule.mayAutoStart(settingOn: true)) // started by hand this session: no automatic start on top
+        var fromDevice = AutoShareRule(userStopped: true)
+        fromDevice.sharingConnected() // Start Sharing in the device app
+        #expect(AutoShareRule(userStopped: fromDevice.userStopped).mayAutoStart(settingOn: true))
+    }
+
+    @Test func aBroadcastThatKeptRunningUsesTheSessionsStart() {
+        // The Mac app restarted while the device was sharing: the broadcast reconnects by itself.
+        var rule = AutoShareRule()
+        rule.sharingConnected()
+        rule.sharingEnded(saidGoodbye: true, paused: false, locked: false) // then the person stops it
+        #expect(!rule.mayAutoStart(settingOn: true))
     }
 }
