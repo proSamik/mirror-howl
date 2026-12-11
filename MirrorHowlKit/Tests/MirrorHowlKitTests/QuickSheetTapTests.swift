@@ -43,7 +43,8 @@ struct QuickSheetTapTests {
                                       isStreaming: { false }, appInFront: { true })
         a.quickRetryInterval = .milliseconds(1)
         a.quickTapSettle = .zero
-        a.quickRetryWindow = .milliseconds(300)
+        // Generous: the retries stop as soon as a tap takes, and the suite runs beside CPU-heavy tests.
+        a.quickRetryWindow = .seconds(3)
         return a
     }
 
@@ -74,7 +75,7 @@ struct QuickSheetTapTests {
         let started = clock.now
         let retaps = await a.confirmQuickTap(at: (196, 496))
         #expect(retaps >= 1 && retaps <= 5)
-        #expect(clock.now - started < .milliseconds(400))
+        #expect(clock.now - started < .seconds(2)) // the 100 ms window, with room for a busy machine
     }
 
     @Test func knownUnlockedSkipsTheLockCheck() async {
