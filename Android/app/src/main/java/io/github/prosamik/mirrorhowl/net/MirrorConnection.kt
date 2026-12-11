@@ -1,5 +1,6 @@
 package io.github.prosamik.mirrorhowl.net
 
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import io.github.prosamik.mirrorhowl.protocol.AuthResult
@@ -9,6 +10,7 @@ import io.github.prosamik.mirrorhowl.protocol.Frame
 import io.github.prosamik.mirrorhowl.protocol.FrameParser
 import io.github.prosamik.mirrorhowl.protocol.Goodbye
 import io.github.prosamik.mirrorhowl.protocol.Hello
+import io.github.prosamik.mirrorhowl.protocol.Liveness
 import io.github.prosamik.mirrorhowl.protocol.MessageType
 import io.github.prosamik.mirrorhowl.protocol.MirrorProtocol
 import io.github.prosamik.mirrorhowl.protocol.MonoClock
@@ -91,6 +93,9 @@ class MirrorConnection(
     @Volatile private var learnedToken: String? = null
     /** The Mac is asking its user (pairing by approval, up to a minute): the 8 s answer timeout does not apply. */
     @Volatile private var waitingForUser = false
+    /** Once trusted: closed when the Mac stays silent (it pings every 2 s), see [Liveness]. */
+    private val liveness = Liveness(SystemClock.elapsedRealtime())
+    @Volatile private var watchdog: java.util.concurrent.ScheduledFuture<*>? = null
 
     // UDP video, offered by the Mac after the hello.
     @Volatile private var udp: DatagramSocket? = null
@@ -112,7 +117,30 @@ class MirrorConnection(
         if (state == s) return
         state = s
         Log.i(TAG, "${role()}: $s")
+        if (s == State.Ready) startWatchdog()
         listener.onState(this, s)
+    }
+
+    private fun startWatchdog() {
+        if (watchdog != null || closed.get()) return
+        liveness.heard(SystemClock.elapsedRealtime())
+        watchdog = runCatching { timers.scheduleWithFixedDelay({ watchdogTick() }, 1, 1, TimeUnit.SECONDS) }.getOrNull()
+    }
+
+    private fun watchdogTick() {
+        val now = SystemClock.elapsedRealtime()
+        if (!liveness.tick(now) || closed.get() || !isReady) return
+        Log.i(TAG, "${role()}: nothing from the Mac for ${liveness.silenceSeconds(now)} s; the connection is dead")
+        shutdown()
+        setState(State.Closed)
+    }
+
+    /** Checks now that the Mac still answers (its service just came back, so it may have restarted): a ping, and the
+     *  connection is closed if nothing arrives within 2.5 s. */
+    fun checkAlive() {
+        if (!isReady || closed.get() || !liveness.startCheck(SystemClock.elapsedRealtime())) return
+        Log.i(TAG, "${role()}: checking that the Mac still answers")
+        send(Frame(MessageType.PING, Channel.CONTROL, PingPayload.ping(MonoClock.nowMicros())))
     }
 
     private fun role() = when (opening) {
@@ -167,6 +195,7 @@ class MirrorConnection(
             while (!closed.get()) {
                 val n = input.read(buf)
                 if (n < 0) break
+                if (n > 0) liveness.heard(SystemClock.elapsedRealtime())
                 for (frame in parser.append(buf, 0, n)) handle(frame, s)
             }
         } catch (e: Exception) {
