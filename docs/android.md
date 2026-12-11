@@ -1,6 +1,6 @@
 # Android (protocol version 1 additions)
 
-The Android app (`Android/`, package `io.github.prosamik.mirrorhowl`) speaks the same wire protocol as the iPhone and
+The Android app (`Android/`, application id `com.prosamik.mirrorhowl`) speaks the same wire protocol as the iPhone and
 iPad app ([protocol.md](protocol.md)): the same Bonjour service, pairing, `hello`, frames, video, UDP, camera and files.
 This page lists what is different on Android and the messages added for control. Nothing here changes an existing
 layout; the new message types are `0x60` to `0x67`, which no other message uses.
@@ -60,7 +60,7 @@ protocol.md (`040554`) and two more made with Python's hashlib.
 
 ```json
 {
-  "appBundleId": "io.github.prosamik.mirrorhowl", "deviceFamily": "android", "deviceId": "6F1C...",
+  "appBundleId": "com.prosamik.mirrorhowl", "deviceFamily": "android", "deviceId": "6F1C...",
   "displayCornerRadius": 28.5, "model": "RMX3761", "name": "realme RMX3761", "orientation": 1, "scale": 2.0,
   "screenHeightPixels": 1600, "screenHeightPoints": 800.0, "screenWidthPixels": 720, "screenWidthPoints": 360.0,
   "systemName": "Android", "systemVersion": "15"
