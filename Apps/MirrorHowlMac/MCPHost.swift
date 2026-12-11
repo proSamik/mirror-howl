@@ -16,6 +16,9 @@ final class MCPHost {
     private(set) var lastTool: String?
     private(set) var lastActivity: Date?
 
+    /// The AI tools that Settings, Agent connects with one click.
+    let clients = AgentConnections()
+
     @ObservationIgnored private var http: HTTPServer?
     @ObservationIgnored private var hub: (any DeviceHub)?
 
@@ -33,11 +36,6 @@ final class MCPHost {
     }
 
     var endpoint: String { "http://127.0.0.1:\(port)/mcp" }
-
-    /// Ready to paste in Terminal.
-    var claudeCommand: String {
-        "claude mcp add --transport http mirror-howl \(endpoint) --header \"Authorization: Bearer \(token)\""
-    }
 
     /// For clients that only speak stdio.
     var stdioCommand: String {
@@ -74,8 +72,11 @@ final class MCPHost {
     }
 
     func regenerateToken() {
+        let oldToken = token
         token = Pairing.makeToken()
         UserDefaults.standard.set(token, forKey: "mcpToken")
         restart()
+        // Tools connected with the old token get the new one, so they keep working.
+        clients.serverChanged(oldURL: endpoint, oldToken: oldToken, url: endpoint, token: token)
     }
 }
