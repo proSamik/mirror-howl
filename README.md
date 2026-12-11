@@ -473,7 +473,11 @@ node mcp/test/proxy.test.mjs
 ```
 
 Release files (the DMG, the sideload IPA, the APK and their checksums) are built and uploaded to the GitHub release
-with `scripts/release-assets.sh`. It needs the maintainer's signing identities and keys; see the comment at its top.
+with `scripts/release-assets.sh`. It needs the maintainer's signing identities and keys; see the comment at its top. With `--testflight` it also uploads the
+iPhone and iPad app to App Store Connect. Build numbers are simple counters in `project.yml`: `IOS_BUILD_NUMBER` (the
+last App Store Connect upload; the script raises it by one for each upload and commits it, so builds read 0.4.0 (1),
+0.4.0 (2) and so on) and `MAC_BUILD_NUMBER` (raise it by hand when the Mac app changes). Android keeps `versionCode`
+in `Android/app/build.gradle.kts`, raised by one for each release.
 
 ## Related project
 
