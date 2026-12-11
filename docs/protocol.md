@@ -99,7 +99,7 @@ Message types:
 | `0x4A` | videoFeedback | Mac to device | JSON `VideoFeedback` `{"channel", "lossPercent", "received"}`, every second while UDP video flows |
 | `0x4B` | extensionStatus | Broadcast extension to Mac | JSON `ExtensionStatus` `{"paused"}` when ReplayKit pauses or resumes (device locked), `{"memoryMB", "peakMB"}` every 5 s |
 | `0x4C` | openBroadcastPicker | Mac to device app | none: open the broadcast picker (the app is in front) |
-| `0x4D` | appState      | device app to Mac | JSON `AppState` `{"inFront": true}` |
+| `0x4D` | appState      | device app to Mac | JSON `AppState` `{"inFront": true, "sharing": false}` (`sharing` optional) |
 | `0x4E` | confirmBroadcastSheet | device app to Mac | none: the user tapped Start Sharing in the app; tap the sheet's Start Sharing |
 | `0x4F` | broadcastSheetShown | device app to Mac | JSON `SheetFrame` `{"x", "y", "width", "height"}`: the sharing sheet is up; the area it is in, in screen points |
 | `0x50` | fileBegin     | both        | JSON `FileBegin`            |
@@ -317,7 +317,10 @@ Starting a broadcast needs the system sheet. The Mac brings the device app to th
 on the app connection; the app opens its broadcast picker as a tap on its button would (Mirror Howl is preselected),
 and the Mac taps the sheet's Start Sharing (see docs/mcp-tools.md, start_screen_share). The app sends `appState`
 `{"inFront": true}` when it connects and whenever it comes to the front or goes to the background (a system sheet or
-alert over it still counts as in front), so the Mac knows whether to go back to another app afterwards.
+alert over it still counts as in front), so the Mac knows whether to go back to another app afterwards. Newer apps add
+`"sharing": true` while their broadcast runs: after the Mac app restarts, the broadcast reconnects by itself, so the
+Mac waits for it (up to 15 s) instead of opening the sheet, which would then offer Stop Sharing. Older apps leave it
+out.
 
 On the device, the app's Start Sharing button opens the same sheet (iOS always asks there) and sends
 `confirmBroadcastSheet` on the app connection. When fast touch is ready, the Mac then reads the screen and taps the sheet's
@@ -334,8 +337,11 @@ counts down about 3 s after Start), it falls back to reading the screen. Reading
 needs a CoreDevice screenshot (about 0.3 s on an iPhone) and text recognition, so each check takes longer than 100 ms. The broadcast extension writes whether it is sharing
 to the App Group (`broadcasting`) and posts the Darwin notification `<app group>.broadcastChanged`; the app's button
 reads it and says Stop Sharing while it is on. Stop Sharing posts `<app group>.stopBroadcast`, and the extension ends
-the broadcast ("Sharing stopped on the iPad."). iOS then shows its own "Live Broadcast ... has stopped" alert; an
-extension cannot end a broadcast without it.
+the broadcast. A stop someone asked for (Stop Sharing in the app, or `stopBroadcast` from the Mac) ends it with no
+error (`finishBroadcastWithError` is called with nil through its Objective-C entry point), so iOS shows no "Live
+Broadcast ... has stopped" alert. Only a broadcast that ends because of a problem (the Mac refused it or stayed away
+for 30 s) ends with an error, and iOS shows that alert with the reason. Older device apps always raise it; the Mac
+then closes it (OK) right after its own stop.
 
 ## Camera
 
@@ -368,6 +374,19 @@ The Mac saves into `~/Downloads/Mirror Howl`; the device saves into Documents/Re
 
 The Mac sends `ping` every 2 seconds (the first after 0.5 s) and closes a connection that has sent nothing for 20
 seconds. The device answers with `pong`, adding its own clock.
+
+The device watches the other way (iPhone, iPad, the broadcast extension and Android): once a connection is trusted,
+it is dead when nothing at all has arrived from the Mac for 7 seconds (about three missed pings), and the device
+closes it and connects again. This covers a Mac app that quit or relaunched without its `goodbye` reaching the device,
+or a link that went away; TCP alone can take minutes to notice. Time the device spent suspended or asleep does not
+count. When the Mac's `_devmirror._tcp` service appears again on the network (often because the Mac app just
+started), a connected device sends its own `ping` at once and closes the connection if no byte comes back within
+2.5 seconds; a device that is not connected connects at once instead of waiting for its next try. The Mac answers a
+device's `ping` with `pong`, as it always has, so this needs no new message and works with every Mac version.
+
+The broadcast extension does not end the broadcast when its connection drops: it connects again every 2 seconds for
+30 seconds (the Mac app relaunching), and ends it only after that, or at once when the Mac refused it (wrong token or
+version) or asked it to stop.
 
 ## Network
 
