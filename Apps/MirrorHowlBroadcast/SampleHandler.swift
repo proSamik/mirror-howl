@@ -30,8 +30,8 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     /// broadcast keeps trying to connect for `reconnectWindow` before it ends.
     private var lostSince: Date?
     private let reconnectWindow: TimeInterval = 30
-    /// The broadcast reached the Mac once. After that only a refusal by the Mac ends it at once: while the Mac app
-    /// restarts, its Bonjour service is briefly gone and the lookup fails like a blocked Local Network would.
+    /// The broadcast reached the Mac once. Before that, a Mac that doesn't answer (its app closed, asleep, another
+    /// network) ends the broadcast after `ReconnectNotice.quietPeriod`, not the full `reconnectWindow`.
     private var everConnected = false
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
@@ -73,11 +73,11 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
                 }
                 self.encoder.resendConfig()
             case .failed(let kind) where Self.endsAtOnce(kind, everConnected: self.stateLock.withLock { self.everConnected }):
-                self.finish(FriendlyError.message(kind).text)
+                self.finish(self.reason(kind))
             case .failed(let kind):
-                self.lost(token: token, message: FriendlyError.message(kind).text)
+                self.lost(token: token, message: self.reason(kind))
             case .closed:
-                self.lost(token: token, message: FriendlyError.message(.macNotFound).text)
+                self.lost(token: token, message: self.reason(.macNotFound))
             default:
                 break
             }
@@ -95,8 +95,13 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         client.connect(to: settings.macEndpoints())
     }
 
+    /// The text iOS shows when the broadcast ends ("Can't reach Samik's MacBook Air. Open Mirror Howl on the Mac, ...").
+    private func reason(_ kind: FriendlyError.Kind) -> String {
+        FriendlyError.message(kind, mac: settings.macName).text
+    }
+
     /// A failure that retrying cannot fix: the Mac refused this device or asked to stop; before the first connection,
-    /// anything the person must fix (Local Network off).
+    /// anything the person must fix (Local Network off, and only when iOS said so).
     static func endsAtOnce(_ kind: FriendlyError.Kind, everConnected: Bool) -> Bool {
         switch kind {
         case .notPaired, .versionMismatch, .stoppedFromMac: return true
@@ -112,7 +117,8 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             return (lostSince!, finished)
         }
         guard !done else { return }
-        guard Date().timeIntervalSince(since) < reconnectWindow else { finish(message); return }
+        let window = stateLock.withLock { everConnected } ? reconnectWindow : ReconnectNotice.quietPeriod
+        guard Date().timeIntervalSince(since) < window else { finish(message); return }
         networkLog.info("broadcast lost the Mac; trying again")
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, !self.stateLock.withLock({ self.finished }) else { return }
