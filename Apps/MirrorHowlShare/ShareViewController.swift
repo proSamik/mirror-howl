@@ -56,7 +56,7 @@ final class ShareState {
         self.client = client
         let uploader = self.uploader
         client.onFrame = { frame in _ = uploader.handle(frame) }
-        guard await connect(client) else { return fail(FriendlyError.message(.macNotFound).text) }
+        if let problem = await connect(client) { return fail(FriendlyError.message(problem, mac: settings.macName).text) }
 
         for (i, url) in urls.enumerated() {
             detail = urls.count == 1 ? url.lastPathComponent : "\(i + 1) of \(urls.count): \(url.lastPathComponent)"
@@ -77,20 +77,22 @@ final class ShareState {
     }
 
     /// Waits up to 10 s for the Mac to accept the connection.
-    private func connect(_ client: MirrorClient) async -> Bool {
-        let ready = AsyncStream<Bool> { cont in
+    /// Connects; nil when connected, else why not (Local Network only when iOS said it blocked the connection).
+    private func connect(_ client: MirrorClient) async -> FriendlyError.Kind? {
+        let ready = AsyncStream<FriendlyError.Kind?> { cont in
             client.onStateChange = { state in
                 switch state {
-                case .ready: cont.yield(true); cont.finish()
-                case .failed, .closed: cont.yield(false); cont.finish()
+                case .ready: cont.yield(nil); cont.finish()
+                case .failed(let kind): cont.yield(kind); cont.finish()
+                case .closed: cont.yield(.macNotFound); cont.finish()
                 default: break
                 }
             }
-            Task { try? await Task.sleep(for: .seconds(10)); cont.yield(false); cont.finish() }
+            Task { try? await Task.sleep(for: .seconds(10)); cont.yield(.macNotFound); cont.finish() }
         }
         client.connect(to: settings.macEndpoints())
-        for await ok in ready { return ok }
-        return false
+        for await problem in ready { return problem }
+        return .macNotFound
     }
 
     private func fail(_ message: String) {
