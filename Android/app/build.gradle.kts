@@ -19,11 +19,11 @@ android {
     compileSdk { version = release(37) }
 
     defaultConfig {
-        applicationId = "io.github.prosamik.mirrorhowl"
+        applicationId = "com.prosamik.mirrorhowl"
         minSdk = 29
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.3.2"
+        versionCode = 4
+        versionName = "0.4.0"
     }
 
     signingConfigs {
