@@ -98,6 +98,8 @@ kbd {
 .hero .note { font-size: 14.5px; color: var(--muted); max-width: 620px; margin: 32px auto 0; }
 
 .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.buttons + .buttons { margin-top: 12px; }
+#install .buttons { justify-content: flex-start; margin: 0 0 28px; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   min-height: 46px; padding: 0 22px; border-radius: 999px;
