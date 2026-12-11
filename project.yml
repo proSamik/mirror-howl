@@ -16,7 +16,14 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: "9"
+    # Build numbers: simple counters, one per platform (0.4.0 (1), 0.4.0 (2), ...). scripts/release-assets.sh
+    # --testflight raises IOS_BUILD_NUMBER by one for each App Store Connect upload and commits it. MAC_BUILD_NUMBER is
+    # raised by hand when the Mac app changes (the Mac app replaces its camera extension when the numbers differ).
+    IOS_BUILD_NUMBER: "0"
+    MAC_BUILD_NUMBER: "9"
+    "CURRENT_PROJECT_VERSION[sdk=iphoneos*]": $(IOS_BUILD_NUMBER)
+    "CURRENT_PROJECT_VERSION[sdk=iphonesimulator*]": $(IOS_BUILD_NUMBER)
+    "CURRENT_PROJECT_VERSION[sdk=macosx*]": $(MAC_BUILD_NUMBER)
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
     IPHONEOS_DEPLOYMENT_TARGET: "26.0"
@@ -78,6 +85,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).mirrorhowl
         NSLocalNetworkUsageDescription: Mirror Howl finds your Mac on the local network and sends it this device's screen.
+        # Only standard encryption (Apple's own networking and CryptoKit): no export compliance documents needed.
+        ITSAppUsesNonExemptEncryption: false
         # The Mac's service, and this device's own advert while it is not paired (pairing by approval).
         NSBonjourServices:
           - _devmirror._tcp
