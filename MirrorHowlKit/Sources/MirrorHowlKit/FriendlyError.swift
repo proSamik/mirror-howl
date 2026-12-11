@@ -32,6 +32,17 @@ public enum FriendlyError {
     /// What the button next to the message does.
     public enum Action: String, Sendable, Equatable {
         case openSettings, openControlCenter
+        /// Try to connect to the Mac again.
+        case tryAgain
+
+        /// The button's text (one line).
+        public var title: String {
+            switch self {
+            case .openSettings: return "Open Settings"
+            case .openControlCenter: return "Open Control Center"
+            case .tryAgain: return "Try Again"
+            }
+        }
     }
 
     public struct Message: Equatable, Sendable {
@@ -42,12 +53,16 @@ public enum FriendlyError {
         public var needsUser: Bool
     }
 
-    public static func message(_ kind: Kind) -> Message {
+    /// The message for a problem. `mac` is the paired Mac's name, used where the text names the Mac.
+    public static func message(_ kind: Kind, mac: String? = nil) -> Message {
         switch kind {
         case .localNetworkBlocked:
-            return Message(kind: kind, text: "Mirror Howl can't see your Mac. Turn on Local Network in Settings.", action: .openSettings, needsUser: true)
+            return Message(kind: kind, text: "Mirror Howl needs Local Network to find your Mac. Turn it on in Settings.", action: .openSettings, needsUser: true)
         case .macNotFound:
-            return Message(kind: kind, text: "Can't find your Mac. Make sure both are on the same Wi-Fi.", action: nil, needsUser: false)
+            // Local Network is fine here (that has its own kind): the Mac app is closed, the Mac asleep or on another network.
+            let name = mac.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? "your Mac"
+            return Message(kind: kind, text: "Can't reach \(name). Open Mirror Howl on the Mac, wake it if it's asleep, and keep both on the same Wi-Fi.",
+                           action: .tryAgain, needsUser: false)
         case .wrongCode:
             return Message(kind: kind, text: "That code didn't work. Get a new code on your Mac.", action: nil, needsUser: true)
         case .pairingClosed:
@@ -89,13 +104,26 @@ public enum FriendlyError {
         return kind
     }
 
+    /// kDNSServiceErr_PolicyDenied: what Network framework reports (in a connection's or browser's waiting or failed
+    /// state) when the person turned off Local Network for this app.
+    public static let policyDeniedCode: Int32 = -65570
+
+    /// Whether iOS's Local Network privacy setting blocked a connection or a Bonjour browse. Only the policy-denied DNS
+    /// error or a path that says so count: other DNS errors (no such service, timeouts) and refused connections are
+    /// what a closed or sleeping Mac gives, with Local Network on.
+    public static func isLocalNetworkDenied(_ error: NWError?, unsatisfiedReason: NWPath.UnsatisfiedReason? = nil) -> Bool {
+        if unsatisfiedReason == .localNetworkDenied { return true }
+        if case .dns(let code)? = error, code == policyDeniedCode { return true }
+        return false
+    }
+
     static func kindOf(_ error: Error, device: String) -> Kind {
         if let nw = error as? NWError {
+            if isLocalNetworkDenied(nw) { return .localNetworkBlocked }
             switch nw {
-            case .dns: return .localNetworkBlocked
+            case .dns: return .macNotFound
             case .posix(let code):
                 switch code {
-                case .EPERM, .EACCES, .ENETDOWN: return .localNetworkBlocked
                 case .ECONNREFUSED, .EHOSTUNREACH, .ENETUNREACH, .ETIMEDOUT, .EHOSTDOWN, .ECONNRESET: return .macNotFound
                 case .ENOSPC: return .noSpace(device: device)
                 default: return .macNotFound
@@ -138,5 +166,32 @@ public enum FriendlyError {
     public static func text(for error: Error, device: String = "device", context: String = "") -> String {
         if let hub = error as? HubError { return hub.message }
         return message(classify(error, device: device, context: context)).text
+    }
+}
+
+/// When the device app tells the person it can't reach the paired Mac, and what the Mac row says meanwhile. A Mac app
+/// that restarts is back in about 9 s, so nothing is said for `quietPeriod`; a blocked Local Network is said at once.
+public enum ReconnectNotice {
+    /// How long a reconnect stays quiet ("connecting…") before the problem is shown.
+    public static let quietPeriod: TimeInterval = 15
+
+    /// Whether to show `kind` now: the person must act, asked to connect (Try Again), or the Mac has been away for
+    /// longer than a restart takes.
+    public static func shouldShow(_ kind: FriendlyError.Kind, failingFor seconds: TimeInterval, userAsked: Bool) -> Bool {
+        if FriendlyError.message(kind).needsUser || userAsked { return true }
+        return seconds >= quietPeriod
+    }
+
+    /// The paired Mac's status line. `problem` is the connection problem being shown, if any. It names the state
+    /// only: the banner says why and what to do.
+    public static func rowStatus(connected: Bool, problem: FriendlyError.Kind?) -> String {
+        if connected { return "Paired, connected" }
+        switch problem {
+        case .localNetworkBlocked?: return "Paired, Local Network off"
+        case .notPaired?: return "Paired, not accepted"
+        case .versionMismatch?: return "Paired, update needed"
+        case nil: return "Paired, connecting…"
+        default: return "Paired, Mac not found"
+        }
     }
 }
