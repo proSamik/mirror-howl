@@ -115,12 +115,20 @@ struct ContentView: View {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(banner.text)
-                    if banner.action == .openSettings {
-                        Button("Open Settings") {
+                    switch banner.action {
+                    case .openSettings?:
+                        Button(FriendlyError.Action.openSettings.title) {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
                         .font(.callout.bold())
                         .oneLine()
+                    case .tryAgain? where model.isPaired && !model.isConnected:
+                        Button(FriendlyError.Action.tryAgain.title) { model.connectAgain() }
+                            .buttonStyle(.borderless)
+                            .font(.callout.bold())
+                            .oneLine()
+                    default:
+                        EmptyView()
                     }
                 }
                 Spacer()
@@ -141,7 +149,7 @@ struct ContentView: View {
                         Text(model.macName ?? "Mac").font(.headline).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 6) {
                             Circle().fill(model.isConnected ? .green : .orange).frame(width: 7, height: 7)
-                            Text(model.isConnected ? "Paired, connected" : "Paired, \(model.connectionStatus.lowercased())")
+                            Text(model.macStatus)
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -156,8 +164,9 @@ struct ContentView: View {
                 } message: {
                     Text("To use it again, pair with it again.")
                 }
-                if !model.isConnected {
-                    Button("Connect Again") { model.connect() }.oneLine()
+                // The banner's Try Again does the same; one button at a time.
+                if !model.isConnected, model.banner?.action != .tryAgain {
+                    Button("Connect Again") { model.connectAgain() }.oneLine()
                 }
             }
         } else {
@@ -190,9 +199,6 @@ struct ContentView: View {
                             Label(mac.name, systemImage: "laptopcomputer")
                         }
                     }
-                }
-                if let error = model.browserError {
-                    Text(error).font(.footnote).foregroundStyle(.red)
                 }
             } header: {
                 Text("Macs nearby")
