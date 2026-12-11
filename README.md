@@ -22,6 +22,15 @@ camera with full control (and as a Mac webcam), and let AI agents see and contro
 the Mac app. iPhone and iPad connect over a direct peer-to-peer Wi-Fi link (like AirDrop); Android connects over your
 Wi-Fi network.
 
+> **Try it on iPhone or iPad with TestFlight:** <https://testflight.apple.com/join/3zDd4t7f>
+>
+> 1. Install [TestFlight](https://apps.apple.com/app/testflight/id899247664) from the App Store.
+> 2. Open the link on the iPhone or iPad, tap **Accept**, then **Install**.
+> 3. On the Mac, install `Mirror-Howl-<version>.dmg` from the [latest release](https://github.com/proSamik/mirror-howl/releases/latest), open it and pair.
+>
+> Android: install the `.apk` from the same release. Until Apple approves the beta build (usually within a day), the
+> link says the beta isn't accepting testers yet.
+
 > Want to live-stream from an iPad Pro with your Mac screen? See [Panda Stream](https://github.com/proSamik/panda-stream).
 
 **Supported:** a Mac (macOS 26 or later) with any of these:
