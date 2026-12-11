@@ -282,6 +282,8 @@ final class DeviceController: Identifiable {
     /// Set by MacModel from the "Start sharing automatically" setting.
     @ObservationIgnored var autoStartSharing = true
     @ObservationIgnored private var lastAutoStart = Date.distantPast
+    /// When the device app last said its broadcast is running (nil: not running, or an older app that does not say).
+    @ObservationIgnored private var deviceSaysSharing: Date?
     /// When the user stopped sharing from the Mac, do not start it again by itself until they start it.
     @ObservationIgnored private var userStoppedSharing = false
 
@@ -521,7 +523,10 @@ final class DeviceController: Identifiable {
         onIdentityChange?()
     }
 
-    func appStateChanged(_ state: AppState) { appInFront = state.inFront }
+    func appStateChanged(_ state: AppState) {
+        appInFront = state.inFront
+        if let sharing = state.sharing { deviceSaysSharing = sharing ? Date() : nil }
+    }
 
     func cameraStatusChanged(_ status: CameraStatus) {
         if let error = status.error { showToast(error, seconds: 8) }
@@ -1035,8 +1040,19 @@ final class DeviceController: Identifiable {
         guard autoStartSharing, !userStoppedSharing, !hasScreen, !isStartingShare, !isLocked, fastTouchReady, isAppConnected,
               Date().timeIntervalSince(lastAutoStart) > 20 else { return }
         lastAutoStart = Date()
-        agentLog.info("auto-starting screen sharing because \(reason, privacy: .public)")
-        Task { _ = try? await startScreenShare() }
+        Task {
+            // The app says what it is doing right after it connects. A broadcast that is still running (the Mac app
+            // just restarted) reconnects by itself within seconds: opening the sheet then would show Stop Sharing,
+            // and a tap on it would end the broadcast.
+            try? await Task.sleep(for: .milliseconds(600))
+            if let since = deviceSaysSharing, Date().timeIntervalSince(since) < 30 {
+                agentLog.info("\(self.name, privacy: .public): the device is still sharing, waiting for its broadcast to reconnect")
+                for _ in 0..<150 where !hasScreen { try? await Task.sleep(for: .milliseconds(100)) }
+            }
+            guard !hasScreen, !isStartingShare, !userStoppedSharing, isAppConnected else { return }
+            agentLog.info("auto-starting screen sharing because \(reason, privacy: .public)")
+            _ = try? await startScreenShare()
+        }
     }
 
     /// The user tapped Start Sharing in the device app, which is opening the system sheet: tap its Start Sharing from
@@ -1175,8 +1191,9 @@ final class DeviceController: Identifiable {
         return broadcastPeer == nil ? "Screen sharing stopped." : "Asked \(name) to stop sharing."
     }
 
-    /// iOS answers a stop with its "Live Broadcast ... has stopped" alert: close it (OK) so the device is left as it
-    /// was and the next Start Sharing is not blocked by it.
+    /// The broadcast extension ends a stop from the Mac without an error, so iOS shows no "Live Broadcast ... has
+    /// stopped" alert. An older device app still raises it: close it (OK) so the device is left as it was and the next
+    /// Start Sharing is not blocked by it. Only this alert, and only right after a stop from here.
     private func dismissStoppedAlert() async {
         guard fastTouchReady, let control = try? control() else { return }
         var taps = 0
@@ -1185,6 +1202,7 @@ final class DeviceController: Identifiable {
             guard let shot = try? await screenshotPNG(maxWidth: nil),
                   let items = try? await ScreenText.recognize(image: shot.png, screen: await control.screenSize()) else { continue }
             guard ScreenShareAutomation.isStoppedAlert(items) else { if taps > 0 { return }; continue }
+            agentLog.info("\(self.name, privacy: .public): closing iOS's broadcast stopped alert after a stop from the Mac")
             // OK, again if the alert stays (an iPhone alert can ignore a tap), then Home, which always closes it.
             if taps < 2, let ok = ScreenShareAutomation.button(["OK"], in: items) {
                 try? await control.tap(x: ok.centerX, y: ok.centerY)
