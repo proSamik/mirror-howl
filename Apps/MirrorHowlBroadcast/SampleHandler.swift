@@ -26,6 +26,13 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     private var finished = false
     /// The app's Stop Sharing button.
     private var stopObserver: BroadcastSignal.Observer?
+    /// Since when the connection to the Mac is lost (nil while connected). The Mac app may be restarting: the
+    /// broadcast keeps trying to connect for `reconnectWindow` before it ends.
+    private var lostSince: Date?
+    private let reconnectWindow: TimeInterval = 30
+    /// The broadcast reached the Mac once. After that only a refusal by the Mac ends it at once: while the Mac app
+    /// restarts, its Bonjour service is briefly gone and the lookup fails like a blocked Local Network would.
+    private var everConnected = false
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         guard let token = settings.token, settings.isPaired else {
@@ -35,32 +42,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         setBroadcasting(true)
         stopObserver = BroadcastSignal.observe(BroadcastSignal.stop) { [weak self] in
             guard let self else { return }
-            self.finish("Sharing stopped on the \(self.settings.family.name).")
-        }
-        let hello = Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .broadcast)
-        let client = MirrorClient(opening: .hello(hello))
-        client.onStateChange = { [weak self] state in
-            guard let self else { return }
-            switch state {
-            case .ready:
-                self.stateLock.withLock { self.lastOrientation = nil; self.configSent = false }
-                self.encoder.resendConfig()
-            case .failed(let kind):
-                self.finish(FriendlyError.message(kind).text)
-            case .closed:
-                self.finish(FriendlyError.message(.macNotFound).text)
-            default:
-                break
-            }
-        }
-        // The Mac can ask to stop sharing (Stop Sharing button or the stop_screen_share tool).
-        client.onFrame = { [weak self] frame in
-            if frame.type == .requestKeyframe { self?.encoder.resendConfig(); return }
-            if frame.type == .videoFeedback, let fb = try? frame.decodeJSON(VideoFeedback.self), fb.channel == Channel.screen.rawValue {
-                self?.encoder.reportLoss(percent: fb.lossPercent); return
-            }
-            guard frame.type == .stopBroadcast else { return }
-            self?.finish(FriendlyError.message(.stoppedFromMac).text)
+            self.finish("Sharing stopped on the \(self.settings.family.name).", quietly: true)
         }
         encoder.onConfig = { [weak self] config in
             guard let self, let client = self.client else { return }
@@ -74,8 +56,68 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
                 self.encoder.reportDrop() // keyframe next, and a lower bit rate
             }
         }
+        connect(token: token)
+    }
+
+    /// A new connection to the Mac (at the start, and again after it was lost).
+    private func connect(token: String) {
+        let hello = Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .broadcast)
+        let client = MirrorClient(opening: .hello(hello))
+        client.onStateChange = { [weak self, weak client] state in
+            guard let self, let client, self.client === client else { return }
+            switch state {
+            case .ready:
+                self.stateLock.withLock {
+                    self.lastOrientation = nil; self.lastPixelSize = nil; self.configSent = false; self.lostSince = nil
+                    self.everConnected = true
+                }
+                self.encoder.resendConfig()
+            case .failed(let kind) where Self.endsAtOnce(kind, everConnected: self.stateLock.withLock { self.everConnected }):
+                self.finish(FriendlyError.message(kind).text)
+            case .failed(let kind):
+                self.lost(token: token, message: FriendlyError.message(kind).text)
+            case .closed:
+                self.lost(token: token, message: FriendlyError.message(.macNotFound).text)
+            default:
+                break
+            }
+        }
+        // The Mac can ask to stop sharing (Stop Sharing button or the stop_screen_share tool).
+        client.onFrame = { [weak self] frame in
+            if frame.type == .requestKeyframe { self?.encoder.resendConfig(); return }
+            if frame.type == .videoFeedback, let fb = try? frame.decodeJSON(VideoFeedback.self), fb.channel == Channel.screen.rawValue {
+                self?.encoder.reportLoss(percent: fb.lossPercent); return
+            }
+            guard frame.type == .stopBroadcast else { return }
+            self?.finish(FriendlyError.message(.stoppedFromMac).text, quietly: true)
+        }
         self.client = client
         client.connect(to: settings.macEndpoints())
+    }
+
+    /// A failure that retrying cannot fix: the Mac refused this device or asked to stop; before the first connection,
+    /// anything the person must fix (Local Network off).
+    static func endsAtOnce(_ kind: FriendlyError.Kind, everConnected: Bool) -> Bool {
+        switch kind {
+        case .notPaired, .versionMismatch, .stoppedFromMac: return true
+        default: return !everConnected && FriendlyError.message(kind).needsUser
+        }
+    }
+
+    /// The connection to the Mac is gone (the Mac app quit or restarted, or the network dropped): try again every 2 s
+    /// for `reconnectWindow`, then end the broadcast with `message`.
+    private func lost(token: String, message: String) {
+        let (since, done) = stateLock.withLock { () -> (Date, Bool) in
+            if lostSince == nil { lostSince = Date() }
+            return (lostSince!, finished)
+        }
+        guard !done else { return }
+        guard Date().timeIntervalSince(since) < reconnectWindow else { finish(message); return }
+        networkLog.info("broadcast lost the Mac; trying again")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, !self.stateLock.withLock({ self.finished }) else { return }
+            self.connect(token: token)
+        }
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
@@ -141,12 +183,28 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         encoder.invalidate()
     }
 
-    private func finish(_ message: String) {
+    /// Ends the broadcast. iOS shows "Live Broadcast to Mirror Howl has stopped due to: <message>" for an error.
+    /// `quietly` (a stop someone asked for, on the Mac or in the app): ends it with no error, which iOS takes as a
+    /// normal end and shows no alert. Swift only takes a non-nil error, so the method is called through its
+    /// Objective-C entry point.
+    private func finish(_ message: String, quietly: Bool = false) {
         let already = stateLock.withLock { () -> Bool in defer { finished = true }; return finished }
         guard !already else { return }
         setBroadcasting(false)
-        let error = NSError(domain: "MirrorHowl", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
-        DispatchQueue.main.async { self.finishBroadcastWithError(error) }
+        networkLog.info("ending the broadcast\(quietly ? " quietly" : "", privacy: .public): \(message, privacy: .public)")
+        DispatchQueue.main.async {
+            if quietly {
+                self.finishWithoutError()
+            } else {
+                self.finishBroadcastWithError(NSError(domain: "MirrorHowl", code: 1, userInfo: [NSLocalizedDescriptionKey: message]))
+            }
+        }
+    }
+
+    private func finishWithoutError() {
+        typealias Finish = @convention(c) (AnyObject, Selector, NSError?) -> Void
+        let selector = #selector(RPBroadcastSampleHandler.finishBroadcastWithError(_:))
+        unsafeBitCast(method(for: selector), to: Finish.self)(self, selector, nil)
     }
 
     /// Tells the app (its Start/Stop Sharing button) whether the screen is shared.
