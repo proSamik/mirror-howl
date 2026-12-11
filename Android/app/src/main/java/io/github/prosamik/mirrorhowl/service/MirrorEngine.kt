@@ -120,12 +120,18 @@ object MirrorEngine {
         finder = MacFinder(app)
         advertiser = DeviceAdvertiser(app)
         _state.update { it.copy(paired = settings.isPaired, macName = settings.macName, control = ControlService.isOn) }
-        // The paired Mac found at a new address (its app restarted on another port): connect now, not at the next retry.
+        // The paired Mac found again on the network, often because its app just restarted: not connected, connect now
+        // instead of at the next retry; connected, check the connection still answers (a restarted Mac leaves it dead).
         finder.onResolved = { mac ->
             post {
-                if (settings.isPaired && !_state.value.connected && mac.name == settings.macServiceName &&
-                    connection?.isReady != true && settings.lastAddress()?.let { it.port == mac.address?.port } != true
-                ) connect()
+                if (settings.isPaired && mac.name == settings.macServiceName) {
+                    val c = connection
+                    when {
+                        c?.isReady == true -> c.checkAlive()
+                        c?.state == MirrorConnection.State.Connecting -> {}
+                        else -> connect()
+                    }
+                }
             }
         }
         finder.start()
