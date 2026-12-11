@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 import CoreML
 import Vision
 
@@ -84,44 +85,198 @@ public enum ScreenText {
     private static func fmt(_ v: Double) -> String { v.rounded() == v ? String(Int(v)) : String(format: "%.1f", v) }
 
     /// Reads the text on an upright screen picture (PNG or any image format). `screen` is the screen size in points
-    /// in the same orientation as the picture.
+    /// in the same orientation as the picture. Never two at once, and it recovers by itself when Vision's text
+    /// reader breaks (see `TextReader`).
     public static func recognize(image data: Data, screen: CGSizeValue) async throws -> [ScreenTextItem] {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-            throw HubError("Could not read the screen picture.")
-        }
-        return try await withCheckedThrowingContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async {
-                func makeRequest(cpuOnly: Bool) -> VNRecognizeTextRequest {
-                    let request = VNRecognizeTextRequest()
-                    request.recognitionLevel = .accurate
-                    // UI labels are often not dictionary words ("Wi-Fi", "iCloud"): no correction.
-                    request.usesLanguageCorrection = false
-                    if cpuOnly, let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { return true }; return false }),
-                       let stages = try? request.supportedComputeStageDevices {
-                        for stage in stages.keys { try? request.setComputeDevice(cpu, for: stage) }
-                    }
-                    return request
-                }
-                var request = makeRequest(cpuOnly: false)
-                do {
-                    do {
-                        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-                    } catch {
-                        // The Neural Engine's compiled model can fail to load (seen after the disk filled up): the
-                        // CPU reads the same text, a little slower.
-                        request = makeRequest(cpuOnly: true)
-                        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-                    }
-                    let items = (request.results ?? []).compactMap { o -> ScreenTextItem? in
-                        guard let best = o.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
-                        let text = best.string.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return text.isEmpty ? nil : item(text: text, confidence: Double(best.confidence), box: o.boundingBox, screen: screen)
-                    }
-                    cont.resume(returning: readingOrder(items))
-                } catch {
-                    cont.resume(throwing: HubError("Text recognition failed: \(error.localizedDescription)"))
-                }
-            }
+        let lines = try await TextReader.shared.read(data)
+        return readingOrder(lines.compactMap { line in
+            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.confidence >= 0.3, !text.isEmpty else { return nil }
+            return item(text: text, confidence: line.confidence,
+                        box: CGRect(x: line.x, y: line.y, width: line.width, height: line.height), screen: screen)
+        })
+    }
+}
+
+/// A line Vision read: its text, confidence and box (0...1, origin bottom left). Codable: the helper process sends
+/// these back as JSON.
+public struct RecognizedLine: Codable, Sendable, Equatable {
+    public var text: String
+    public var confidence: Double
+    public var x: Double, y: Double, width: Double, height: Double
+
+    public init(text: String, confidence: Double, x: Double, y: Double, width: Double, height: Double) {
+        self.text = text; self.confidence = confidence; self.x = x; self.y = y; self.width = width; self.height = height
+    }
+}
+
+/// Runs Vision's text recognition, one picture at a time, and recovers when it breaks.
+///
+/// Vision keeps one text reader (CoreRecognition's CRImageReader) per configuration for the life of the process and
+/// reuses it for every request. When that reader fails in a way Vision does not expect (seen after the Mac app ran for
+/// a long time: every call then fails with a CRImageReaderError until the app restarts), Vision keeps the broken
+/// reader, so a new request object does not help. Here a failed read is tried again on the CPU (a reader of its own),
+/// then in a short-lived helper process (the app itself, started with `helperArgument`), which always starts with a
+/// fresh reader. While the app's own readers keep failing, reads go to the helper for `cooldown`, then the app's own
+/// reader is tried again.
+public final class TextReader: @unchecked Sendable {
+    public enum Engine: Sendable, Equatable { case neuralEngine, cpu }
+
+    /// The app's executable is started with this argument to read one picture (PNG on stdin, JSON lines on stdout).
+    public static let helperArgument = "--mirror-howl-read-text"
+
+    /// The Mac app's reader: Vision in this process, the helper when it is set (the app's executable).
+    public static let shared = TextReader(
+        local: { data, engine in try TextReader.visionRead(data, engine: engine) },
+        helper: { data in
+            #if os(macOS)
+            guard let exe = TextReader.helperExecutable else { throw HubError("Text recognition failed and no helper is set.") }
+            return try TextReader.runHelper(exe, image: data)
+            #else
+            throw HubError("Text recognition failed.")
+            #endif
+        })
+
+    /// The executable started for a fresh reader. The Mac app sets it to its own executable at launch.
+    nonisolated(unsafe) public static var helperExecutable: URL?
+
+    private let local: @Sendable (Data, Engine) throws -> [RecognizedLine]
+    private let helper: @Sendable (Data) throws -> [RecognizedLine]
+    private let queue = DispatchQueue(label: "mirrorhowl.text-reader")
+    private let now: @Sendable () -> Date
+    public var cooldown: TimeInterval = 300
+    /// The app's own reader fails as a broken one does (a debug switch, to check the recovery on a real device).
+    public var simulateBrokenReader = false
+    // Only touched on `queue`.
+    private var localBrokenUntil: Date?
+    /// How the last read was done (for logs and tests): "neuralEngine", "cpu" or "helper".
+    public private(set) var lastPath = ""
+
+    public init(local: @escaping @Sendable (Data, Engine) throws -> [RecognizedLine],
+                helper: @escaping @Sendable (Data) throws -> [RecognizedLine],
+                now: @escaping @Sendable () -> Date = { Date() }) {
+        self.local = local
+        self.helper = helper
+        self.now = now
+    }
+
+    public func read(_ data: Data) async throws -> [RecognizedLine] {
+        try await withCheckedThrowingContinuation { cont in
+            queue.async { cont.resume(with: Result { try self.readNow(data) }) }
         }
     }
+
+    /// One read, on `queue`.
+    func readNow(_ data: Data) throws -> [RecognizedLine] {
+        var failure: Error?
+        if localBrokenUntil.map({ now() >= $0 }) ?? true {
+            for engine in [Engine.neuralEngine, .cpu] {
+                do {
+                    if simulateBrokenReader {
+                        throw NSError(domain: "CRImageReaderErrorDomain", code: -1, userInfo: [NSLocalizedDescriptionKey: "CRImageReaderError (simulated)"])
+                    }
+                    let lines = try local(data, engine)
+                    localBrokenUntil = nil
+                    lastPath = "\(engine)"
+                    return lines
+                } catch let e as HubError where e == TextReader.unreadable {
+                    throw e // the picture, not the reader
+                } catch {
+                    failure = error
+                }
+            }
+            localBrokenUntil = now().addingTimeInterval(cooldown)
+            Self.log.error("text recognition failed in the app (\((failure?.localizedDescription ?? ""), privacy: .public)); using a fresh helper process for \(Int(self.cooldown)) s")
+        }
+        do {
+            let lines = try helper(data)
+            lastPath = "helper"
+            Self.log.info("text read by the helper process (\(lines.count) lines)")
+            return lines
+        } catch {
+            let reason = (failure ?? error).localizedDescription
+            throw HubError("Text recognition failed: \(reason)")
+        }
+    }
+
+    static let log = Logger(subsystem: "MirrorHowl", category: "text")
+    static let unreadable = HubError("Could not read the screen picture.")
+
+    /// Vision in this process. `.cpu` runs every stage on the CPU, which gives the request a reader of its own (the
+    /// Neural Engine's compiled model can also fail to load, seen after the disk filled up).
+    public static func visionRead(_ data: Data, engine: Engine) throws -> [RecognizedLine] {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw unreadable }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        // UI labels are often not dictionary words ("Wi-Fi", "iCloud"): no correction.
+        request.usesLanguageCorrection = false
+        if engine == .cpu, let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { return true }; return false }),
+           let stages = try? request.supportedComputeStageDevices {
+            for stage in stages.keys { try? request.setComputeDevice(cpu, for: stage) }
+        }
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        return (request.results ?? []).compactMap { o in
+            guard let best = o.topCandidates(1).first else { return nil }
+            let b = o.boundingBox
+            return RecognizedLine(text: best.string, confidence: Double(best.confidence), x: b.minX, y: b.minY, width: b.width, height: b.height)
+        }
+    }
+
+    #if os(macOS)
+    /// Starts `executable helperArgument`, writes the picture to it and reads its answer: JSON `[RecognizedLine]`, or
+    /// `{"error": "..."}` with a non-zero exit. Killed after `timeout` seconds.
+    public static func runHelper(_ executable: URL, image: Data, timeout: TimeInterval = 20) throws -> [RecognizedLine] {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = [helperArgument]
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        try process.run()
+        // Read while writing: a large answer must not block the helper on a full pipe.
+        let reader = DispatchQueue(label: "mirrorhowl.text-helper.read")
+        nonisolated(unsafe) var answer = Data()
+        let readDone = DispatchSemaphore(value: 0)
+        reader.async { answer = output.fileHandleForReading.readDataToEndOfFile(); readDone.signal() }
+        try? input.fileHandleForWriting.write(contentsOf: image)
+        try? input.fileHandleForWriting.close()
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            _ = readDone.wait(timeout: .now() + 2)
+            throw HubError("the text recognition helper did not answer in \(Int(timeout)) s")
+        }
+        _ = readDone.wait(timeout: .now() + 2)
+        return try decodeHelperAnswer(answer, status: process.terminationStatus)
+    }
+
+    static func decodeHelperAnswer(_ data: Data, status: Int32) throws -> [RecognizedLine] {
+        if status == 0, let lines = try? JSONDecoder().decode([RecognizedLine].self, from: data) { return lines }
+        struct Failure: Decodable { let error: String }
+        let message = (try? JSONDecoder().decode(Failure.self, from: data))?.error ?? "the text recognition helper stopped (status \(status))"
+        throw HubError(message)
+    }
+
+    /// The helper's side: when the process was started with `helperArgument`, reads one picture from stdin, writes the
+    /// lines as JSON to stdout and exits. Call it first thing at launch; it returns only when not asked.
+    public static func runAsHelperIfAsked(arguments: [String] = CommandLine.arguments) {
+        guard arguments.dropFirst().first == helperArgument else { return }
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        let out = FileHandle.standardOutput
+        do {
+            let lines: [RecognizedLine]
+            do { lines = try visionRead(data, engine: .neuralEngine) } catch let e as HubError where e == unreadable { throw e }
+            catch { lines = try visionRead(data, engine: .cpu) }
+            try out.write(contentsOf: JSONEncoder().encode(lines))
+            exit(0)
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            try? out.write(contentsOf: JSONEncoder().encode(["error": message]))
+            exit(1)
+        }
+    }
+    #endif
 }
