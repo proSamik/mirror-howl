@@ -19,7 +19,7 @@ settings:
     # Build numbers: simple counters, one per platform (0.4.0 (1), 0.4.0 (2), ...). scripts/release-assets.sh
     # --testflight raises IOS_BUILD_NUMBER by one for each App Store Connect upload and commits it. MAC_BUILD_NUMBER is
     # raised by hand when the Mac app changes (the Mac app replaces its camera extension when the numbers differ).
-    IOS_BUILD_NUMBER: "0"
+    IOS_BUILD_NUMBER: "1"
     MAC_BUILD_NUMBER: "9"
     "CURRENT_PROJECT_VERSION[sdk=iphoneos*]": $(IOS_BUILD_NUMBER)
     "CURRENT_PROJECT_VERSION[sdk=iphonesimulator*]": $(IOS_BUILD_NUMBER)
