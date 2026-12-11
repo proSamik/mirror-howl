@@ -279,13 +279,21 @@ final class DeviceController: Identifiable {
     // Sharing automation
     var isStartingShare = false
     var shareMessage: String?
-    /// Set by MacModel from the "Start sharing automatically" setting.
+    /// Set by MacModel from the "Start sharing when a device first connects" setting.
     @ObservationIgnored var autoStartSharing = true
-    @ObservationIgnored private var lastAutoStart = Date.distantPast
     /// When the device app last said its broadcast is running (nil: not running, or an older app that does not say).
     @ObservationIgnored private var deviceSaysSharing: Date?
-    /// When the user stopped sharing from the Mac, do not start it again by itself until they start it.
-    @ObservationIgnored private var userStoppedSharing = false
+    /// Automatic Start Sharing: once per Mac app session, never after the person stopped sharing (remembered).
+    @ObservationIgnored private lazy var autoShare = AutoShareRule(userStopped: UserDefaults.standard.bool(forKey: Self.userStoppedKey(id)))
+    static func userStoppedKey(_ id: String) -> String { "userStoppedSharing.\(id)" }
+
+    private func updateAutoShare(_ change: (inout AutoShareRule) -> Void) {
+        let before = autoShare.userStopped
+        change(&autoShare)
+        guard autoShare.userStopped != before else { return }
+        UserDefaults.standard.set(autoShare.userStopped, forKey: Self.userStoppedKey(id))
+        agentLog.info("\(self.name, privacy: .public): \(self.autoShare.userStopped ? "sharing stopped by the person: no automatic start" : "sharing started again", privacy: .public)")
+    }
 
     // Files
     var transfers: [TransferItem] = []
@@ -365,12 +373,12 @@ final class DeviceController: Identifiable {
             // screenshot until the first frame arrives.
             peer.requestKeyframe(channel: .screen)
             if !switching { watchStaleStream(); lastScreenFrameAt = Date(); stallStage = 0; onSharingStarted?() }
+            updateAutoShare { $0.sharingConnected() }
             shareMessage = nil
             startStallDetector()
         case .app:
             switching = appPeer != nil
             appPeer = peer
-            if !switching { userStoppedSharing = false }
             peer.requestKeyframe(channel: .camera)
             // Android control goes over this connection (unused for iPhone and iPad).
             android.send = { [weak peer] frame in peer?.send(frame) }
@@ -474,16 +482,15 @@ final class DeviceController: Identifiable {
         guard let role = peers.removeValue(forKey: peer.id) else { return }
         if role == .broadcast, broadcastPeer === peer {
             broadcastPeer = nil
+            let wasPaused = screenPaused
             screenPaused = false
+            updateAutoShare { $0.sharingEnded(saidGoodbye: peer.saidGoodbye, paused: wasPaused, locked: isLocked) }
             if !peer.saidGoodbye {
                 // Crashed, killed (memory) or the network dropped: say so and offer Start Sharing, not a frozen picture.
                 networkLog.error("\(self.name, privacy: .public): screen sharing ended without goodbye (extension memory \(self.extensionMemoryMB.map(String.init) ?? "?", privacy: .public) MB, peak \(self.extensionPeakMB.map(String.init) ?? "?", privacy: .public) MB)")
+                // Not started again from here: a broadcast that is still running reconnects by itself, and a new
+                // start is the person's call (Start Sharing).
                 shareMessage = "Screen sharing stopped on the \(family.name)."
-                // Ended by itself (killed, network): start it again when the user wants it on automatically.
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1))
-                    self.maybeAutoStart(reason: "sharing ended without a goodbye")
-                }
             }
         }
         if role == .app, appPeer === peer {
@@ -1037,9 +1044,11 @@ final class DeviceController: Identifiable {
     // MARK: Screen sharing
 
     private func maybeAutoStart(reason: String) {
-        guard autoStartSharing, !userStoppedSharing, !hasScreen, !isStartingShare, !isLocked, fastTouchReady, isAppConnected,
-              Date().timeIntervalSince(lastAutoStart) > 20 else { return }
-        lastAutoStart = Date()
+        // The first connection of this session only, and the conditions to do it now (it waits for fast touch and an
+        // unlocked device, which call here again).
+        guard autoShare.mayAutoStart(settingOn: autoStartSharing), !hasScreen, !isStartingShare, !isLocked, fastTouchReady,
+              isAppConnected else { return }
+        updateAutoShare { $0.autoStarting() }
         Task {
             // The app says what it is doing right after it connects. A broadcast that is still running (the Mac app
             // just restarted) reconnects by itself within seconds: opening the sheet then would show Stop Sharing,
@@ -1049,9 +1058,9 @@ final class DeviceController: Identifiable {
                 agentLog.info("\(self.name, privacy: .public): the device is still sharing, waiting for its broadcast to reconnect")
                 for _ in 0..<150 where !hasScreen { try? await Task.sleep(for: .milliseconds(100)) }
             }
-            guard !hasScreen, !isStartingShare, !userStoppedSharing, isAppConnected else { return }
-            agentLog.info("auto-starting screen sharing because \(reason, privacy: .public)")
-            _ = try? await startScreenShare()
+            guard !hasScreen, !isStartingShare, !autoShare.userStopped, isAppConnected else { return }
+            agentLog.info("auto-starting screen sharing (once this session) because \(reason, privacy: .public)")
+            _ = try? await startScreenShare(automatic: true)
         }
     }
 
@@ -1112,14 +1121,16 @@ final class DeviceController: Identifiable {
         agentLog.info("\(self.name, privacy: .public): learned the sheet's Start spot for \(self.sheetTapKey, privacy: .public)")
     }
 
-    func startScreenShare(sheetOpenedByApp: Bool = false) async throws -> String {
+    /// Starts sharing. `automatic`: the one automatic start of this session; otherwise someone asked (the Mac's Start
+    /// Sharing, the device app's, or an agent), which also ends a remembered stop.
+    func startScreenShare(sheetOpenedByApp: Bool = false, automatic: Bool = false) async throws -> String {
+        if !automatic { updateAutoShare { $0.startRequested() } }
         if hasScreen { return "The screen is already shared." }
         if !family.isApple { return try await startAndroidShare() }
         guard !isStartingShare else { throw HubError("Screen sharing is already starting. Wait a few seconds, then take a screenshot.") }
         let control = try control()
         guard fastTouchReady else { throw HubError("Fast touch isn't ready for this \(family.name), so the Mac can't start sharing. Or tap Start Sharing in Mirror Howl on the \(family.name).") }
         isStartingShare = true
-        userStoppedSharing = false
         shareMessage = "Starting sharing"
         defer { isStartingShare = false }
         // The device app already opened the sheet: the first "open" only waits for it; later ones (after an alert) open it.
@@ -1184,7 +1195,7 @@ final class DeviceController: Identifiable {
 
     func stopScreenShare() async throws -> String {
         guard let peer = broadcastPeer else { return "The screen is not being shared." }
-        userStoppedSharing = true
+        updateAutoShare { $0.stoppedFromMac() }
         peer.send(.json(.stopBroadcast, Goodbye(reason: "Sharing was stopped from the Mac.")))
         for _ in 0..<30 where broadcastPeer != nil { try? await Task.sleep(for: .milliseconds(100)) }
         if broadcastPeer == nil { Task { await dismissStoppedAlert() } }
