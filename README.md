@@ -121,7 +121,9 @@ Excalidraw extension) or at [excalidraw.com](https://excalidraw.com).</sub>
    is lost), with TCP for control and as the fallback. Measured glass-to-glass latency while swiping non-stop: about
    18 ms median (24 ms p95) on iPad and about 21 ms median (29 ms p95) on iPhone. If the direct link is not
    ready in 3 seconds, the device connects through the router and tries the direct link again every minute.
-   Settings, Connection: **Direct** (default) or **Router**.
+   Settings, Connection: **Direct** (default) or **Router**. When the Mac app quits or relaunches, the iPhone, iPad
+   and Android apps notice within a few seconds (the Mac pings every 2 seconds) and say Reconnecting, then connect again
+   by themselves; a screen broadcast that is running keeps trying for 30 seconds and carries on.
 5. **The Mac app (Mirror Howl)** decodes the video in hardware and shows the newest frame at once, lists the devices
    with one window per device, and runs the MCP server on `127.0.0.1:48300`.
 6. **Fast touch (built in)**: the Mac app sends touches, buttons and keys through iOS 27's CoreDevice HID service, over
@@ -179,7 +181,8 @@ through the Wi-Fi router to the same Mac receiver, with the same keyframe reques
 Clicks and keys in a device window, and the tools an agent calls, go to one place per device. Touches, buttons and
 typing go through fast touch; apps, screenshots, the clipboard, the lock state and rotation through the other CoreDevice
 services on the same tunnel. Agents read the screen with text recognition (Vision) on the newest picture (a CoreDevice
-screenshot when the stream is paused). To start sharing, the device app opens its sharing sheet (asked by the Mac, or
+screenshot when the stream is paused); if Vision's text reader breaks in a long-running app, a read is tried again
+on the CPU and then in a fresh helper process, so it recovers without a restart. To start sharing, the device app opens its sharing sheet (asked by the Mac, or
 when you tap Start Sharing in it) and tells the Mac where the sheet is; the Mac taps its Start Sharing with fast touch,
 where text recognition found it the first time on that model.
 
@@ -303,10 +306,23 @@ Extension capability).
 
 ### 8. Connect an agent
 
-Settings (⌘,), Agent, has a ready-to-paste command:
+Settings (⌘,), Agent lists Claude Code, Codex, Claude Desktop, Cursor and VS Code, each with its state: Connected,
+Not connected or Not installed. Click **Connect** and the tool is set up:
+
+- **Claude Code**: through its own CLI, `claude mcp add --transport http --scope user mirror-howl ...` (all projects).
+- **Codex**: a `[mcp_servers.mirror-howl]` table in `~/.codex/config.toml`.
+- **Claude Desktop**: an entry in `claude_desktop_config.json` that starts the `mcp-remote` bridge with `npx` (Claude
+  Desktop only starts local servers as commands; it needs Node.js). Quit and reopen Claude Desktop afterwards.
+- **Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`mcp.json` in its user folder): an HTTP entry with the token.
+
+Connect keeps every other server and setting in the file, saves a backup next to it (`.mirror-howl-backup`) and
+replaces it in one step; a file it cannot read (for example JSON with comments) is never written. An entry you made by
+hand under another name is updated, not duplicated. **Test** does a real MCP handshake with what the tool saved,
+**Remove** takes the entry out again, and **New Token** updates every connected tool. For any other MCP client, Set up
+by hand has the command or JSON to copy, for example:
 
 ```sh
-claude mcp add --transport http mirror-howl http://127.0.0.1:48300/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http --scope user mirror-howl http://127.0.0.1:48300/mcp --header "Authorization: Bearer <token>"
 ```
 
 For MCP clients that only speak stdio, use the zero-dependency proxy (Node 18 or later):
@@ -369,7 +385,8 @@ Everything stays on your local network. There is no cloud service, no account an
 - Agents read the screen with text recognition: icons and pictures without text are not listed, so agents tap those by
   position from a screenshot.
 - Typing sends hardware key presses with the US layout: other characters (accents, emoji) go through the clipboard.
-- Stopping sharing in the device app makes iOS show its "Live Broadcast ... has stopped" alert.
+- iOS shows its "Live Broadcast ... has stopped" alert when sharing ends because of a problem (the Mac refused it or
+  was away for more than 30 seconds). Stopping it yourself, on the Mac or in the device app, ends it without the alert.
 - The video is not encrypted. UDP video is signed so nobody else can inject frames, but anyone nearby who captures
   the peer-to-peer or Wi-Fi traffic could see it. Use it where you trust the people around you.
 - iOS decides the broadcast's frame size (on the test iPad, 1918 x 1322 instead of the panel's 2420 x 1668) and sends
