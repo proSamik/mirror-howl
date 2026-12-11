@@ -176,7 +176,7 @@ struct AndroidControlTests {
 @Suite("Android device info")
 struct AndroidDeviceInfoTests {
     @Test func cornersAndCutoutDecode() throws {
-        let json = #"{"appBundleId":"io.github.prosamik.mirrorhowl","cornerRadii":[24.0,24.0,24.0,24.0],"cutout":{"path":"M 0.4472 0.0 Z","rects":[[0.4472,0.0,0.1056,0.04]]},"deviceFamily":"android","deviceId":"A","displayCornerRadius":24.0,"model":"RMX3761","name":"realme","orientation":1,"scale":2.0,"screenHeightPixels":1600,"screenHeightPoints":800.0,"screenWidthPixels":720,"screenWidthPoints":360.0,"systemName":"Android","systemVersion":"15"}"#
+        let json = #"{"appBundleId":"com.prosamik.mirrorhowl","cornerRadii":[24.0,24.0,24.0,24.0],"cutout":{"path":"M 0.4472 0.0 Z","rects":[[0.4472,0.0,0.1056,0.04]]},"deviceFamily":"android","deviceId":"A","displayCornerRadius":24.0,"model":"RMX3761","name":"realme","orientation":1,"scale":2.0,"screenHeightPixels":1600,"screenHeightPoints":800.0,"screenWidthPixels":720,"screenWidthPoints":360.0,"systemName":"Android","systemVersion":"15"}"#
         let info = try JSONDecoder().decode(DeviceInfo.self, from: Data(json.utf8))
         #expect(info.family == .android && info.cornerRadii == [24, 24, 24, 24])
         let up = try #require(info.cutout?.rects(turned: .up).first)
