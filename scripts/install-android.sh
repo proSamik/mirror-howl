@@ -11,7 +11,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="$ROOT/Android"
-PACKAGE="io.github.prosamik.mirrorhowl"
+PACKAGE="com.prosamik.mirrorhowl"
 VARIANT=debug
 DEVICE=""
 INSTALL=1
