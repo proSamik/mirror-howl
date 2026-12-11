@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/platform-iOS%20%7C%20iPadOS%20%7C%20macOS-000000?logo=apple&logoColor=white" alt="Platforms: iOS, iPadOS, macOS">
+  <img src="https://img.shields.io/badge/platform-iOS%20%7C%20iPadOS%20%7C%20Android%20%7C%20macOS-000000" alt="Platforms: iOS, iPadOS, Android, macOS">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
   <img src="https://img.shields.io/badge/MCP-server-6741d9" alt="Built-in MCP server">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License: AGPL-3.0"></a>
@@ -17,15 +17,19 @@
 
 # Mirror Howl
 
-Mirror your iPhone or iPad screen to your Mac over a direct peer-to-peer Wi-Fi link (like AirDrop), control it with the
-mouse and keyboard, use its camera with full control (and as a Mac webcam), and let AI agents see and control it
-through an MCP server built into the Mac app.
+Mirror your iPhone, iPad or Android phone or tablet to your Mac, control it with the mouse and keyboard, use its
+camera with full control (and as a Mac webcam), and let AI agents see and control it through an MCP server built into
+the Mac app. iPhone and iPad connect over a direct peer-to-peer Wi-Fi link (like AirDrop); Android connects over your
+Wi-Fi network.
 
 > Want to live-stream from an iPad Pro with your Mac screen? See [Panda Stream](https://github.com/proSamik/panda-stream).
 
-**Supported:** iPhone (iOS 26 or later) and iPad (iPadOS 26 or later) with a Mac (macOS 26 or later). Fast touch,
-typing and the agent tools need iOS/iPadOS 27 with Developer Mode. Android phones and tablets (Android 10 or later):
-mirroring, control through the app's accessibility service, camera and files (new, see [Android](#android)).
+**Supported:** a Mac (macOS 26 or later) with any of these:
+
+- iPhone (iOS 26 or later) and iPad (iPadOS 26 or later). Fast touch, typing and the agent tools need iOS/iPadOS 27
+  with Developer Mode.
+- Android phones and tablets (Android 10 or later): mirroring, control through the app's accessibility service
+  (touch, gestures, Home, Back, Recents and typing), camera, files and the agent tools. See [Android](#android).
 
 This is an open-source, self-install project. It is not on the App Store: you build the apps with Xcode and install
 them yourself. Every iOS build must be signed with your own team. A free Personal Team works, but apps it signs stop
@@ -102,7 +106,7 @@ MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone 
 
 ## How it works
 
-![Architecture: the iPhone or iPad, the Mac app and the other apps on the Mac](docs/images/architecture.png)
+![Architecture: the iPhone, iPad or Android device, the Mac app and the other apps on the Mac](docs/images/architecture.png)
 
 <sub>Source: [docs/images/architecture.excalidraw](docs/images/architecture.excalidraw). Edit it in
 [VS Code online](https://github.dev/proSamik/mirror-howl/blob/main/docs/images/architecture.excalidraw) (with the
