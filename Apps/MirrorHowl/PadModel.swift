@@ -29,7 +29,6 @@ final class PadModel {
     let settings = SharedSettings()
 
     var macs: [DiscoveredMac] = []
-    var browserError: String?
 
     var isPaired: Bool
     var macName: String?
@@ -57,6 +56,11 @@ final class PadModel {
 
     /// The one message at the top of the screen (plain words, one at a time). Clears itself when the problem is fixed.
     var banner: FriendlyError.Message?
+    /// The connection problem being reported for the paired Mac (nil while connecting quietly or connected). The Mac
+    /// row's status says the state; the banner says why and what to do.
+    var macProblem: FriendlyError.Kind?
+    /// "Paired, connected", "Paired, connecting…", "Paired, Mac not found" or "Paired, Local Network off".
+    var macStatus: String { ReconnectNotice.rowStatus(connected: isConnected, problem: macProblem) }
 
     /// Opens the system's sharing sheet with Mirror Howl chosen; iOS always asks there. A connected Mac with fast touch
     /// taps the sheet's Start Sharing for the user, so one tap here is enough.
@@ -148,14 +152,19 @@ final class PadModel {
 
     /// Shows a problem. Repeats of the same message are ignored.
     func show(_ kind: FriendlyError.Kind) {
-        let m = FriendlyError.message(kind)
+        if Self.connectionKinds.contains(kind), isPaired, !isConnected { macProblem = kind }
+        let m = FriendlyError.message(kind, mac: macName)
         guard banner?.text != m.text else { return }
         banner = m
     }
 
+    /// Problems reaching the paired Mac (the Mac row says them too).
+    static let connectionKinds: [FriendlyError.Kind] = [.macNotFound, .localNetworkBlocked, .notPaired, .versionMismatch]
+
     /// Clears the banner if it is one of these problems (they were fixed).
     func clearBanner(_ kinds: [FriendlyError.Kind]) {
         if let b = banner, kinds.contains(b.kind) { banner = nil }
+        if let p = macProblem, kinds.contains(p) { macProblem = nil }
     }
 
     // Files
@@ -181,10 +190,14 @@ final class PadModel {
     @ObservationIgnored private var pairingClient: MirrorClient?
     @ObservationIgnored private var pairingTimeout: Task<Void, Never>?
     @ObservationIgnored private var failingSince: Date?
+    /// Says why the Mac can't be reached once it has been away longer than `ReconnectNotice.quietPeriod`.
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+    /// The last reason a connection failed, for that message.
+    @ObservationIgnored private var lastFailure: FriendlyError.Kind = .macNotFound
+    /// The person tapped Try Again or Connect Again: the next failure is reported at once.
+    @ObservationIgnored private var userAskedToConnect = false
     @ObservationIgnored private var reconnectDelay: Double = 2
     @ObservationIgnored private var keepAwakeGrace: Task<Void, Never>?
-    /// This run of the app reached the Mac at least once.
-    @ObservationIgnored private var connectedOnce = false
 
     /// Documents/Received: visible in the Files app (On My iPad, Mirror Howl).
     static var receivedFolder: URL {
@@ -259,11 +272,10 @@ final class PadModel {
             Task { @MainActor in
                 switch state {
                 case .failed(let e), .waiting(let e):
+                    // Only Local Network denied is worth saying here; other browse errors pass (logged).
                     let kind = FriendlyError.classify(e, device: self.deviceWord, context: "browse")
-                    self.browserError = FriendlyError.message(kind).text
                     if kind == .localNetworkBlocked { self.show(kind) }
                 case .ready:
-                    self.browserError = nil
                     self.clearBanner([.localNetworkBlocked])
                 default: break
                 }
@@ -406,6 +418,9 @@ final class PadModel {
         control = nil
         reconnectTask?.cancel()
         settings.forgetMac()
+        noticeTask?.cancel(); noticeTask = nil
+        failingSince = nil
+        clearBanner(Self.connectionKinds)
         isPaired = false
         macName = nil
         isConnected = false
@@ -416,11 +431,21 @@ final class PadModel {
 
     // MARK: Control connection
 
+    /// Try Again (banner) or Connect Again (Mac row): connect now, and say at once if it still fails.
+    func connectAgain() {
+        clearBanner(Self.connectionKinds)
+        userAskedToConnect = true
+        reconnectDelay = 2
+        connect()
+    }
+
     func connect() {
         guard let token = settings.token else { return }
         reconnectTask?.cancel()
         control?.close()
         connectionStatus = "Connecting"
+        if failingSince == nil { failingSince = Date() }
+        scheduleNotice()
         let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .app)))
         adopt(client)
         client.connect(to: settings.macEndpoints())
@@ -479,10 +504,12 @@ final class PadModel {
         case .ready:
             guard !isConnected else { return }
             isConnected = true
-            connectedOnce = true
             failingSince = nil
+            noticeTask?.cancel(); noticeTask = nil
+            userAskedToConnect = false
+            lastFailure = .macNotFound
             reconnectDelay = 2
-            clearBanner([.macNotFound, .localNetworkBlocked, .notPaired, .versionMismatch, .unknown])
+            clearBanner(Self.connectionKinds + [.unknown])
             connectionStatus = "Connected"
             setKeepAwake(true)
             sendDeviceInfo()
@@ -527,14 +554,34 @@ final class PadModel {
         networkLog.info("Auto-Lock \(on ? "off while the Mac is connected" : "back to normal", privacy: .public)")
     }
 
-    /// Recover quietly: a grey "Reconnecting" line first. A message only when the person must act, or after 10 s.
+    /// Recover quietly: the Mac row says "connecting…" first. A message only when the person must act (Local Network
+    /// off, refused), asked with Try Again, or the Mac has been away longer than a Mac app restart takes.
     private func noteFailure(_ kind: FriendlyError.Kind) {
-        let m = FriendlyError.message(kind)
         if failingSince == nil { failingSince = Date() }
         connectionStatus = "Reconnecting"
-        // Once connected, a failed Bonjour lookup is usually the Mac app restarting, not Local Network turned off.
-        let needsUser = m.needsUser && !(kind == .localNetworkBlocked && connectedOnce)
-        if needsUser || Date().timeIntervalSince(failingSince ?? Date()) >= 10 { show(kind) }
+        lastFailure = kind
+        let away = Date().timeIntervalSince(failingSince ?? Date())
+        // Already said (and maybe dismissed): don't bring the banner back on every retry.
+        if macProblem == kind, !userAskedToConnect { return }
+        if ReconnectNotice.shouldShow(kind, failingFor: away, userAsked: userAskedToConnect) {
+            userAskedToConnect = false
+            show(kind)
+        } else {
+            scheduleNotice()
+        }
+    }
+
+    /// After the quiet period, still not connected: say why (also while a slow try is still running).
+    private func scheduleNotice() {
+        guard noticeTask == nil, let since = failingSince else { return }
+        let wait = max(0, ReconnectNotice.quietPeriod - Date().timeIntervalSince(since))
+        noticeTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            self.noticeTask = nil
+            guard self.isPaired, !self.isConnected, self.macProblem == nil else { return }
+            self.show(self.lastFailure)
+        }
     }
 
     private func scheduleReconnect() {
