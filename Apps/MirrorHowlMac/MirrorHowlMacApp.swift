@@ -7,6 +7,10 @@ struct MirrorHowlMacApp: App {
     @State private var model: MacModel
 
     init() {
+        // Started as the text recognition helper (a fresh Vision reader, see TextReader): read one picture and exit.
+        TextReader.runAsHelperIfAsked()
+        TextReader.helperExecutable = Bundle.main.executableURL
+        TextReader.shared.simulateBrokenReader = UserDefaults.standard.bool(forKey: "DMSimulateBrokenTextReader")
         let model = MacModel()
         _model = State(initialValue: model)
         // Start at launch, not when the first window appears: devices and agents (MCP) can connect even when the app
