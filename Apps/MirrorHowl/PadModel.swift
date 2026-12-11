@@ -124,10 +124,17 @@ final class PadModel {
     /// screen either way; only the camera depends on the app (iPhone pauses it in the background). The Mac is told
     /// whether the app is in front, so it knows whether to go back to another app after it brought this one forward.
     func scenePhaseChanged(active: Bool, inFront: Bool) {
-        if active { isSharing = settings.isBroadcasting } // no notifications arrive while suspended
+        if active {
+            isSharing = settings.isBroadcasting // no notifications arrive while suspended
+            // The connection may have died while the app was suspended: check it, or reconnect now.
+            if isConnected { control?.checkAlive() } else if isPaired, failingSince != nil, connectionStatus != "Connecting" {
+                reconnectDelay = 2
+                connect()
+            }
+        }
         if inFront != self.inFront {
             self.inFront = inFront
-            control?.send(.json(.appState, AppState(inFront: inFront)))
+            control?.send(.json(.appState, AppState(inFront: inFront, sharing: settings.isBroadcasting)))
         }
         guard cameraOn else { return }
         if active {
@@ -175,6 +182,9 @@ final class PadModel {
     @ObservationIgnored private var pairingTimeout: Task<Void, Never>?
     @ObservationIgnored private var failingSince: Date?
     @ObservationIgnored private var reconnectDelay: Double = 2
+    @ObservationIgnored private var keepAwakeGrace: Task<Void, Never>?
+    /// This run of the app reached the Mac at least once.
+    @ObservationIgnored private var connectedOnce = false
 
     /// Documents/Received: visible in the Files app (On My iPad, Mirror Howl).
     static var receivedFolder: URL {
@@ -229,14 +239,21 @@ final class PadModel {
         let params = NWParameters.tcp
         params.includePeerToPeer = true // find the Mac over peer-to-peer Wi-Fi too
         let b = NWBrowser(for: .bonjourWithTXTRecord(type: MirrorProtocol.bonjourType, domain: nil), using: params)
-        b.browseResultsChangedHandler = { @Sendable results, _ in
+        b.browseResultsChangedHandler = { @Sendable results, changes in
             let found = results.compactMap { r -> DiscoveredMac? in
                 guard case .service(let name, _, _, _) = r.endpoint else { return nil }
                 var macId: String?
                 if case .bonjour(let txt) = r.metadata { macId = txt["id"] }
                 return DiscoveredMac(name: name, endpoint: r.endpoint, macId: macId)
             }.sorted { $0.name < $1.name }
-            Task { @MainActor in self.macs = found }
+            let added = changes.compactMap { change -> String? in
+                guard case .added(let r) = change, case .service(let name, _, _, _) = r.endpoint else { return nil }
+                return name
+            }
+            Task { @MainActor in
+                self.macs = found
+                if !added.isEmpty { self.macsAppeared(added) }
+            }
         }
         b.stateUpdateHandler = { @Sendable state in
             Task { @MainActor in
@@ -254,6 +271,20 @@ final class PadModel {
         }
         b.start(queue: .main)
         browser = b
+    }
+
+    /// The paired Mac's Bonjour service (re)appeared, often because the Mac app just started again. Not connected:
+    /// connect now instead of waiting for the next try. Connected: check the connection still answers, since a Mac
+    /// that restarted leaves the old one dead.
+    private func macsAppeared(_ names: [String]) {
+        guard isPaired, let mine = settings.macServiceName, names.contains(mine) else { return }
+        if isConnected {
+            control?.checkAlive()
+        } else if connectionStatus != "Connecting" {
+            networkLog.info("the Mac is back on the network: connecting now")
+            reconnectDelay = 2
+            connect()
+        }
     }
 
     // MARK: Pairing
@@ -378,6 +409,7 @@ final class PadModel {
         isPaired = false
         macName = nil
         isConnected = false
+        setKeepAwake(false)
         connectionStatus = "Not connected"
         updateAdvert()
     }
@@ -447,6 +479,7 @@ final class PadModel {
         case .ready:
             guard !isConnected else { return }
             isConnected = true
+            connectedOnce = true
             failingSince = nil
             reconnectDelay = 2
             clearBanner([.macNotFound, .localNetworkBlocked, .notPaired, .versionMismatch, .unknown])
@@ -455,18 +488,18 @@ final class PadModel {
             sendDeviceInfo()
             // The scene phase is only reported on changes; read it now for this connection.
             inFront = UIApplication.shared.applicationState != .background
-            client.send(.json(.appState, AppState(inFront: inFront)))
+            client.send(.json(.appState, AppState(inFront: inFront, sharing: settings.isBroadcasting)))
             if cameraOn { Task { await startCamera() } }
         case .connecting:
             connectionStatus = "Connecting"
         case .failed(let kind):
             isConnected = false
-            setKeepAwake(false)
+            keepAwakeWhileReconnecting()
             noteFailure(kind)
             scheduleReconnect()
         case .closed:
             isConnected = false
-            setKeepAwake(false)
+            keepAwakeWhileReconnecting()
             noteFailure(.macNotFound)
             scheduleReconnect()
         case .idle:
@@ -476,7 +509,19 @@ final class PadModel {
 
     /// While a Mac is connected, Auto-Lock stays off (only works while this app is in front): someone controlling the
     /// device from the Mac does not touch it, and a lock pauses screen sharing. Restored when the Mac disconnects.
+    /// The Mac went away (often the Mac app restarting): Auto-Lock stays off a minute longer, so the device does not
+    /// lock (the idle time counts from the last touch, long ago while controlled from the Mac) before it reconnects.
+    private func keepAwakeWhileReconnecting() {
+        keepAwakeGrace?.cancel()
+        keepAwakeGrace = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled, !self.isConnected else { return }
+            self.setKeepAwake(false)
+        }
+    }
+
     private func setKeepAwake(_ on: Bool) {
+        if on { keepAwakeGrace?.cancel(); keepAwakeGrace = nil }
         guard UIApplication.shared.isIdleTimerDisabled != on else { return }
         UIApplication.shared.isIdleTimerDisabled = on
         networkLog.info("Auto-Lock \(on ? "off while the Mac is connected" : "back to normal", privacy: .public)")
@@ -487,7 +532,9 @@ final class PadModel {
         let m = FriendlyError.message(kind)
         if failingSince == nil { failingSince = Date() }
         connectionStatus = "Reconnecting"
-        if m.needsUser || Date().timeIntervalSince(failingSince ?? Date()) >= 10 { show(kind) }
+        // Once connected, a failed Bonjour lookup is usually the Mac app restarting, not Local Network turned off.
+        let needsUser = m.needsUser && !(kind == .localNetworkBlocked && connectedOnce)
+        if needsUser || Date().timeIntervalSince(failingSince ?? Date()) >= 10 { show(kind) }
     }
 
     private func scheduleReconnect() {
