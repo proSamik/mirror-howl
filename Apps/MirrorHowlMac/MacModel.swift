@@ -265,6 +265,7 @@ final class MacModel {
 
     func forget(_ deviceId: String) {
         pairing.forget(deviceId: deviceId)
+        UserDefaults.standard.removeObject(forKey: DeviceController.userStoppedKey(deviceId))
         savePairing()
         for peer in peers.values where peer.deviceId == deviceId {
             peer.sendAndClose(.json(.goodbye, Goodbye(reason: "This Mac forgot this device. Pair again.")))
