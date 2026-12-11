@@ -12,7 +12,7 @@ struct SettingsView: View {
             MacCameraSettings().tabItem { Label("Mac Camera", systemImage: "web.camera") }
             FilesSettings().tabItem { Label("Files", systemImage: "folder") }
         }
-        .frame(width: 520, height: 440)
+        .frame(width: 560, height: 520)
     }
 }
 
@@ -83,6 +83,7 @@ struct AgentSettings: View {
 
     var body: some View {
         let mcp = model.mcp
+        let clients = mcp.clients
         Form {
             Section("MCP server") {
                 Label(mcp.isRunning ? "Running on \(mcp.endpoint)" : "Stopped",
@@ -93,25 +94,33 @@ struct AgentSettings: View {
                     Text("\(client) connected" + (mcp.lastTool.map { ", last tool: \($0)" } ?? "")).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("Add to Claude Code") {
-                Text(showToken ? mcp.claudeCommand : mcp.claudeCommand.replacingOccurrences(of: mcp.token, with: "<token>"))
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                HStack {
-                    Button("Copy Command") { copyToPasteboard(mcp.claudeCommand) }
-                    Button(showToken ? "Hide Token" : "Show Token") { showToken.toggle() }
-                    Button("New Token") { mcp.regenerateToken() }
-                }
-            }
             Section {
-                Button("Copy stdio Command") { copyToPasteboard(mcp.stdioCommand) }
+                ForEach(AgentClient.allCases) { client in
+                    AgentClientRow(
+                        client: client, status: clients.statuses[client], note: clients.notes[client],
+                        busy: clients.busy == client, disabled: clients.busy != nil || !mcp.isRunning,
+                        connect: { clients.connect(client, url: mcp.endpoint, token: mcp.token) },
+                        remove: { clients.remove(client, url: mcp.endpoint, token: mcp.token) },
+                        test: { clients.test(client, url: mcp.endpoint, token: mcp.token) })
+                }
             } header: {
-                Text("Clients that only speak stdio")
+                HStack {
+                    Text("Connect AI tools")
+                    Spacer()
+                    Button("Refresh") { clients.refresh(url: mcp.endpoint, token: mcp.token) }
+                        .buttonStyle(.borderless)
+                        .disabled(clients.isRefreshing)
+                }
             } footer: {
-                Text("Uses mcp/mirror-howl-mcp.mjs from the repository (Node 18 or later). The server only listens on this Mac.")
+                Text("Connect writes this server and its token into the tool's own settings, keeps everything else there, and saves a backup next to the file (.mirror-howl-backup). New Token updates every connected tool.")
+            }
+            Section("Set up by hand") {
+                ManualAgentSetup(url: mcp.endpoint, token: mcp.token, stdioCommand: mcp.stdioCommand, showToken: $showToken,
+                                 newToken: { mcp.regenerateToken() })
             }
         }
         .formStyle(.grouped)
+        .onAppear { clients.refresh(url: mcp.endpoint, token: mcp.token) }
     }
 }
 
