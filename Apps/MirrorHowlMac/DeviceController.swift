@@ -883,7 +883,7 @@ final class DeviceController: Identifiable {
     /// Control for an Android phone (idle for iPhone and iPad).
     @ObservationIgnored let android = AndroidInjector()
     /// What to do on the phone while its control is off.
-    static let androidControlOff = "Turn on control on the phone: Settings, Accessibility, Mirror Howl, On."
+    static let androidControlOff = "Turn on control on the phone: open Mirror Howl and tap Turn On. If the switch is on but this stays, Android blocked it: in App Info, open the menu, Allow restricted settings, then switch Mirror Howl off and on."
 
     func controlStateChanged(_ state: AndroidControlState) {
         guard !family.isApple else { return }
