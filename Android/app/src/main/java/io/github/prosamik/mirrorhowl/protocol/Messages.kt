@@ -207,6 +207,8 @@ data class CameraCapabilities(
 
 /** Ping payload is the sender's clock (µs); a pong echoes it and adds this device's clock. */
 object PingPayload {
+    fun ping(nowMicros: Long): ByteArray = ByteWriter(8).u64(nowMicros).toByteArray()
+
     fun pong(ping: ByteArray, nowMicros: Long): ByteArray =
         ByteWriter(16).bytes(ping, 0, minOf(8, ping.size)).u64(nowMicros).toByteArray()
 }
