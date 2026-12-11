@@ -92,7 +92,7 @@
         </li>
         <li class="card">
           <h3>AI agents</h3>
-          <p>A built-in MCP server lets agents take screenshots, read the text on screen, tap, swipe, type, open apps and send files.</p>
+          <p>A built-in MCP server lets agents take screenshots, read the text on screen, tap, swipe, type, open apps and send files. Connect Claude Code, Codex, Claude Desktop, Cursor or VS Code with one click.</p>
         </li>
         <li class="card">
           <h3>Android</h3>
@@ -184,7 +184,7 @@
       <p class="lead">The device finds the Mac on your network and pairs once: with a QR code, by checking a matching number on both, or with a 6-digit code. An iPhone or iPad then sends its screen over a direct peer-to-peer Wi-Fi link. An Android device uses the same protocol over your Wi-Fi router. Click or tap a diagram to open it at full size.</p>
 
       <figure class="diagram">
-        <a href="assets/architecture.png"><img src="assets/architecture.png" width="4488" height="2388" loading="lazy" alt="Architecture diagram. On the iPhone or iPad: the Mirror Howl app, the broadcast extension, the share extension and the CoreDevice services of iOS 27. On the Android phone or tablet: Mirror Howl for Android with MediaProjection screen, accessibility service control, CameraX camera and files, using the same protocol over the Wi-Fi router. On the Mac: the connection server, the UDP video receiver, hardware decode, the device list with one window per device, the input router, fast touch and the CoreDevice client, screen reading with Vision, the MCP server and the camera extension. Other apps on the Mac: FaceTime, Zoom, OBS and browsers use the camera; AI agents use the MCP server."></a>
+        <a href="assets/architecture.png"><img src="assets/architecture.png" width="4488" height="2628" loading="lazy" alt="Architecture diagram. On the iPhone or iPad: the Mirror Howl app, the broadcast extension, the share extension and the CoreDevice services of iOS 27. On the Android phone or tablet: Mirror Howl for Android with MediaProjection screen, accessibility service control, CameraX camera and files, using the same protocol over the Wi-Fi router. On the Mac: the connection server, the UDP video receiver, hardware decode, the device list with one window per device, the input router, fast touch and the CoreDevice client, screen reading with Vision, the MCP server and the camera extension. Other apps on the Mac: FaceTime, Zoom, OBS and browsers use the camera; AI agents use the MCP server."></a>
         <figcaption>The parts on the iPhone or iPad, on Android, on the Mac, and the other Mac apps that use them. Source: <a href="https://github.com/proSamik/mirror-howl/blob/main/docs/images/architecture.excalidraw">architecture.excalidraw</a>, edit it in <a href="https://github.dev/proSamik/mirror-howl/blob/main/docs/images/architecture.excalidraw">VS Code online</a>.</figcaption>
       </figure>
 
@@ -286,8 +286,8 @@ scripts/install-ios.sh &lt;UDID&gt;   # or: scripts/install-ios.sh all</code></p
       <p>Mirror Howl must be in the Applications folder (<code>install-mac.sh</code> puts it there). In Settings, Mac Camera, click <strong>Install Camera Extension</strong> and approve it in System Settings. Then pick "Mirror Howl Camera" in any app. Installing it needs a paid developer account.</p>
 
       <h3>Connect an AI agent (optional)</h3>
-      <p>Settings, Agent, in the Mac app has a ready-to-paste command with your token. For Claude Code it looks like this:</p>
-      <div class="code"><pre><code>claude mcp add --transport http mirror-howl http://127.0.0.1:48300/mcp --header "Authorization: Bearer &lt;token&gt;"</code></pre></div>
+      <p>Settings, Agent, in the Mac app lists Claude Code, Codex, Claude Desktop, Cursor and VS Code, each shown as Connected, Not connected or Not installed. Click <strong>Connect</strong> and the tool is set up with your token: Claude Code through its own CLI (user scope), Codex in <code>~/.codex/config.toml</code>, Claude Desktop through the <code>mcp-remote</code> bridge (it needs Node.js), Cursor and VS Code in their <code>mcp.json</code>. Other servers and settings in those files are kept, and a backup is saved next to the file. <strong>Test</strong> checks that the tool can reach Mirror Howl, <strong>Remove</strong> takes it out again, and New Token updates every connected tool. For any other client, copy the command or JSON under Set up by hand, for example:</p>
+      <div class="code"><pre><code>claude mcp add --transport http --scope user mirror-howl http://127.0.0.1:48300/mcp --header "Authorization: Bearer &lt;token&gt;"</code></pre></div>
       <p>For MCP clients that only speak stdio, there is a small proxy with no dependencies (Node 18 or later). It reads <code>MIRROR_HOWL_TOKEN</code>, and <code>MIRROR_HOWL_URL</code> if the server is not on the default address:</p>
       <div class="code"><pre><code>claude mcp add mirror-howl -e MIRROR_HOWL_TOKEN=&lt;token&gt; -- node /path/to/mirror-howl/mcp/mirror-howl-mcp.mjs</code></pre></div>
 
