@@ -48,16 +48,18 @@ ASC_KEY_PATH="${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_K
 NOTARY=(--key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
 
 VERSION="$(sed -n 's/^ *MARKETING_VERSION: *"\{0,1\}\([0-9.]*\)"\{0,1\}$/\1/p' project.yml | head -1)"
-BUILD="$(sed -n 's/^ *CURRENT_PROJECT_VERSION: *"\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p' project.yml | head -1)"
+IOS_BUILD="$(sed -n 's/^ *IOS_BUILD_NUMBER: *"\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p' project.yml | head -1)"
+MAC_BUILD="$(sed -n 's/^ *MAC_BUILD_NUMBER: *"\{0,1\}\([0-9]*\)"\{0,1\}$/\1/p' project.yml | head -1)"
 TAG="v$VERSION"
-if [ "$(git rev-parse HEAD)" != "$(git rev-parse -q --verify "$TAG^{commit}" 2>/dev/null || true)" ] || [ -n "$(git status --porcelain)" ]; then
+# The release tag must exist and be part of HEAD (later commits only raise IOS_BUILD_NUMBER), with nothing uncommitted.
+if ! git merge-base --is-ancestor "$TAG" HEAD 2>/dev/null || [ -n "$(git status --porcelain)" ]; then
   [ "${ALLOW_UNTAGGED:-0}" = 1 ] || fail "HEAD is not a clean checkout of $TAG. Tag the release first (or ALLOW_UNTAGGED=1 to build anyway)."
 fi
 OUT="${RELEASE_OUT:-$ROOT/build/release-$VERSION}"
 WORK="$OUT/work"
 rm -rf "$WORK" && mkdir -p "$WORK"
 trap 'rm -rf "$WORK"' EXIT
-echo "Mirror Howl $VERSION ($BUILD), bundle ids $PREFIX.mirrorhowl*, output $OUT"
+echo "Mirror Howl $VERSION (iPhone and iPad $IOS_BUILD, Mac $MAC_BUILD), bundle ids $PREFIX.mirrorhowl*, output $OUT"
 
 # Built unsigned and signed below with the release identities. TeamIdentifierPrefix is empty without signing, but the
 # camera's Mach service name (Info.plist) needs it.
@@ -166,9 +168,11 @@ fi
 
 # --- TestFlight -------------------------------------------------------------------------------------------------
 if [ "$TESTFLIGHT" = 1 ]; then
-  say "iPhone and iPad app (TestFlight)"
+  # Each upload needs a new build number: the next one after IOS_BUILD_NUMBER, saved and committed after the upload.
+  NEXT_BUILD=$((IOS_BUILD + 1))
+  say "iPhone and iPad app (TestFlight) $VERSION ($NEXT_BUILD)"
   xcodebuild -project MirrorHowl.xcodeproj -scheme MirrorHowl -configuration Release -destination 'generic/platform=iOS' \
-    -derivedDataPath "$WORK/store" "${XCODE_SETTINGS[@]}" -quiet build
+    -derivedDataPath "$WORK/store" "${XCODE_SETTINGS[@]}" IOS_BUILD_NUMBER="$NEXT_BUILD" -quiet build
   store="$WORK/store/Build/Products/Release-iphoneos/MirrorHowl.app"
   for target in "PlugIns/MirrorHowlBroadcast.appex:$PREFIX.mirrorhowl.broadcast" "PlugIns/MirrorHowlShare.appex:$PREFIX.mirrorhowl.share" ".:$PREFIX.mirrorhowl"; do
     path="$store/${target%%:*}" id="${target#*:}"
@@ -183,7 +187,10 @@ if [ "$TESTFLIGHT" = 1 ]; then
     --p8-file-path "$ASC_KEY_PATH"
   xcrun altool --upload-app -f "$WORK/MirrorHowl.ipa" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" \
     --p8-file-path "$ASC_KEY_PATH"
-  echo "Uploaded build $VERSION ($BUILD) to App Store Connect. It reaches TestFlight after Apple's processing."
+  sed -i '' "s/^\( *IOS_BUILD_NUMBER: *\)\"[0-9]*\"/\1\"$NEXT_BUILD\"/" project.yml
+  git commit -q -m "iPhone and iPad build $NEXT_BUILD" -- project.yml
+  echo "Uploaded $VERSION ($NEXT_BUILD) to App Store Connect and committed the build number (push it). It reaches"
+  echo "TestFlight after Apple's processing."
 fi
 
 # --- Android ----------------------------------------------------------------------------------------------------
