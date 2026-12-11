@@ -322,6 +322,14 @@ alert over it still counts as in front), so the Mac knows whether to go back to 
 Mac waits for it (up to 15 s) instead of opening the sheet, which would then offer Stop Sharing. Older apps leave it
 out.
 
+With "Start sharing when a device first connects" on, the Mac starts sharing by itself once per Mac app session, the
+first time the device's app connects (as soon as fast touch is ready and the device is unlocked). After that only a
+request starts it: Start Sharing on the device or the Mac, or `start_screen_share`. A broadcast that ends with a
+`goodbye` while the device is unlocked and not paused (Stop Sharing in the app, Control Center) or a `stopBroadcast`
+from the Mac counts as stopped by the person: the Mac remembers it for that device (across reconnects and restarts of
+either app) and does not start sharing by itself until sharing is started again. A broadcast that drops without a
+`goodbye` reconnects by itself; the Mac doesn't start a new one. No messages change for this.
+
 On the device, the app's Start Sharing button opens the same sheet (iOS always asks there) and sends
 `confirmBroadcastSheet` on the app connection. When fast touch is ready, the Mac then reads the screen and taps the sheet's
 Start Sharing for the user, as above but without opening the picker again; otherwise the user taps it.
