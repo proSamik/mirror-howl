@@ -199,6 +199,63 @@ the CoreDevice protocol and the text recognition for agents) lives in the `Mirro
 
 See [docs/protocol.md](docs/protocol.md) for the wire protocol and [docs/mcp-tools.md](docs/mcp-tools.md) for the tools.
 
+## Install
+
+Every [release](https://github.com/proSamik/mirror-howl/releases/latest) carries files you can install directly,
+with their SHA-256 checksums in `SHA256SUMS.txt`:
+
+| Device | File | How |
+| --- | --- | --- |
+| Mac (macOS 26 or later) | `Mirror-Howl-<version>.dmg` | Open it and drag Mirror Howl to Applications. Signed with Developer ID and notarized by Apple. |
+| iPhone or iPad (iOS or iPadOS 26 or later) | `Mirror-Howl-<version>-sideload.ipa` | Sideload it with your own Apple ID (below). |
+| Android 10 or later | `Mirror-Howl-<version>.apk` | Open it on the phone and allow installing from your browser or file manager. |
+
+Latest: [Mac](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/Mirror-Howl-0.4.0.dmg),
+[iPhone and iPad](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/Mirror-Howl-0.4.0-sideload.ipa),
+[Android](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/Mirror-Howl-0.4.0.apk),
+[checksums](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/SHA256SUMS.txt).
+
+**Mac.** Keep the app in the Applications folder: the Mirror Howl Camera (the webcam) installs only from there. The
+first time you turn the camera on, approve it in System Settings, General, Login Items & Extensions, Camera Extensions.
+
+**iPhone and iPad (sideloading).** Apple only lets you install an app outside the App Store if it is signed for you.
+Tools such as [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) re-sign the `.ipa` with your own
+Apple ID and install it:
+
+1. Download `Mirror-Howl-<version>-sideload.ipa` on your Mac or PC.
+2. Open it in AltStore (My Apps, +) or Sideloadly (drag it in, enter your Apple ID) with the device connected.
+3. On the device: with a free Apple ID, trust yourself in Settings, General, VPN & Device Management. For fast touch
+   and the agent tools, turn on Developer Mode (Settings, Privacy & Security, Developer Mode; the device restarts).
+4. Open Mirror Howl and pair it with the Mac (step 4 under Run it yourself).
+
+- **Free Apple ID: refresh every 7 days.** Apps signed with a free Apple ID stop opening after 7 days. Refresh before
+  then: AltStore refreshes on its own while AltServer runs on the same Wi-Fi, Sideloadly can refresh automatically, or
+  install the file again. A paid developer account signs for a year.
+- A free Apple ID can have 3 sideloaded apps at a time and register 10 app IDs a week. Mirror Howl uses 3 app IDs: the
+  app, its screen broadcast extension and its Share extension.
+- The tools give the app and its extensions new bundle and App Group ids. Since 0.4.0 the app finds the App Group it
+  was signed with at run time, so Start Sharing (the broadcast extension) and Share to Mac keep working after
+  re-signing. Tested with a re-signed copy using a different App Group; if a sideloading tool drops the App Group
+  entirely, screen sharing cannot read the pairing and says so: please open an issue then.
+- The iPhone background camera needs an entitlement Apple grants per team, so it is off in this build (the iPad does not
+  need it).
+
+**Android.** Open the `.apk` on the phone (allow installing unknown apps for your browser or file manager when asked),
+then follow [Android](#android) to pair and turn on control.
+
+**Updating from 0.3 or earlier.** From 0.4.0 the apps use new ids (Mac `com.prosamik.mirrorhowl.mac`, iPhone and iPad
+`com.prosamik.mirrorhowl`, Android `com.prosamik.mirrorhowl`), so they install as new apps:
+
+- Mac: install the new app over the old one in Applications. It copies the old app's settings at first launch: paired
+  devices, the MCP token (connected AI tools keep working), the Mac's identity and settings. macOS lets only the old
+  app remove its Mirror Howl Camera, so before updating open the old app's Settings, Mac Camera and click Uninstall.
+  If you already updated and two Mirror Howl Cameras show, open the old version once (from its release) under another
+  name in Applications, click Uninstall there, then delete it. Then click Install Camera Extension in the new app.
+- iPhone, iPad and Android: install the new app, pair it again once, then delete the old one (Android must uninstall
+  the old app itself, which a different id cannot update).
+
+Building from source works as before: see below.
+
 ## Run it yourself
 
 You need a Mac with Xcode 26 or later, an iPhone or iPad with iOS or iPadOS 26 or later (27 for fast touch), Wi-Fi
@@ -414,6 +471,9 @@ xcodebuild -project MirrorHowl.xcodeproj -scheme MirrorHowlMac -destination 'pla
 (cd MirrorHowlKit && swift test)
 node mcp/test/proxy.test.mjs
 ```
+
+Release files (the DMG, the sideload IPA, the APK and their checksums) are built and uploaded to the GitHub release
+with `scripts/release-assets.sh`. It needs the maintainer's signing identities and keys; see the comment at its top.
 
 ## Related project
 
