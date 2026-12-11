@@ -176,6 +176,7 @@ final class MacModel {
         appearance.apply()
         appLock.start()
         macCamera.start(model: self)
+        if CameraExtensionInstaller.isInApplicationsFolder { LegacyMigration.retireOldCamera() }
         mcp.onToolCall = { [weak self] tool in self?.noteAgentTool(tool) }
         mcp.start(hub: MacDeviceHub(model: self))
         loadReceived()
