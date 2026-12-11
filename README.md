@@ -218,6 +218,10 @@ Latest: [Mac](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/M
 **Mac.** Keep the app in the Applications folder: the Mirror Howl Camera (the webcam) installs only from there. The
 first time you turn the camera on, approve it in System Settings, General, Login Items & Extensions, Camera Extensions.
 
+**iPhone and iPad (TestFlight).** Join the public beta: [testflight.apple.com/join/3zDd4t7f](https://testflight.apple.com/join/3zDd4t7f)
+(install TestFlight from the App Store first). The link opens once Apple has reviewed the beta build, which usually
+takes a day or two. TestFlight builds expire after 90 days; new ones replace them.
+
 **iPhone and iPad (sideloading).** Apple only lets you install an app outside the App Store if it is signed for you.
 Tools such as [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) re-sign the `.ipa` with your own
 Apple ID and install it:
