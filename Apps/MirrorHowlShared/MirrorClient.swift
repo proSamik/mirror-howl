@@ -86,6 +86,11 @@ final class MirrorClient: @unchecked Sendable {
     private var silentFeedbacks = 0
     /// The token from a pairing answer (a pairing connection has none before).
     private var learnedToken: String?
+    // Liveness: the Mac pings every 2 s, so a trusted connection that hears nothing for `silenceLimit` is dead (the
+    // Mac quit or restarted without its goodbye reaching this device, or the peer-to-peer link went away). TCP alone
+    // takes minutes to notice.
+    private var liveness = Liveness()
+    private var watchdog: DispatchSourceTimer?
 
     // Guarded by `lock`.
     private var _state: State = .idle
@@ -166,6 +171,8 @@ final class MirrorClient: @unchecked Sendable {
         tcp.connectionTimeout = route == .direct ? 3 : 6
         tcp.enableKeepalive = true
         tcp.keepaliveIdle = 5
+        tcp.keepaliveInterval = 2
+        tcp.keepaliveCount = 3
         let params = NWParameters(tls: nil, tcp: tcp)
         params.serviceClass = .interactiveVideo
         switch route {
@@ -235,6 +242,7 @@ final class MirrorClient: @unchecked Sendable {
             } else {
                 connection = nil
                 upgradeTimer?.cancel(); upgradeTimer = nil
+                stopWatchdog()
                 dropProbe()
                 stopUDP()
                 setState(.closed)
@@ -257,6 +265,7 @@ final class MirrorClient: @unchecked Sendable {
         c.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { [weak self] data, _, isComplete, error in
             guard let self, self.connection === c else { return }
             if let data, !data.isEmpty {
+                self.heard()
                 do {
                     // Once trusted, messages from a newer Mac are skipped rather than ending the connection.
                     self.parser.skipsUnknown = self.authenticated
@@ -270,7 +279,7 @@ final class MirrorClient: @unchecked Sendable {
             }
             if isComplete || error != nil {
                 c.cancel()
-                if self.authenticated { self.connection = nil; self.setState(.closed) }
+                if self.authenticated { self.connection = nil; self.stopWatchdog(); self.setState(.closed) }
                 return
             }
             self.receive(c)
@@ -401,6 +410,7 @@ final class MirrorClient: @unchecked Sendable {
             self.timeout?.cancel()
             self.attempts = []
             self.upgradeTimer?.cancel(); self.upgradeTimer = nil
+            self.stopWatchdog()
             self.dropProbe()
             self.stopUDP()
             guard let c = self.connection else { self.setState(.closed); return }
@@ -424,6 +434,50 @@ final class MirrorClient: @unchecked Sendable {
         lock.withLock { _pathLabel = label }
         networkLog.info("using \(label, privacy: .public): \(PathKind.describe(c.currentPath), privacy: .public), setting \(self.mode.rawValue, privacy: .public)")
         updateUpgradeTimer()
+        startWatchdog()
+    }
+
+    // MARK: Liveness
+
+    /// Called on the queue for every byte that arrives on the current connection.
+    private func heard() { liveness.heard() }
+
+    private func startWatchdog() {
+        liveness = Liveness()
+        guard watchdog == nil else { return }
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 1, repeating: 1)
+        t.setEventHandler { [weak self] in self?.watchdogTick() }
+        t.resume()
+        watchdog = t
+    }
+
+    private func stopWatchdog() {
+        watchdog?.cancel(); watchdog = nil
+    }
+
+    private func watchdogTick() {
+        let dead = liveness.tick()
+        guard dead, authenticated, let c = connection else { return }
+        networkLog.error("nothing from the Mac for \(self.liveness.silence()) s: the connection is dead")
+        connection = nil
+        c.stateUpdateHandler = nil
+        c.cancel()
+        upgradeTimer?.cancel(); upgradeTimer = nil
+        stopWatchdog()
+        dropProbe()
+        stopUDP()
+        setState(.closed)
+    }
+
+    /// Checks now that the Mac still answers (its Bonjour service just came back, so it may have restarted): a ping,
+    /// and the connection is closed if nothing arrives within 2.5 s.
+    func checkAlive() {
+        queue.async {
+            guard self.authenticated, self.connection != nil, self.watchdog != nil, self.liveness.startCheck() else { return }
+            networkLog.info("checking that the Mac still answers")
+            self.sendNow(Frame(type: .ping, channel: .control, payload: PingPayload.ping()), completion: nil)
+        }
     }
 
     /// The Mac's Connection setting (at connect, or changed in its Settings). Moves now if the path does not match.
