@@ -259,14 +259,33 @@ struct MenuBarLabel: View {
         Image(systemName: "ipad.and.iphone")
             .accessibilityLabel("Mirror Howl")
             .onChange(of: model.incomingApproval?.id) { _, id in
-                guard id != nil else { return }
+                guard id != nil else { Self.keepPairingWindowOnTop(false); return }
                 NSApp.activate()
                 openWindow(id: PairingView.windowID)
+                Self.keepPairingWindowOnTop(true)
             }
             .onChange(of: model.windowRequest?.at) { _, _ in
                 guard let id = model.windowRequest?.deviceId else { return }
                 model.showWindow(of: id) { openWindow(value: $0) }
             }
+    }
+
+    /// While a device waits for Allow, the pairing window floats above other apps' windows: macOS may ignore
+    /// `NSApp.activate()` when another app is in front, which would leave the request hidden behind it. Back to a
+    /// normal window once it is answered. The window is created asynchronously, so look for it a few times.
+    @MainActor static func keepPairingWindowOnTop(_ onTop: Bool, attempt: Int = 0) {
+        let window = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(PairingView.windowID) == true }
+        guard let window else {
+            if onTop, attempt < 10 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { keepPairingWindowOnTop(true, attempt: attempt + 1) }
+            }
+            return
+        }
+        window.level = onTop ? .floating : .normal
+        guard onTop else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.orderFrontRegardless()
+        window.makeKey()
     }
 }
 
