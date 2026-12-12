@@ -110,6 +110,13 @@ Message types:
 | `0x52` | fileEnd       | both        | JSON `FileEnd`              |
 | `0x53` | fileAck       | both        | JSON `FileAck` (receiver to sender) |
 | `0x54` | fileCancel    | both        | JSON `FileEnd`: the sender gave up |
+| `0x55` | peerList      | Mac to device app or share extension | JSON `PeerList`: the other devices connected now (docs/file-sharing.md) |
+| `0x56` | peerCredentials | Mac to device app | JSON `PeerCredentials`: a secret per other paired device, for direct links |
+| `0x57` | peerHello     | device to device (direct link) | JSON `PeerHello` |
+| `0x58` | peerHelloReply | device to device (direct link) | JSON `PeerHelloReply`: nonce and proof |
+| `0x59` | peerAuth      | device to device (direct link) | JSON `PeerAuth`: proof |
+| `0x5A` | sealed        | device to device (direct link) | one whole frame, AES-256-GCM |
+| `0x5B` | shareItem     | both, and device to device | JSON `ShareItem`: a link or some text, answered with `fileAck` (docs/file-sharing.md) |
 
 Before a connection is trusted (`hello` or pairing accepted), an unknown type or channel closes it. After that, both
 sides skip frames of types or channels they do not know (the Mac logs each new type once), so a newer app can add
@@ -234,12 +241,15 @@ Every later connection starts with `hello`:
 {"protocolVersion": 1, "deviceId": "6F1C...", "deviceName": "iPad", "token": "...", "role": "broadcast"}
 ```
 
-`role` is `app`, `broadcast` or `share`.
+`role` is `app`, `broadcast` or `share`. A device app may add `"features": ["peers", "items"]`: `peers`, it reads
+`peerList` and `peerCredentials`; `items`, it reads `shareItem` (docs/file-sharing.md). The Mac sends those only to
+connections that list them.
 
 The Mac answers `authResult` `{"ok": true, "macName": "...", "connection": "direct", "features": ["androidControl"]}`
 (`connection` is the Mac's Connection setting, `direct` or `router`; `features` lists what the Mac supports beyond this
-document: `"androidControl"` means it handles Android's control messages `0x60` to `0x67`, docs/android.md. Missing
-means none). If the token or the protocol version is wrong it answers
+document: `"androidControl"` means it handles Android's control messages `0x60` to `0x67`, docs/android.md;
+`"fileRelay"` that it passes files on to other devices and sends `peerList` and `peerCredentials`; `"items"` that it
+takes and relays `shareItem`, docs/file-sharing.md. Missing means none). If the token or the protocol version is wrong it answers
 `{"ok": false, "error": "..."}` and closes. Before a connection is trusted, the Mac ignores everything except
 `hello`, `pairRequest` and `pairApprovalRequest`.
 
@@ -407,6 +417,10 @@ The sender waits until the network takes each chunk before reading the next, so 
 up, it sends `fileCancel`. The receiver writes to a hidden partial file and renames it only when every byte arrived;
 names are cleaned (no folders, no hidden files) and never overwrite an existing file ("photo 2.png").
 The Mac saves into `~/Downloads/Mirror Howl`; the device saves into Documents/Received (visible in Files).
+
+`fileBegin` may also carry `to` (device to Mac: pass the file on to that device instead of saving it), and `from` and
+`fromName` (the device the file comes from, when that is not the other end of the connection). See
+docs/file-sharing.md for sending from one device to another, through the Mac or directly.
 
 ## Keep-alive and clocks
 
