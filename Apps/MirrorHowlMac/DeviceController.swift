@@ -563,6 +563,8 @@ final class DeviceController: Identifiable {
 
     func appStateChanged(_ state: AppState) {
         appInFront = state.inFront
+        // The sheet belongs to the app in front: once the app is not, its last report says nothing about the screen.
+        if !state.inFront { sheetFrame = nil }
         if let sharing = state.sharing { deviceSaysSharing = sharing ? Date() : nil }
     }
 
@@ -979,14 +981,22 @@ final class DeviceController: Identifiable {
             // devicectl can come back empty for a moment (right after the Mac app starts, or while CoreDevice is busy):
             // look again a few times before saying the device can't be seen, or touch would stay off until it reconnects.
             var found: String?
+            var outcome = CoreDeviceMatch.Outcome.missing
             for attempt in 0..<4 {
                 if attempt > 0 {
                     hidLog.info("\(self.name, privacy: .public): devicectl does not list it yet, looking again (\(attempt))")
                     try? await Task.sleep(for: .seconds(2 << attempt))
                     guard self.isConnected, self.hid == nil else { return }
                 }
-                found = await DeviceDirectory.udid(model: model, name: self.reportedName)
-                if found != nil { break }
+                outcome = await DeviceDirectory.match(model: model, name: self.reportedName)
+                if case .found(let u) = outcome { found = u; break }
+                // Several devices of this model: looking again will not tell them apart.
+                if case .ambiguous = outcome { break }
+            }
+            if case .ambiguous(let count) = outcome {
+                hidLog.error("\(self.name, privacy: .public): \(count) devices of model \(model, privacy: .public) and none is named \(self.reportedName, privacy: .public); fast touch stays off")
+                self.fastTouchStatus = "This Mac sees \(count) devices like \(self.name) and can't tell which one this is. Give each a different name in Settings, General, About, then reconnect."
+                return
             }
             guard let udid = found else {
                 hidLog.error("\(self.name, privacy: .public): devicectl does not list it; fast touch is off")
@@ -994,6 +1004,7 @@ final class DeviceController: Identifiable {
                 return
             }
             self.hardwareUDID = udid
+            hidLog.info("\(self.name, privacy: .public) (\(self.id, privacy: .public), model \(model, privacy: .public)): fast touch bound to \(udid, privacy: .public)")
             let fast = CoreDeviceHID(udid: udid, deviceName: self.reportedName)
             fast.onStatus = { [weak self] text, ready in
                 Task { @MainActor in
@@ -1175,7 +1186,7 @@ final class DeviceController: Identifiable {
             if let s = sheetFrame, s.at >= since { break }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        guard let sheet = sheetFrame, sheet.at >= since,
+        guard let sheet = sheetFrame, sheet.at >= since, appInFront,
               let data = UserDefaults.standard.data(forKey: sheetTapKey), let tap = try? JSONDecoder().decode(SheetTap.self, from: data),
               let control = try? control() else { return nil }
         let p = tap.point(in: sheet.frame)
@@ -1185,7 +1196,17 @@ final class DeviceController: Identifiable {
         let wait = delay - Date().timeIntervalSince(sheet.at)
         if wait > 0 { try? await Task.sleep(for: .milliseconds(Int(wait * 1000))) }
         let waited = Int(Date().timeIntervalSince(sheet.at) * 1000)
+        // A blind tap: only on the app's fresh word that the sheet is up now, with the app in front (a late tap, after
+        // a reconnect or with another app in front, would land on whatever is on screen).
+        guard QuickSheetGuard.mayTap(reportedAt: sheetFrame?.at, attemptStart: start, now: Date(), appInFront: isAppConnected && appInFront),
+              sheetFrame?.at == sheet.at else {
+            agentLog.info("\(self.name, privacy: .public): not tapping the learned Start spot (sheet report \(waited) ms old, app in front \(self.appInFront)); reading the screen instead")
+            return nil
+        }
+        let tapStarted = Date()
         guard (try? await control.tap(x: p.x, y: p.y)) != nil else { return nil }
+        let tapMs = Int(Date().timeIntervalSince(tapStarted) * 1000)
+        if tapMs > 500 { agentLog.error("\(self.name, privacy: .public): the learned Start tap took \(tapMs) ms to go out") }
         agentLog.info("\(self.name, privacy: .public): sheet up after \(Int(sheet.at.timeIntervalSince(start) * 1000)) ms, tapped the learned Start spot \(waited) ms after it came up")
         return p
     }
