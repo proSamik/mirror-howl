@@ -83,6 +83,9 @@ Message types:
 | `0x08` | pairDecision  | device to Mac (on the invite connection) | JSON `PairDecision`: allowed or not |
 | `0x10` | videoConfig   | device to Mac | binary, see below           |
 | `0x11` | videoFrame    | device to Mac | binary, see below           |
+| `0x12` | audioFrame    | device to Mac (screen channel) | binary: the device's sound, see Device sound |
+| `0x13` | audioCommand  | Mac to device (broadcast connection) | JSON `AudioCommand`: start or stop sending sound |
+| `0x14` | audioStatus   | device to Mac | JSON `AudioStatus`: sound on or off, and why not |
 | `0x20` | deviceInfo    | device to Mac | JSON `DeviceInfo`           |
 | `0x30` | ping          | both        | 8 bytes, sender's monotonic clock in µs |
 | `0x31` | pong          | both        | the ping payload, then 8 bytes: the answerer's monotonic clock in µs |
@@ -307,6 +310,33 @@ and asks the encoder for a keyframe. The Mac ignores frames until it has a confi
 The Mac sends `requestKeyframe` on the screen or camera channel when a connection starts and whenever a frame arrives
 that it cannot decode yet (no config, or waiting for a keyframe), at most once a second per channel. The device
 answers by sending the config and a keyframe again. This covers a Mac that relaunched while the device kept sharing.
+
+## Device sound
+
+A Mac recording can include the device's sound. It is optional on both sides and never sent unless the Mac asks:
+
+- A broadcast connection that can send sound lists `"deviceAudio"` in `hello.features`. The Mac sends `audioCommand`
+  only to such a connection (an older Android app closes the connection on a type it does not know).
+- `audioCommand` `{"on": true}` on the screen channel asks for sound; `{"on": false}` stops it. The device answers
+  `audioStatus` `{"on": true}`, or `{"on": false, "error": "..."}` with the reason in plain words (for example the
+  Android microphone permission is missing). A new connection starts with sound off; the Mac asks again after a
+  reconnect.
+- While on, the device sends `audioFrame` on the screen channel, over TCP (never UDP), dropped like video when more
+  than 3 MB wait:
+
+| Field       | Size    | Meaning |
+|-------------|---------|---------|
+| pts         | 8 bytes | time of the first sample, µs, the device's monotonic clock (the same clock as `videoFrame`) |
+| sampleRate  | 4 bytes | samples per second, 8000 to 192000 |
+| channels    | 1 byte  | 1 to 8 (the Mac uses the first two) |
+| format      | 1 byte  | `0`: signed 16-bit little-endian, interleaved |
+| samples     | rest    | PCM |
+
+iPhone and iPad send the apps' sound that ReplayKit hands the broadcast extension (`audioApp`, usually 44.1 or 48 kHz;
+never the microphone). Android 10 and later capture it with `AudioPlaybackCaptureConfiguration` on the sharing
+`MediaProjection` (48 kHz stereo, 20 ms runs): only apps that allow capture are heard, and Android needs the
+microphone permission for it. Uncompressed PCM is about 1.5 Mbit/s for 48 kHz stereo; the Mac encodes it to AAC
+when it writes the file. Older Macs never send `audioCommand`, so newer devices never send sound to them.
 
 ## Screen sharing control
 
