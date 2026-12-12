@@ -128,6 +128,16 @@ corners). The broadcast connection sends `deviceInfo` again when the screen rota
   Mac), as the iOS broadcast extension does; then it ends. On a new connection the phone sends `deviceInfo`, a config
   and a keyframe. The Mac counts the broadcast that comes back as sharing that kept running, not a new start.
 
+### Sound for recordings
+
+The broadcast `hello` lists `"deviceAudio"` in `features`. When the Mac records with sound it sends `audioCommand`
+`{"on": true}` (0x13); the phone starts `AudioPlaybackCaptureConfiguration` on the sharing MediaProjection (usages
+media, game and unknown; 48 kHz stereo 16-bit) and sends `audioFrame` (0x12) every 20 ms on the screen channel, and
+`audioStatus` (0x14) with the result. Only apps that allow capture are heard; calls and apps that opt out are not.
+Android requires the microphone permission (`RECORD_AUDIO`) for any audio capture: the app asks only when the person
+taps Allow Sound for Recordings under Screen; without it, `audioStatus` says so and the recording has no sound. The
+microphone itself is never recorded. Layouts are in docs/protocol.md, Device sound.
+
 ## Camera
 
 Same messages as iOS (`cameraCommand`, `cameraStatus`, `cameraSettings`, `cameraCapabilities`, `requestKeyframe` and
