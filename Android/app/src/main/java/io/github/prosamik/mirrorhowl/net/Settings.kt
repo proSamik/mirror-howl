@@ -43,5 +43,12 @@ class Settings(context: Context) {
         return if (macPort > 0) InetSocketAddress.createUnresolved(host, macPort) else null
     }
 
-    fun forgetMac() = prefs.edit { listOf("token", "macServiceName", "macName", "macHost", "macPort").forEach { remove(it) } }
+    /** Secrets for direct links to the other paired devices, as the Mac last gave them (docs/file-sharing.md). */
+    var peerCredentials: List<io.github.prosamik.mirrorhowl.protocol.PeerCredential>
+        get() = prefs.getString("peerCredentials", null)?.let {
+            runCatching { io.github.prosamik.mirrorhowl.protocol.WireJson.decodeFromString<io.github.prosamik.mirrorhowl.protocol.PeerCredentials>(it).peers }.getOrNull()
+        }.orEmpty()
+        set(v) = prefs.edit { putString("peerCredentials", io.github.prosamik.mirrorhowl.protocol.WireJson.encodeToString(io.github.prosamik.mirrorhowl.protocol.PeerCredentials(v))) }
+
+    fun forgetMac() = prefs.edit { listOf("token", "macServiceName", "macName", "macHost", "macPort", "peerCredentials").forEach { remove(it) } }
 }
