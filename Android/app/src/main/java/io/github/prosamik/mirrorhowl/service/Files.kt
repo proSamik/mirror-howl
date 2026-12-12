@@ -67,11 +67,13 @@ object Files {
         sealed interface Event {
             data class Started(val name: String) : Event
             data class Progress(val name: String, val received: Long, val total: Long) : Event
-            data class Finished(val item: ReceivedItem) : Event
+            /** `from`: the sending device's name when it is not the Mac (relayed through it, or a direct link). */
+            data class Finished(val item: ReceivedItem, val from: String? = null) : Event
             data class Failed(val name: String, val error: String) : Event
         }
 
-        private class Active(val begin: FileBegin, val uri: Uri, val out: OutputStream, var received: Long = 0, var reported: Long = 0)
+        private class Active(val begin: FileBegin, val uri: Uri, val out: OutputStream, var received: Long = 0, var reported: Long = 0,
+                             val startedAt: Long = android.os.SystemClock.elapsedRealtime())
         private val active = HashMap<Long, Active>()
 
         /** Handles one file frame; returns the ack to send back, if any. */
@@ -81,7 +83,7 @@ object Files {
             MessageType.FILE_END -> runCatching { frame.decode<FileEnd>() }.getOrNull()?.let { finish(it.transferId) }
             MessageType.FILE_CANCEL -> {
                 runCatching { frame.decode<FileEnd>() }.getOrNull()?.let { end ->
-                    active.remove(end.transferId)?.let { discard(it); onEvent(Event.Failed(it.begin.name, "The Mac cancelled.")) }
+                    active.remove(end.transferId)?.let { discard(it); onEvent(Event.Failed(it.begin.name, "The sender cancelled.")) }
                 }
                 null
             }
@@ -141,7 +143,9 @@ object Files {
                 t.out.close()
                 context.contentResolver.update(t.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 val item = list(context).firstOrNull { it.uri == t.uri } ?: ReceivedItem(t.begin.name, t.uri, t.received, null, System.currentTimeMillis() / 1000)
-                onEvent(Event.Finished(item))
+                val ms = android.os.SystemClock.elapsedRealtime() - t.startedAt
+                android.util.Log.i("Files", "received ${item.name} (${t.received} bytes) from ${t.begin.fromName ?: "the Mac"} in $ms ms")
+                onEvent(Event.Finished(item, t.begin.fromName))
                 FileAck(null, true, item.name, id)
             } catch (e: Exception) {
                 discard(t)
@@ -171,44 +175,65 @@ object Files {
     }
 
     /**
-     * Sends one file (begin, 256 KB chunks, end), waiting for the network to take each chunk so memory stays flat.
-     * Blocking: call it off the main thread. Returns after `fileEnd`; the Mac's `fileAck` comes separately.
+     * Sends one file (begin, 256 KB chunks, end) with [write], which must block until the network took each frame, so
+     * memory stays flat: the Mac connection, or a direct link. `to` asks the Mac to pass it to that device; `from` and
+     * `fromName` say who sends it on a direct link. Blocking: call it off the main thread. Returns the name sent after
+     * `fileEnd`; the `fileAck` comes separately. [stop] is checked before each chunk (a failure ack came early).
      */
-    fun send(context: Context, connection: MirrorConnection, uri: Uri, transferId: Long, progress: (String, Long, Long) -> Unit): String {
+    fun send(context: Context, uri: Uri, transferId: Long, write: (Frame) -> Unit, to: String? = null, from: String? = null, fromName: String? = null,
+             stop: () -> String? = { null }, progress: (String, Long, Long) -> Unit): String {
         val resolver = context.contentResolver
-        var name = "File"
         var size = -1L
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                c.getString(0)?.let { name = it }
-                if (!c.isNull(1)) size = c.getLong(1)
-            }
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) size = c.getLong(0)
         }
+        val mime = resolver.getType(uri)
+        val name = displayName(context, uri, mime)
         if (size < 0) size = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1
         if (size < 0) throw IOException("The size of $name is unknown.")
         if (size > MirrorProtocol.MAX_FILE_SIZE) throw IOException("$name is larger than the 2 GB limit.")
-        val mime = resolver.getType(uri) ?: mimeType(name)
-        connection.sendAndWait(Frame.json(MessageType.FILE_BEGIN, FileBegin(uti(mime), name, size, transferId), Channel.FILE))
+        write(Frame.json(MessageType.FILE_BEGIN, FileBegin(contentType = uti(mime ?: mimeType(name)), from = from, fromName = fromName, name = name,
+            size = size, to = to, transferId = transferId), Channel.FILE))
         var sent = 0L
         try {
             resolver.openInputStream(uri)?.use { input ->
                 val buf = ByteArray(MirrorProtocol.FILE_CHUNK_SIZE)
                 while (sent < size) {
+                    stop()?.let { throw IOException(it) }
                     val n = readChunk(input, buf)
                     if (n <= 0) break
                     val payload = ByteWriter(n + 4).u32(transferId).bytes(buf, 0, n).toByteArray()
-                    connection.sendAndWait(Frame(MessageType.FILE_CHUNK, Channel.FILE, payload))
+                    write(Frame(MessageType.FILE_CHUNK, Channel.FILE, payload))
                     sent += n
                     progress(name, sent, size)
                 }
             } ?: throw IOException("Could not open $name.")
             if (sent != size) throw IOException("$name changed while it was being sent.")
-            connection.sendAndWait(Frame.json(MessageType.FILE_END, FileEnd(transferId), Channel.FILE))
+            write(Frame.json(MessageType.FILE_END, FileEnd(transferId), Channel.FILE))
         } catch (e: IOException) {
-            runCatching { connection.send(Frame.json(MessageType.FILE_CANCEL, FileEnd(transferId), Channel.FILE)) }
+            runCatching { write(Frame.json(MessageType.FILE_CANCEL, FileEnd(transferId), Channel.FILE)) }
             throw e
         }
         return name
+    }
+
+    /**
+     * A name people recognize. The photo picker names items by their media number ("1000000028.png"), so a name that
+     * is only digits becomes "Photo 2026-12-12 10.25.33.png" (or Video), from when it was taken when Android says.
+     */
+    fun displayName(context: Context, uri: Uri, mime: String?): String {
+        val resolver = context.contentResolver
+        fun column(col: String): String? = runCatching {
+            resolver.query(uri, arrayOf(col), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        val given = column(OpenableColumns.DISPLAY_NAME) ?: column(MediaStore.MediaColumns.DISPLAY_NAME) ?: uri.lastPathSegment?.substringAfterLast('/')
+        val ext = given?.substringAfterLast('.', "")?.takeIf { it.isNotEmpty() && it.length <= 5 }
+            ?: mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+        if (given != null && !given.substringBeforeLast('.').all { it.isDigit() }) return given
+        val taken = runCatching {
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATE_TAKEN), null, null, null)?.use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+        }.getOrNull()?.takeIf { it > 0 } ?: System.currentTimeMillis()
+        return FileNames.dated(if (mime?.startsWith("video/") == true) "Video" else if (mime?.startsWith("image/") == true) "Photo" else "File", taken, ext)
     }
 
     /** Fills `buf` unless the stream ends first (InputStream.readNBytes is API 33+). */
