@@ -65,7 +65,7 @@ Or build everything from source with Xcode: see [Run it yourself](#run-it-yourse
 
 <table>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/mac-device-list.png" height="360" alt="The Mac device list: paired iPhone and iPad with their state, Webcam, Stop Sharing, Open and Forget, and devices available nearby"><br><sub>Mac: the device list</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-device-list.png" height="360" alt="The Mac device list: paired devices as cards, two per row, with their state, Webcam, Start or Stop Sharing, Open and Forget, then received files and devices available nearby"><br><sub>Mac: the device list</sub></td>
     <td align="center" valign="top"><img src="docs/images/mac-pair.png" height="360" alt="Pair New Device on the Mac with demo data: steps, a QR code and the 6-digit code for a Mac named Studio Mac"><br><sub>Mac: Pair New Device</sub></td>
   </tr>
   <tr>
@@ -81,7 +81,7 @@ Or build everything from source with Xcode: see [Run it yourself](#run-it-yourse
     <td align="center" valign="top"><img src="docs/images/mac-settings-devices.png" height="360" alt="Mac Settings, Devices: paired devices, connection Direct (peer-to-peer), start sharing automatically"><br><sub>Settings: Devices</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/mac-settings-control.png" height="360" alt="Mac Settings, Control: fast touch ready for each device"><br><sub>Settings: Control</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-settings-control.png" height="360" alt="Mac Settings, Control: each device with its control method and a Ready status, details behind the info button"><br><sub>Settings: Control</sub></td>
     <td align="center" valign="top"><img src="docs/images/mac-settings-camera.png" height="360" alt="Mac Settings, Mac Camera: use the iPhone or iPad as a Mac camera, the camera extension's state and the device it shows"><br><sub>Settings: Mac Camera (webcam)</sub></td>
   </tr>
   <tr>
@@ -90,7 +90,7 @@ Or build everything from source with Xcode: see [Run it yourself](#run-it-yourse
   </tr>
   <tr>
     <td align="center" valign="top"><img src="docs/images/android-files.png" height="360" alt="The Android app: camera and files, Send to Mac with Files and Photos"><br><sub>Android: camera and files</sub></td>
-    <td></td>
+    <td align="center" valign="top"><img src="docs/images/mac-settings-agent.png" height="360" alt="Mac Settings, Agent: the MCP server and Connect AI Tools with Claude Code connected, and Codex, Claude Desktop, Cursor and VS Code with their logos and Connect buttons"><br><sub>Settings: Agent (Connect AI Tools)</sub></td>
   </tr>
 </table>
 
