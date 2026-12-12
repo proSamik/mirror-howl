@@ -50,8 +50,8 @@ The server's `initialize` result includes these instructions:
   type a passcode.
 - **Camera privacy:** call `camera_frame` (and `start_camera`) only when the user asked to look at or use the camera.
 - Use `wait` after launching apps or while content loads.
-- If fast touch isn't ready, ask the user to check Settings, Control in the Mac app. Screenshots of the live stream still
-  work.
+- If a tool says control needs fast touch, tell the user the step it names. The Mac app's Set Up Fast Touch checklist
+  shows the same steps. Screenshots and `get_ui_tree` still work.
 
 ## Tools
 
@@ -95,7 +95,8 @@ Everything goes through iOS 27's CoreDevice developer services over the tunnel m
 Notes:
 
 - Touches, swipes, long presses, buttons, keys and system gestures use **fast touch** (CoreDevice HID, about 30 ms).
-  The reply says so, e.g. "(via fast touch (CoreDevice))". When fast touch is not ready, the tool says why.
+  The reply says so, e.g. "(via fast touch (CoreDevice))". When fast touch is not ready, the tool says
+  which setup step is missing (see Errors).
 - Action tools reply as soon as the input was sent. Take a screenshot afterwards to see the result; animations may need
   a moment.
 - System gestures use quick shapes: App Switcher is one swipe up to 60% of the height in 250 ms, a 350 ms hold, then
@@ -148,7 +149,24 @@ Problems come back as a normal tool result with `isError: true` and a sentence t
 
 - `No device is connected. On the iPhone or iPad, open Mirror Howl and pair with this Mac.`
 - `The device is connected but no screen picture has arrived yet. Call start_screen_share ...`
-- `Fast touch isn't ready for iPad: Connecting to iPad`
+- `Control needs fast touch on iPad: Developer Mode is off. Turn it on in Settings, Privacy & Security, Developer Mode,
+  then restart the iPad and tap Turn On. Screenshots and get_ui_tree still work.`
 
 Protocol problems (bad JSON, unknown method) use JSON-RPC errors (`-32700`, `-32601`, `-32602`).
 A missing or wrong token gets HTTP 401.
+
+### Fast touch not ready
+
+Input tools (`tap`, `tap_element`, `double_tap`, `long_press`, `swipe`, `type_text`, `press_button`, `press_shortcut`,
+`system_action`, `launch_app`, the clipboard and rotation) on an iPhone or iPad without fast touch fail with the missing
+steps of the Mac app's Set Up Fast Touch checklist, checked live with `devicectl` (paired with this Mac, Developer
+Mode, iOS or iPadOS 27 or later, fast touch connected). Read-only tools (`screenshot`, `get_ui_tree`, `get_device_info`,
+`list_devices`) keep working. Examples:
+
+- `Control needs fast touch on iPhone: This Mac isn't paired with the iPhone. Connect the iPhone to this Mac with a
+  cable once and tap Trust on it. Then turn on Developer Mode in Settings, Privacy & Security, Developer Mode, and
+  restart the iPhone. Screenshots and get_ui_tree still work.`
+- `Control needs fast touch on iPad: The iPad has iPadOS 26.4; fast touch needs iPadOS 27 or later (Settings, General,
+  Software Update). Screenshots and get_ui_tree still work.`
+- `Control needs fast touch on iPad: Fast touch isn't connected: Connecting to iPad. Try again in a few seconds, or ask
+  the user to click Retry in Settings, Control in the Mac app. Screenshots and get_ui_tree still work.`
