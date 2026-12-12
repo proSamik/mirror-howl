@@ -196,7 +196,13 @@ fun AppScreen(actions: AppActions) {
                     SendToList(state)
                 }
             },
-            confirmButton = { TextButton(enabled = state.sendTarget != null, onClick = MirrorEngine::confirmShare) { OneLine("Send") } },
+            // Names the device it sends to, and sends only there: the row checked when this was drawn.
+            confirmButton = {
+                val shown = state.sendTarget
+                TextButton(enabled = shown != null, onClick = { shown?.let { MirrorEngine.confirmShare(it.id) } }) {
+                    OneLine(shown?.let { "Send to ${it.title}" } ?: "Send")
+                }
+            },
             dismissButton = { TextButton(onClick = MirrorEngine::cancelShare) { OneLine("Cancel") } },
         )
     }
