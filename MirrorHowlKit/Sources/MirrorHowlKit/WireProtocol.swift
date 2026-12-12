@@ -362,7 +362,15 @@ public struct AppState: Codable, Sendable, Equatable {
     public var inFront: Bool
     /// The device's broadcast is running (it may be reconnecting after the Mac app restarted). Missing from older apps.
     public var sharing: Bool?
-    public init(inFront: Bool, sharing: Bool? = nil) { self.inFront = inFront; self.sharing = sharing }
+    /// iPhone and iPad: the system volume, 0...1, read while the app is in front (the broadcast extension cannot read
+    /// it). The Mac keeps the device silent while it plays its sound and puts this level back afterwards. Missing
+    /// from older apps and while the app is in the background.
+    public var volume: Double?
+    public init(inFront: Bool, sharing: Bool? = nil, volume: Double? = nil) {
+        self.inFront = inFront
+        self.sharing = sharing
+        self.volume = volume
+    }
 }
 
 public struct ExtensionStatus: Codable, Sendable, Equatable {
