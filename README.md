@@ -28,8 +28,7 @@ Wi-Fi network.
 > 2. Open the link on the iPhone or iPad, tap **Accept**, then **Install**.
 > 3. On the Mac, install `Mirror-Howl-<version>.dmg` from the [latest release](https://github.com/proSamik/mirror-howl/releases/latest), open it and pair.
 >
-> Android: install the `.apk` from the same release. Until Apple approves the beta build (usually within a day), the
-> link says the beta isn't accepting testers yet.
+> Android: install the `.apk` from the same release.
 
 > Want to live-stream from an iPad Pro with your Mac screen? See [Panda Stream](https://github.com/proSamik/panda-stream).
 
@@ -233,8 +232,7 @@ Latest: [Mac](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/M
 first time you turn the camera on, approve it in System Settings, General, Login Items & Extensions, Camera Extensions.
 
 **iPhone and iPad (TestFlight).** Join the public beta: [testflight.apple.com/join/3zDd4t7f](https://testflight.apple.com/join/3zDd4t7f)
-(install TestFlight from the App Store first). The link opens once Apple has reviewed the beta build, which usually
-takes a day or two. TestFlight builds expire after 90 days; new ones replace them.
+(install TestFlight from the App Store first). TestFlight builds expire after 90 days; new ones replace them.
 
 **iPhone and iPad (sideloading).** Apple only lets you install an app outside the App Store if it is signed for you.
 Tools such as [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) re-sign the `.ipa` with your own
