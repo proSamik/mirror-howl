@@ -491,6 +491,15 @@ public enum DeviceFamily: String, Codable, Sendable, CaseIterable {
     }
     /// Apple devices get fast touch (CoreDevice) and the webcam today.
     public var isApple: Bool { self != .android }
+
+    /// Where the device app saved a file sent from the Mac, for messages ("It is in ..."). Android keeps them in
+    /// Download/Mirror Howl (MediaStore), iPhone and iPad in the app's Received folder.
+    public func savedFileLocation(_ name: String) -> String {
+        switch self {
+        case .iphone, .ipad: "It is in Files, On My \(self.name), Mirror Howl, Received, as \(name)."
+        case .android: "It is in Download/Mirror Howl, as \(name), and in the Received list of the Mirror Howl app."
+        }
+    }
 }
 
 /// How the screen content must be rotated to look upright. Same raw values as `CGImagePropertyOrientation`
