@@ -71,7 +71,12 @@ class MainActivity : ComponentActivity() {
         }
         // Links and text (Chrome's Share, notes): EXTRA_TEXT, sent like AirDrop.
         val text = if (intent?.action == Intent.ACTION_SEND && uris.isEmpty()) intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() } else null
-        if (uris.isNotEmpty() || text != null) MirrorEngine.share(uris, listOfNotNull(text))
+        if (uris.isEmpty() && text == null) return
+        // Tests on real devices: `adb shell am start ... --es mirrorhowl.sendTo <device id or mac>` sends without the
+        // picker (also while the phone is locked). Honoured only while USB or wireless debugging is on.
+        val adb = Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        val testTarget = intent?.getStringExtra("mirrorhowl.sendTo")?.takeIf { adb }
+        if (testTarget != null) MirrorEngine.testSend(testTarget, uris, listOfNotNull(text)) else MirrorEngine.share(uris, listOfNotNull(text))
     }
 
     private val actions = object : AppActions {
