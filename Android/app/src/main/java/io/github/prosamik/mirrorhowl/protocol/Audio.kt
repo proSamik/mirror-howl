@@ -2,8 +2,9 @@ package io.github.prosamik.mirrorhowl.protocol
 
 import kotlinx.serialization.Serializable
 
-// Device sound for recordings on the Mac (docs/protocol.md, Device sound). The phone lists [FEATURE_DEVICE_AUDIO] in
-// its broadcast Hello; only then does the Mac send AUDIO_COMMAND, and the phone sends AUDIO_FRAME only while it is on.
+// The phone's sound, played live on the Mac and in Mac recordings (docs/protocol.md, Device sound). The phone lists
+// [FEATURE_DEVICE_AUDIO] in its broadcast Hello; only then does the Mac send AUDIO_COMMAND, and the phone sends
+// AUDIO_FRAME only while it is on.
 
 /** Hello feature: this connection can send the phone's sound when the Mac asks. */
 const val FEATURE_DEVICE_AUDIO = "deviceAudio"
@@ -12,9 +13,16 @@ const val FEATURE_DEVICE_AUDIO = "deviceAudio"
 @Serializable
 data class AudioCommand(val on: Boolean)
 
-/** Phone to Mac: sound on or off, with the reason in plain words when it could not start. */
+/**
+ * Phone to Mac: sound on or off, with the reason in plain words when it could not start, and as a code in [reason]
+ * ([REASON_PERMISSION]: the person has not allowed sound yet) so the Mac can show what to do.
+ */
 @Serializable
-data class AudioStatus(val error: String? = null, val on: Boolean)
+data class AudioStatus(val error: String? = null, val on: Boolean, val reason: String? = null) {
+    companion object {
+        const val REASON_PERMISSION = "permission"
+    }
+}
 
 /**
  * Phone to Mac, binary, on the screen channel: u64 time of the first sample (µs, monotonic clock, as video frames),
