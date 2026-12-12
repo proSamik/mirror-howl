@@ -50,5 +50,12 @@ class Settings(context: Context) {
         }.orEmpty()
         set(v) = prefs.edit { putString("peerCredentials", io.github.prosamik.mirrorhowl.protocol.WireJson.encodeToString(io.github.prosamik.mirrorhowl.protocol.PeerCredentials(v))) }
 
+    /** Links and texts received, newest first (at most 100). */
+    var receivedItems: List<io.github.prosamik.mirrorhowl.protocol.ReceivedShare>
+        get() = prefs.getString("receivedItems", null)?.let {
+            runCatching { io.github.prosamik.mirrorhowl.protocol.WireJson.decodeFromString<List<io.github.prosamik.mirrorhowl.protocol.ReceivedShare>>(it) }.getOrNull()
+        }.orEmpty()
+        set(v) = prefs.edit { putString("receivedItems", io.github.prosamik.mirrorhowl.protocol.WireJson.encodeToString(v)) }
+
     fun forgetMac() = prefs.edit { listOf("token", "macServiceName", "macName", "macHost", "macPort", "peerCredentials").forEach { remove(it) } }
 }
