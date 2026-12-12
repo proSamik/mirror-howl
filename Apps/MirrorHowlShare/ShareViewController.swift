@@ -96,7 +96,7 @@ final class ShareState {
 
         detail = "Connecting"
         let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .share,
-                                                        features: [MirrorProtocol.featurePeers, MirrorProtocol.featureItems])))
+                                                        features: [MirrorProtocol.featurePeers, MirrorProtocol.featureItems, MirrorProtocol.featureHold])))
         self.client = client
         let uploader = self.uploader
         client.onFrame = { [weak self] frame in
@@ -145,6 +145,9 @@ final class ShareState {
         return "\(urls.count + items.count) items"
     }
 
+    /// The Mac holds a link or text for the target until its app opens (it is away).
+    private var heldForLater = false
+
     /// Sends the links and texts; nil when all arrived, else why not.
     private func sendItems(to relay: String?, from me: (id: String, name: String)?, name: String,
                            via: @escaping (Frame) async throws -> Void) async -> String? {
@@ -157,6 +160,7 @@ final class ShareState {
             do {
                 let ack = try await uploader.send(item, via: via, confirmer: name)
                 if !ack.ok { return ack.error ?? "\(name) did not take it." }
+                if ack.held == true { heldForLater = true } // the Mac holds it until Mirror Howl opens there
             } catch {
                 return error.localizedDescription
             }
@@ -184,9 +188,9 @@ final class ShareState {
             guard !cancelled else { return }
             detail = urls.count == 1 ? url.lastPathComponent : "\(i + 1) of \(urls.count): \(url.lastPathComponent)"
             do {
-                let ack = try await uploader.send(url, over: client, to: relay) { percent in
+                let ack = try await uploader.send(url, over: client, to: relay, progress: { percent in
                     self.progress = (Double(i) + Double(percent) / 100) / Double(urls.count)
-                }
+                }, waiting: { self.detail = $0 }) // the target is away: the Mac holds the file until it opens Mirror Howl
                 if !ack.ok { return fail(ack.error ?? "\(name) could not save \(url.lastPathComponent).") }
             } catch {
                 return fail(FriendlyError.text(for: error, device: settings.family.name, context: "send \(url.lastPathComponent)"))
@@ -198,7 +202,7 @@ final class ShareState {
         }
         client.close(reason: "Sent.")
         done(to: name, detail: relay == nil ? (urls.isEmpty ? "\(summary(urls)), on the Mac." : "\(summary(urls)), in Downloads, Mirror Howl.")
-                                            : "\(summary(urls)), delivered to \(name).")
+                                            : heldForLater ? HoldNotices.heldItem(name) : "\(summary(urls)), delivered to \(name).")
     }
 
     private func sendDirect(_ urls: [URL], to id: String) async {
