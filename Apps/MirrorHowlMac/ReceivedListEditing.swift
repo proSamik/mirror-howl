@@ -2,10 +2,11 @@ import AppKit
 import SwiftUI
 import MirrorHowlKit
 
-/// Removing from the Received lists, the same in the device list, the Received Files windows and Settings, Files:
-/// right-click a row (or a selection) for Remove from List and Move to Trash, press Delete to take the selected rows
-/// off the list, double-click (or Return) to show a file in Finder or open a link again. The lists all read the
-/// model, so a change shows in every one at once.
+/// Removing from the Received lists, the same in the device list, the Received Files windows and Settings, Files, for
+/// received files, recordings, links and texts: right-click a row (or a selection) for Open, Show in Finder, Remove
+/// from List and Move to Trash, press Delete to take the selected rows off the list. A click on a file or recording
+/// shows it in Finder and a double-click opens it (ReceivedFileRow); a double-click on a link opens it again. The lists
+/// all read the model, so a change shows in every one at once.
 struct ReceivedListEditing: ViewModifier {
     @Environment(MacModel.self) private var model
     @Binding var selection: Set<ReceivedEntry>
@@ -16,8 +17,6 @@ struct ReceivedListEditing: ViewModifier {
         content
             .contextMenu(forSelectionType: ReceivedEntry.self) { entries in
                 menu(entries)
-            } primaryAction: { entries in
-                open(entries)
             }
             .onDeleteCommand { removeSelection() }
             .confirmationDialog(ReceivedClearText.trashQuestion(files: trashing.count),
@@ -27,16 +26,18 @@ struct ReceivedListEditing: ViewModifier {
                     let files = trashing
                     trashing = []
                     model.trash(files)
-                    selection.subtract(files.map { .file($0.path) })
+                    let gone = Set(files.map(\.path))
+                    selection = selection.filter { $0.path.map { !gone.contains($0) } ?? true }
                 }
             } message: {
                 Text("You can put them back from the Trash in Finder.")
             }
     }
 
+    /// The received files and recordings among the rows.
     private func files(_ entries: Set<ReceivedEntry>) -> [ReceivedFileInfo] {
-        let paths = Set(entries.compactMap { if case .file(let p) = $0 { p } else { nil } })
-        return model.received.filter { paths.contains($0.path) }
+        let paths = Set(entries.compactMap(\.path))
+        return (model.received + model.recordings).filter { paths.contains($0.path) }
     }
 
     private func items(_ entries: Set<ReceivedEntry>) -> [ReceivedShareItem] {
@@ -66,12 +67,6 @@ struct ReceivedListEditing: ViewModifier {
         }
     }
 
-    private func open(_ entries: Set<ReceivedEntry>) {
-        let files = files(entries)
-        if !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files.map { URL(fileURLWithPath: $0.path) }) }
-        for item in items(entries) { model.reuse(item) }
-    }
-
     private func removeSelection() {
         guard !selection.isEmpty else { return }
         model.removeFromList(selection)
@@ -86,12 +81,13 @@ extension View {
     }
 }
 
-/// Clear for a Received list: asks "Remove 3 files from the list? The files stay in Finder." with Remove from List,
-/// or Move to Trash for the files (links and texts come off the list either way).
+/// Clear for a list: asks "Remove 3 files from the list? The files stay in Finder." with Remove from List, or Move to
+/// Trash for the files and recordings (links and texts come off the list either way).
 struct ClearReceivedButton: View {
     @Environment(MacModel.self) private var model
     let files: [ReceivedFileInfo]
     let items: [ReceivedShareItem]
+    var recordings: [ReceivedFileInfo] = []
     @State private var asking = false
 
     var body: some View {
@@ -100,26 +96,31 @@ struct ClearReceivedButton: View {
             .controlSize(.small)
             .lineLimit(1)
             .fixedSize()
-            .disabled(files.isEmpty && items.isEmpty)
+            .disabled(files.isEmpty && items.isEmpty && recordings.isEmpty)
             .help("Removes these from the list. The files stay in Finder unless you choose Move to Trash.")
             .confirmationDialog(question, isPresented: $asking, titleVisibility: .visible) {
                 Button("Remove from List") { clear(trash: false) }
-                if !files.isEmpty {
+                if !files.isEmpty || !recordings.isEmpty {
                     Button("Move to Trash", role: .destructive) { clear(trash: true) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                if let message = ReceivedClearText.message(files: files.count) { Text(message) }
+                if let message = ReceivedClearText.message(files: files.count + recordings.count) { Text(message) }
             }
     }
 
     private var question: String {
-        ReceivedClearText.question(files: files.count, links: items.filter { $0.kind == .link }.count,
+        ReceivedClearText.question(files: files.count, recordings: recordings.count, links: items.filter { $0.kind == .link }.count,
                                    texts: items.filter { $0.kind == .text }.count)
     }
 
     private func clear(trash: Bool) {
-        if trash { model.trash(files) } else { model.removeFromRecent(files) }
+        if trash {
+            model.trash(files + recordings)
+        } else {
+            model.removeFromRecent(files)
+            model.removeRecordings(recordings)
+        }
         model.removeReceivedItems(Set(items.map(\.id)))
     }
 }
