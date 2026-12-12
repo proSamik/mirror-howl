@@ -95,6 +95,47 @@ class PeerLinkTest {
         assertFalse(SendTargets.needsChoice(SendTargets.list("Studio", false, emptyList(), creds, emptySet())))
     }
 
+    private fun viaMac(vararg ids: String) =
+        SendTargets.list("Studio", true, ids.map { PeerInfo(if (it == "P") "android" else "ipad", it, if (it == "P") "realme" else "iPad") }, creds, emptySet())
+
+    @Test
+    fun everyChoiceStartsOnTheMac() {
+        val picked = SendChoice.fresh(viaMac("P")).pick("P")
+        assertEquals("relay", picked.confirm("P")?.route)
+        val next = SendChoice.fresh(viaMac("P"))
+        assertEquals("mac", next.selectedId)
+        assertFalse(next.picked)
+    }
+
+    @Test
+    fun sendGoesOnlyToTheRowShownChecked() {
+        val c = SendChoice.fresh(viaMac("P")).pick("P")
+        assertEquals(null, c.confirm("mac"))
+        assertEquals("P", c.confirm("P")?.id)
+        assertEquals("mac", SendChoice.fresh(viaMac("P")).confirm("mac")?.id)
+    }
+
+    @Test
+    fun updatesNeverMoveAPickedRow() {
+        var c = SendChoice.fresh(viaMac("P")).pick("P")
+        c = c.update(viaMac("I", "P"))
+        assertEquals("P", c.selectedId)
+        c = c.update(viaMac("I"))
+        assertEquals("mac", c.selectedId)
+        assertFalse(c.picked)
+        c = c.update(viaMac("I", "P"))
+        assertEquals("mac", c.selectedId)
+        // Nothing picked: list changes keep the Mac.
+        assertEquals("mac", SendChoice.fresh(viaMac("P")).update(viaMac("I", "P")).selectedId)
+    }
+
+    @Test
+    fun unreachableRowsCannotBePicked() {
+        val c = SendChoice.fresh(SendTargets.list("Studio", false, emptyList(), creds, setOf("P")))
+        assertEquals("P", c.selectedId)
+        assertEquals("P", c.pick("mac").pick("I").pick("nobody").selectedId)
+    }
+
     @Test
     fun messagesKeepTheMacsKeys() {
         val begin = FileBegin(name = "a.png", size = 3, to = "P", transferId = 1)
