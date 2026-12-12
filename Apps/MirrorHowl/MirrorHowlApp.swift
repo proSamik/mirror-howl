@@ -11,11 +11,19 @@ struct MirrorHowlApp: App {
     @State private var model = PadModel()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        // Before the first scene, so a notification tap that launches the app reaches it.
+        NotificationRouter.shared.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environment(model)
-                .task { model.start() }
+                .task {
+                    model.start()
+                    NotificationRouter.shared.onShow = { [model] target, open in model.showReceived(target, open: open) }
+                }
                 // mirrorhowl://pair links: the Mac's QR code scanned with the Camera app.
                 .onOpenURL { url in if let link = PairLink(url: url) { model.openLink(link) } }
                 .onChange(of: scenePhase) { _, phase in
@@ -45,6 +53,7 @@ struct ContentView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             AppHeader()
+            ScrollViewReader { proxy in
             Form {
                 if let banner = model.banner { bannerSection(banner) }
                 macSection
@@ -60,6 +69,23 @@ struct ContentView: View {
                 }
             }
             .contentMargins(.top, 4, for: .scrollContent)
+            // A notification was tapped: open Files and bring that item into view.
+            .onChange(of: model.focusedReceived) { _, focus in
+                guard let focus else { return }
+                filesExpanded = true
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    withAnimation { proxy.scrollTo(focus.isEmpty ? "files" : focus, anchor: .center) }
+                    try? await Task.sleep(for: .seconds(3))
+                    if model.focusedReceived == focus { model.focusedReceived = nil }
+                }
+            }
+            .onChange(of: model.previewRequest) { _, url in
+                guard let url else { return }
+                previewURL = url
+                model.previewRequest = nil
+            }
+            }
         }
         .background(Color(.systemGroupedBackground))
         // iPad drag and drop: files and photos dropped from other apps go to the Mac.
@@ -292,18 +318,24 @@ struct ContentView: View {
                 if let status = model.transferStatus {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
                 }
+                if model.notificationsNotAsked { notificationsRow }
                 ForEach(model.receivedItems.prefix(10)) { item in
                     ReceivedItemRow(item: item, reuse: { model.reuse(item) }, remove: { model.removeReceivedItem(item) })
+                        .id(item.id.uuidString)
+                        .listRowBackground(highlight(item.id.uuidString))
                 }
                 ForEach(model.received.prefix(10)) { file in
                     ReceivedRow(file: file, open: { previewURL = URL(fileURLWithPath: file.path) }, saveToPhotos: { model.saveReceivedToPhotos(file) })
+                        .id(file.path)
+                        .listRowBackground(highlight(file.path))
                 }
             } label: {
                 Label("Files", systemImage: "folder")
             }
+            .id("files")
         } footer: {
             if filesExpanded {
-                Text("Received files are in the Files app: On My \(model.deviceWord), Mirror Howl, Received. Keep this app open while files are sent.")
+                Text("Received files are in the Files app: On My \(model.deviceWord), Mirror Howl, Received. Sent while this app is closed, they wait on the Mac for up to 10 minutes.")
             }
         }
         .fileImporter(isPresented: $importingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -316,6 +348,23 @@ struct ContentView: View {
         }
     }
 
+    /// The row a notification tap pointed at, briefly tinted.
+    private func highlight(_ id: String) -> Color? {
+        model.focusedReceived == id ? Color.accentColor.opacity(0.15) : nil
+    }
+
+    /// Asked here, with why, before anything arrives in the background (iOS asks only once; nothing needs it).
+    private var notificationsRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Get a notification when a file, photo, link or text arrives while Mirror Howl is in the background.",
+                  systemImage: "bell.badge")
+                .font(.footnote)
+            Button("Allow Notifications") { Task { await model.askForNotifications() } }
+                .buttonStyle(.bordered)
+                .oneLine()
+        }
+    }
+
     /// "Send to": the Mac and the devices reachable now; the others below it with what to do.
     @ViewBuilder private var sendToPicker: some View {
         let targets = model.sendTargets
@@ -325,7 +374,8 @@ struct ContentView: View {
             }
         }
         .pickerStyle(.menu)
-        ForEach(targets.filter { !$0.isAvailable && $0.note != nil && $0.id != SendTargets.macId }) { target in
+        // Devices that can't be reached, and away devices (the Mac holds what goes to them until Mirror Howl opens there).
+        ForEach(targets.filter { $0.note != nil && $0.id != SendTargets.macId }) { target in
             Label(target.note ?? "", systemImage: target.family?.symbol ?? "iphone")
                 .font(.footnote).foregroundStyle(.secondary)
         }
