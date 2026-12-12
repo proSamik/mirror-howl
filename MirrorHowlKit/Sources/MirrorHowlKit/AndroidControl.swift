@@ -236,6 +236,9 @@ public final class AndroidInjector: TouchInjector, @unchecked Sendable {
         throw HubError("Key presses aren't available on Android: use type_text.")
     }
 
+    /// The global action that opens an app by package name (launch_app), see docs/android.md.
+    public static func openAppAction(_ package: String) -> String { "openApp:" + package }
+
     public func globalAction(_ action: String) async throws -> Bool {
         let id = makeId()
         try await request(id, .json(.globalAction, AndroidGlobalAction(action: action, id: id)), timeout: 5)
