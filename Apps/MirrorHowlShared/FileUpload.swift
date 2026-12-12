@@ -12,22 +12,75 @@ final class FileUploader {
     /// stops the sending at once.
     private var earlyAcks: [UInt32: FileAck] = [:]
     private var sending: Set<UInt32> = []
+    /// Transfers the Mac holds now (`fileWait`): the target device is away. Sending waits until it is back.
+    private var held: Set<UInt32> = []
+    /// Transfers the Mac held at some point: their final answer may take up to the hold limit.
+    private var everHeld: Set<UInt32> = []
+    private var gates: [UInt32: CheckedContinuation<Void, Never>] = [:]
+    /// Ids of links and texts being sent (the Mac's `fileWait` for one is its answer).
+    private var items: Set<UInt32> = []
+    /// Called with what to show while the Mac holds a file ("Waiting for iPhone: ...").
+    private var onWait: [UInt32: (String) -> Void] = [:]
 
-    /// A `fileAck` frame (any thread is fine: it hops here).
+    private struct AckTimeout: Error {}
+
+    /// A `fileAck` or `fileWait` frame (any thread is fine: it hops here).
     nonisolated func handle(_ frame: Frame) -> Bool {
+        if frame.type == .fileWait, let wait = try? frame.decodeJSON(FileWait.self) {
+            Task { @MainActor in self.waitChanged(wait) }
+            return true
+        }
         guard frame.type == .fileAck, let ack = try? frame.decodeJSON(FileAck.self) else { return false }
         Task { @MainActor in
             if self.sending.contains(ack.transferId) { self.earlyAcks[ack.transferId] = ack }
+            self.held.remove(ack.transferId)
+            self.gates.removeValue(forKey: ack.transferId)?.resume()
             self.acks.resolve(ack.transferId, ack)
         }
         return true
     }
 
-    func failAll(_ error: Error) { acks.failAll(error) }
+    /// The Mac holds a transfer for an away device, or the device is back and the file goes on.
+    private func waitChanged(_ wait: FileWait) {
+        let id = wait.transferId
+        guard sending.contains(id) else { return }
+        if wait.waiting {
+            held.insert(id)
+            everHeld.insert(id)
+            if items.contains(id) {
+                // A link or text: the Mac has all of it and delivers it when the device is back. Done here.
+                let ack = FileAck(transferId: id, ok: true, held: true)
+                earlyAcks[id] = ack
+                acks.resolve(id, ack)
+            } else if let message = wait.message {
+                onWait[id]?(message)
+            }
+        } else {
+            held.remove(id)
+            gates.removeValue(forKey: id)?.resume()
+        }
+    }
+
+    /// Before each chunk: while the Mac holds this file, wait (the bytes go once the device is back).
+    private func gate(_ id: UInt32) async {
+        while held.contains(id), earlyAcks[id] == nil {
+            await withCheckedContinuation { gates[id] = $0 }
+        }
+    }
+
+    func failAll(_ error: Error) {
+        acks.failAll(error)
+        held.removeAll()
+        for gate in gates.values { gate.resume() }
+        gates.removeAll()
+    }
 
     /// Sends one file to the Mac (or through it to `target`) and returns the answer. `progress` gets a percentage.
-    func send(_ url: URL, over client: MirrorClient, to target: String? = nil, progress: @escaping (Int) -> Void) async throws -> FileAck {
-        try await send(url, to: target, from: nil, fromName: nil, confirmer: "The Mac", via: { try await client.sendAsync($0) }, progress: progress)
+    /// `waiting` gets what to show while the Mac holds the file for an away device.
+    func send(_ url: URL, over client: MirrorClient, to target: String? = nil, progress: @escaping (Int) -> Void,
+              waiting: ((String) -> Void)? = nil) async throws -> FileAck {
+        try await send(url, to: target, from: nil, fromName: nil, confirmer: "The Mac", via: { try await client.sendAsync($0) },
+                       progress: progress, waiting: waiting)
     }
 
     /// Sends one file over a direct link to another device.
@@ -43,22 +96,26 @@ final class FileUploader {
         nextId &+= 1
         let id = item.itemId
         sending.insert(id)
-        defer { sending.remove(id); earlyAcks[id] = nil }
+        items.insert(id)
+        defer { sending.remove(id); items.remove(id); held.remove(id); everHeld.remove(id); earlyAcks[id] = nil }
         try await via(.json(.shareItem, item, channel: .file))
         if let ack = earlyAcks[id] { return ack }
         return try await acks.wait(id, timeout: .seconds(30), timeoutError: MirrorClient.ClientError(message: "\(confirmer) did not confirm."))
     }
 
     private func send(_ url: URL, to target: String?, from: String?, fromName: String?, confirmer: String,
-                      via: @escaping (Frame) async throws -> Void, progress: @escaping (Int) -> Void) async throws -> FileAck {
+                      via: @escaping (Frame) async throws -> Void, progress: @escaping (Int) -> Void,
+                      waiting: ((String) -> Void)? = nil) async throws -> FileAck {
         let id = nextId
         nextId &+= 1
         sending.insert(id)
-        defer { sending.remove(id); earlyAcks[id] = nil }
+        onWait[id] = waiting
+        defer { sending.remove(id); earlyAcks[id] = nil; held.remove(id); everHeld.remove(id); onWait[id] = nil }
         do {
             try await FileSender.send(fileAt: url, transferId: id, contentType: UTType(filenameExtension: url.pathExtension)?.identifier,
                                       to: target, from: from, fromName: fromName,
                                       send: { frame in
+                                          await self.gate(id)
                                           if let failed = self.earlyAcks[id], !failed.ok { throw FileTransferError(failed.error ?? "The file was not delivered.") }
                                           try await via(frame)
                                       },
@@ -67,10 +124,18 @@ final class FileUploader {
             if let failed = earlyAcks[id], !failed.ok { return failed }
             throw error
         }
-        if let ack = earlyAcks[id] { return ack }
-        // A relayed file is confirmed by the device that receives it, after the Mac passed on the last bytes.
-        return try await acks.wait(id, timeout: .seconds(target == nil ? 120 : 300),
-                                   timeoutError: MirrorClient.ClientError(message: "\(confirmer) did not confirm \(url.lastPathComponent)."))
+        // A relayed file is confirmed by the device that receives it, after the Mac passed on the last bytes. A file
+        // the Mac holds for an away device may wait up to the hold limit first.
+        let started = Date()
+        while true {
+            if let ack = earlyAcks[id] { return ack }
+            do {
+                return try await acks.wait(id, timeout: .seconds(target == nil ? 120 : 300), timeoutError: AckTimeout())
+            } catch is AckTimeout {
+                if everHeld.contains(id), Date().timeIntervalSince(started) < HoldNotices.holdLimit + 300 { continue }
+                throw MirrorClient.ClientError(message: "\(confirmer) did not confirm \(url.lastPathComponent).")
+            }
+        }
     }
 }
 
