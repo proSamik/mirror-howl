@@ -118,9 +118,15 @@ struct FastTouchBanner: View {
     }
 
     var body: some View {
-        VStack {
-            if visible { banner.transition(.move(edge: .top).combined(with: .opacity)) }
-            Spacer()
+        GeometryReader { geo in
+            // Below the iPhone's Dynamic Island or notch (beside it in landscape), which is drawn over the screen.
+            let clear = DeviceFrame.cutoutClearance(model: device.info?.model ?? "", interface: device.shownInterface)
+            VStack {
+                if visible { banner.transition(.move(edge: .top).combined(with: .opacity)) }
+                Spacer()
+            }
+            .padding(EdgeInsets(top: clear.top * geo.size.height, leading: clear.leading * geo.size.width,
+                                bottom: clear.bottom * geo.size.height, trailing: clear.trailing * geo.size.width))
         }
         .animation(.easeInOut(duration: 0.25), value: visible)
         .task(id: device.isConnected) {
