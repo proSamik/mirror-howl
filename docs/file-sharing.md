@@ -17,7 +17,9 @@ rate limit, relay table, the "Send to" list), `Apps/MirrorHowlMac/FileRelay.swif
 Share, Mirror Howl in any app (iOS share extension, Android share sheet), or Files and Photos in the app, opens **Send
 to** when there is somewhere else to send than the Mac:
 
-- The Mac, selected by default, then the other devices connected to the Mac now.
+- The Mac, selected by default, then the other devices connected to the Mac now, then the paired devices whose app is
+  not connected, with "Open Mirror Howl on iPhone to receive" (the Mac holds what goes to them; see Waiting for a
+  device).
 - With the Mac not connected: the Mac greyed out, each paired device found on the network as "realme (direct)", and
   the others greyed out with what to do ("Open Mirror Howl on iPad to receive").
 - With only the Mac to send to, nothing changes: the file goes to the Mac at once, as before.
@@ -68,11 +70,57 @@ files from the Mac go, with the same progress, and says who it is from ("Receive
    list.
 5. Memory stays flat: when more than 8 MB wait to go out to the target, the Mac stops reading the sender's connection
    until less than 2 MB wait. The sender already waits for the network before reading the next chunk.
-6. If the target is not connected when the file starts, or its connection ends mid-transfer, the sender gets
-   `fileAck` `{"ok": false, "error": "realme went away before photo.png arrived."}` and stops sending at once. If
-   the sender's connection ends, the Mac sends `fileCancel` to the target, which deletes the partial file.
+6. If the target's connection ends mid-transfer, the sender gets `fileAck` `{"ok": false, "error": "realme went away
+   before photo.png arrived."}` and stops sending at once. If the sender's connection ends, the Mac sends `fileCancel`
+   to the target, which deletes the partial file. A target that is not connected when the file starts is away: see
+   below.
 
 The Mac links are plain TCP on the local network, authenticated with the pairing token, as in docs/protocol.md.
+
+### Waiting for a device
+
+iOS suspends Mirror Howl soon after it leaves the front, and there is no server and no push, so an iPhone or iPad
+cannot take anything while its app is suspended. The Mac holds what is sent to it instead (`RelayHolds` in
+`HeldItems.swift`, `FileRelay.swift`):
+
+1. A sender that lists `"hold"` in its `hello` (the iOS app and share extension, the Android app) also gets, in
+   `peerList`, the paired devices whose app is not connected, with `"away": true`. Send to lists them last, with
+   "Open Mirror Howl on iPhone to receive".
+2. A file, link or text for an away device: the Mac answers `fileWait` (`0x5C`) `{"transferId": 7, "waiting": true,
+   "message": "Waiting for iPhone: open Mirror Howl on iPhone to receive."}`.
+   - A link or text: the Mac keeps it in memory; the sender is done ("iPhone gets it when Mirror Howl opens there
+     (within 10 minutes).").
+   - A file: the sender stops before its next chunk and waits, showing the message. The Mac keeps only the chunks that
+     were already on their way (at most 16 MB for one file, 64 MB in all; beyond that it stops reading the sender).
+     Nothing is written to the Mac's disk.
+3. When the device's app connects (after `authResult`), the Mac delivers everything held for it, oldest first: links
+   and texts from memory; a file only if its sender is still connected: the Mac sends the device `fileBegin` and the
+   kept chunks, then `fileWait` `{"waiting": false}` to the sender, which sends the rest as usual.
+4. Never longer than 10 minutes. Then, or when the Mac holds 64 things already, the sender (if still connected) gets
+   `fileAck` `{"ok": false, "error": "iPhone isn't open. Ask them to open Mirror Howl, then send again."}`. A file is
+   dropped when its sender's connection ends; a forgotten device's items are dropped at once.
+5. A link or text passed on to a device that leaves before it answers (its app was suspended) is held again.
+
+Senders without `"hold"` (older apps) get no away devices and an immediate "isn't open" answer, as before.
+
+### Notifications on iPhone and iPad
+
+Android shows a notification for links and text while its app is in the background (its service keeps running). iPhone
+and iPad show one only where iOS lets Mirror Howl run, with no server:
+
+| The iPhone or iPad | What happens |
+|--------------------|--------------|
+| App in front | No notification: the item is listed in Files, Received (a web link opens) |
+| App left a moment ago (iOS gives it about 30 s), or a file is still arriving | Received at once, and a notification: "realme sent you a photo" with its name. Links: **Open**, files: **Open**, text: **Copy**. A tap opens the app on that item in Received |
+| App suspended while the screen is shared | The Mac holds the item; the broadcast extension, still running, shows "realme sent you a photo. Open Mirror Howl to receive it." A tap opens the app, and the item arrives as soon as it connects |
+| App suspended and not sharing | No notification is possible. The Mac holds the item for 10 minutes and delivers it when Mirror Howl is opened |
+
+Just before iOS suspends the app, it closes its connection to the Mac on purpose, so the Mac knows at once that it is
+away (an iPad sending its camera keeps it). The broadcast extension lists `"itemWaiting"` in its `hello`, and the Mac
+sends it `itemWaiting` (`0x5D`) `{"fromName": "realme", "kind": "photo", "name": "photo.png"}` for each item it starts
+to hold (`kind`: `file`, `photo`, `link` or `text`). The app asks for permission the first time it is back in front after
+something could not be shown, or from Allow Notifications in Files; nothing waits on the answer, and with notifications
+off everything still arrives the same way.
 
 ## Directly
 
@@ -175,7 +223,7 @@ What the receiver does:
 | Device | Link | Text |
 |--------|------|------|
 | Mac | Opens in the default browser (the Open Links switch in Received Files turns this off) and is listed | Goes to the clipboard and is listed |
-| iPhone, iPad | Opens in the browser while the app is in front, and is listed | Listed |
+| iPhone, iPad | Opens in the browser while the app is in front, and is listed; a notification while the app is in the background (see Notifications on iPhone and iPad) | Listed; a notification while the app is in the background |
 | Android | Listed; a notification while the app is in the background | Listed; a notification while the app is in the background |
 
 Each keeps the newest 100 in a Received list with **Open** (web links) or **Copy** (text, and links that are not web
@@ -184,12 +232,12 @@ links), and a button to remove one.
 ## Limits
 
 - iPhone and iPad take files directly only while Mirror Howl is open on them. Through the Mac they take files whenever
-  their app is connected (as for files from the Mac).
+  their app is connected (as for files from the Mac); while it is not, the Mac holds them for 10 minutes.
 - A device learns its secrets from the Mac, so two devices can link directly only after each connected to the Mac at
   least once after the other was paired.
 - Up to 2 GB per file, as for the Mac.
-- The relay needs both devices' apps connected to the Mac; the share extension connects by itself, the receiving app
-  must be connected.
+- The relay needs the sender connected to the Mac (the share extension connects by itself). The receiving app must be
+  connected, or opened within 10 minutes; a held file also needs its sender to stay connected until then.
 
 ## Testing on real devices
 
