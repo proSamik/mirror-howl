@@ -486,7 +486,11 @@ object MirrorEngine {
                 post { reply(c, a.id, ControlService.instance?.globalAction(a.action) ?: if (ControlService.isOn) null else CONTROL_OFF) }
             }
             MessageType.INPUT_TEXT -> runCatching { frame.decode<InputText>() }.getOrNull()?.let { t ->
-                post { reply(c, t.id, ControlService.instance?.let { it.inputText(t) } ?: CONTROL_OFF) }
+                post {
+                    // inputText answers null when it typed: only a missing service means control is off.
+                    val svc = ControlService.instance ?: return@post reply(c, t.id, CONTROL_OFF)
+                    reply(c, t.id, svc.inputText(t))
+                }
             }
             MessageType.GET_UI_TREE -> runCatching { frame.decode<GetUITree>() }.getOrNull()?.let { r ->
                 post {
