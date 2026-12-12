@@ -148,6 +148,7 @@ Developer Mode. Android needs none of this: see [Android](#android).
 
 Steps from Apple's [Enabling Developer Mode on a device](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 The cable is only needed once; after that fast touch works over Wi-Fi.
+Keep Developer Mode on: if it is turned off, the Mac still mirrors the device but cannot control it.
 
 **If it is not Ready:**
 
@@ -158,13 +159,6 @@ The cable is only needed once; after that fast touch works over Wi-Fi.
 - **Older iOS.** Fast touch needs iOS or iPadOS 27; on iOS 26 the Mac mirrors but cannot control.
 - **Still not ready.** Click the info button next to the device in Settings, Control to see why, then **Retry Fast
   Touch**.
-
-**iPad without Developer Mode: Universal Control.** To use an iPad by hand without Developer Mode, Apple's
-[Universal Control](https://support.apple.com/en-us/102459) lets you move the Mac pointer past the edge of the Mac's
-screen onto the iPad and use the Mac keyboard and trackpad there. Both need the same Apple Account (with two-factor
-authentication), Bluetooth, Wi-Fi and Handoff on, and must be within 10 meters; it needs iPadOS 15.4 or later and
-macOS 12.4 or later. It works on iPad only (not iPhone), controls the iPad's own screen rather than the Mirror Howl
-window, and AI agents can't use it.
 
 ## How it works
 
