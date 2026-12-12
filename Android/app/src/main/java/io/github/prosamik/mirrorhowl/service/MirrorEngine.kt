@@ -15,7 +15,16 @@ import io.github.prosamik.mirrorhowl.net.DiscoveredMac
 import io.github.prosamik.mirrorhowl.net.InviteConnection
 import io.github.prosamik.mirrorhowl.net.MacFinder
 import io.github.prosamik.mirrorhowl.net.MirrorConnection
+import io.github.prosamik.mirrorhowl.net.PeerFinder
+import io.github.prosamik.mirrorhowl.net.PeerListener
+import io.github.prosamik.mirrorhowl.net.PeerSession
 import io.github.prosamik.mirrorhowl.net.Settings
+import io.github.prosamik.mirrorhowl.protocol.PeerCredential
+import io.github.prosamik.mirrorhowl.protocol.PeerCredentials
+import io.github.prosamik.mirrorhowl.protocol.PeerInfo
+import io.github.prosamik.mirrorhowl.protocol.PeerList
+import io.github.prosamik.mirrorhowl.protocol.SendTarget
+import io.github.prosamik.mirrorhowl.protocol.SendTargets
 import io.github.prosamik.mirrorhowl.protocol.AppState
 import io.github.prosamik.mirrorhowl.protocol.ApprovalPairing
 import io.github.prosamik.mirrorhowl.protocol.CameraCapabilities
@@ -76,7 +85,15 @@ data class EngineState(
     val invite: InvitePrompt? = null,
     /** A scanned or opened pairing link, waiting for the person to confirm. */
     val pendingLink: PairLink? = null,
-)
+    /** "Send to": the Mac and the other paired devices (docs/file-sharing.md). */
+    val sendTargets: List<SendTarget> = emptyList(),
+    val sendTargetId: String = SendTargets.MAC,
+    /** Items shared from another app, waiting for the person to pick where they go. */
+    val pendingShare: List<Uri>? = null,
+) {
+    /** Where files go now: the picked target while it is available, else the default. */
+    val sendTarget: SendTarget? get() = sendTargets.firstOrNull { it.id == sendTargetId && it.available } ?: SendTargets.default(sendTargets)
+}
 
 data class InvitePrompt(val macName: String, val number: String)
 
@@ -112,6 +129,10 @@ object MirrorEngine {
     // A Mac's invite: shown (prompt) or allowed and waiting for the token (accepted).
     private var invite: Pair<InviteConnection, PairInvite>? = null
     private var acceptedInvite: Pair<InviteConnection, PairInvite>? = null
+    // Sharing with other devices: the ones connected to the Mac now, and direct links (docs/file-sharing.md).
+    @Volatile private var macPeers: List<PeerInfo> = emptyList()
+    private lateinit var peerFinder: PeerFinder
+    private var peerListener: PeerListener? = null
 
     fun init(context: Context) {
         if (::app.isInitialized) return
@@ -137,7 +158,13 @@ object MirrorEngine {
             }
         }
         finder.start()
+        peerFinder = PeerFinder(app)
+        Thread {
+            // The finder's results feed "Send to".
+            kotlinx.coroutines.runBlocking { peerFinder.peers.collect { post { refreshTargets() } } }
+        }.apply { isDaemon = true; name = "mirror-peer-watch" }.start()
         refreshReceived()
+        updateDirect()
         if (settings.isPaired) connect()
     }
 
@@ -316,6 +343,9 @@ object MirrorEngine {
         reconnect?.let { main.removeCallbacks(it) }
         settings.forgetMac()
         _state.update { EngineState(received = it.received, control = it.control) }
+        macPeers = emptyList()
+        updateDirect()
+        refreshTargets()
         updateAdvert()
         MirrorService.refresh(app)
     }
@@ -327,7 +357,10 @@ object MirrorEngine {
         settings.lastAddress(),
     ).distinctBy { "${it.hostString}:${it.port}" }
 
-    private fun hello(role: String) = settings.token?.let { Hello(deviceId = settings.deviceId, deviceName = ScreenGeometry.deviceName(app), role = role, token = it) }
+    private fun hello(role: String) = settings.token?.let {
+        Hello(deviceId = settings.deviceId, deviceName = ScreenGeometry.deviceName(app), features = if (role == "app") listOf(MirrorProtocol.FEATURE_PEERS) else null,
+            role = role, token = it)
+    }
 
     fun connect() = post {
         val hello = hello("app") ?: return@post
@@ -362,6 +395,7 @@ object MirrorEngine {
                 c.macName?.let { if (it != settings.macName) settings.macName = it }
                 receiver = Files.Receiver(app, ::fileEvent)
                 _state.update { it.copy(connected = true, status = "Connected", macName = settings.macName, message = null) }
+                refreshTargets()
                 val info = ScreenGeometry.deviceInfo(app, settings.deviceId)
                 Log.i(TAG, "screen shape: corners ${info.cornerRadii} dp, cutout ${info.cutout}") // to check what the Mac draws
                 c.send(Frame.json(MessageType.DEVICE_INFO, info))
@@ -371,6 +405,7 @@ object MirrorEngine {
             }
             is MirrorConnection.State.Failed, MirrorConnection.State.Closed -> {
                 receiver?.cancelAll(); receiver = null
+                macPeers = emptyList()
                 fileAcks.values.forEach { it(FileAck("The connection to the Mac ended.", false, null, 0)) }
                 fileAcks.clear()
                 camera?.stop(); camera = null
@@ -380,6 +415,9 @@ object MirrorEngine {
                         status = if (refused) "Not paired" else "Reconnecting to ${settings.macName ?: "your Mac"}",
                         message = if (refused) (s as MirrorConnection.State.Failed).message + " Forget the Mac and pair again." else it.message)
                 }
+                // The Mac forgot this phone: its secrets for the other devices are revoked with it.
+                if (refused) setCredentials(emptyList())
+                refreshTargets()
                 if (!refused) scheduleReconnect()
             }
             else -> {}
@@ -407,6 +445,7 @@ object MirrorEngine {
         updateAdvert()
         connection?.takeIf { it.isReady }?.send(Frame.json(MessageType.APP_STATE, AppState(front)))
         if (front) { refreshReceived(); controlChanged() }
+        updateDirect()
     }
 
     // MARK: Frames from the Mac (reader threads)
@@ -448,6 +487,8 @@ object MirrorEngine {
                     c.send(Frame.json(MessageType.UI_TREE, tree))
                 }
             }
+            MessageType.PEER_LIST -> runCatching { frame.decode<PeerList>() }.getOrNull()?.let { l -> post { macPeers = l.peers; refreshTargets() } }
+            MessageType.PEER_CREDENTIALS -> runCatching { frame.decode<PeerCredentials>() }.getOrNull()?.let { c -> post { setCredentials(c.peers) } }
             else -> Log.d(TAG, "ignored $frame")
         }
     }
@@ -580,7 +621,10 @@ object MirrorEngine {
         when (e) {
             is Files.Receiver.Event.Started -> _state.update { it.copy(transfer = "Receiving ${e.name}") }
             is Files.Receiver.Event.Progress -> _state.update { it.copy(transfer = "Receiving ${e.name} (${percent(e.received, e.total)}%)") }
-            is Files.Receiver.Event.Finished -> { _state.update { it.copy(transfer = "Received ${e.item.name}") }; refreshReceived() }
+            is Files.Receiver.Event.Finished -> {
+                _state.update { it.copy(transfer = "Received ${e.item.name}" + (e.from?.let { f -> " from $f" } ?: "")) }
+                refreshReceived()
+            }
             is Files.Receiver.Event.Failed -> _state.update { it.copy(transfer = "Could not receive ${e.name}: ${e.error}") }
         }
     }
@@ -589,30 +633,141 @@ object MirrorEngine {
 
     fun refreshReceived() { io.execute { val list = Files.list(app); _state.update { it.copy(received = list) } } }
 
-    /** Sends files to the Mac one after another (they land in Downloads on the Mac). */
+    // MARK: Sending (to the Mac, through it, or directly)
+
+    private fun setCredentials(peers: List<PeerCredential>) {
+        if (peers == settings.peerCredentials) return
+        settings.peerCredentials = peers
+        updateDirect()
+        refreshTargets()
+    }
+
+    /** "Send to" after any change: the Mac connection, the peer list, credentials, devices found nearby. */
+    private fun refreshTargets() {
+        val s = _state.value
+        val targets = SendTargets.list(settings.macName ?: "Mac", s.connected, macPeers, settings.peerCredentials,
+            if (::peerFinder.isInitialized) peerFinder.peers.value.keys else emptySet())
+        _state.update { it.copy(sendTargets = targets) }
+    }
+
+    /**
+     * Takes files from other paired devices while the app's service runs (it keeps the Mac connection anyway, so this
+     * adds no wake-ups), and looks for them only while the app is in front.
+     */
+    private fun updateDirect() {
+        val creds = settings.peerCredentials
+        val on = settings.isPaired && creds.isNotEmpty()
+        if (on && peerListener == null) {
+            peerListener = PeerListener(app, settings.deviceId, ScreenGeometry.deviceName(app), { settings.peerCredentials }) { session -> acceptPeer(session) }
+                .also { it.start() }
+        } else if (!on) {
+            peerListener?.stop(); peerListener = null
+        }
+        if (on && inFront) peerFinder.start() else peerFinder.stop()
+    }
+
+    private fun acceptPeer(session: PeerSession) {
+        val r = Files.Receiver(app, ::fileEvent)
+        session.onFrame = { s, frame ->
+            if (frame.channel == Channel.FILE) r.handle(frame)?.let { ack -> runCatching { s.send(Frame.json(MessageType.FILE_ACK, ack, Channel.FILE)) } }
+        }
+        session.onClose = { _, _, _ -> r.cancelAll() }
+    }
+
+    fun chooseTarget(id: String) = _state.update { it.copy(sendTargetId = id) }
+
+    /** Shared from another app: straight to the Mac when it is the only place to go (as before), else ask first. */
+    fun share(uris: List<Uri>) = post {
+        refreshTargets()
+        if (SendTargets.needsChoice(_state.value.sendTargets)) _state.update { it.copy(pendingShare = uris) } else sendFiles(uris)
+    }
+
+    fun confirmShare() = post { _state.value.pendingShare?.let { sendFiles(it) }; _state.update { it.copy(pendingShare = null) } }
+
+    fun cancelShare() = _state.update { it.copy(pendingShare = null) }
+
+    /** Sends files one after another to the device picked in "Send to": the Mac, another device through it, or directly. */
     fun sendFiles(uris: List<Uri>) {
+        val target = _state.value.sendTarget
         io.execute {
-            for (uri in uris) {
-                val c = connection?.takeIf { it.isReady } ?: run { _state.update { it.copy(transfer = "Connect to the Mac to send files.") }; return@execute }
-                val id = nextTransferId++
-                val ack = java.util.concurrent.LinkedBlockingQueue<FileAck>()
-                fileAcks[id] = { ack.put(it) }
-                try {
-                    val name = Files.send(app, c, uri, id) { n, sent, total -> _state.update { it.copy(transfer = "Sending $n (${percent(sent, total)}%)") } }
-                    val result = ack.poll(120, TimeUnit.SECONDS)
-                    _state.update {
-                        it.copy(transfer = when {
-                            result == null -> "The Mac did not confirm $name."
-                            result.ok -> "Sent $name to the Mac"
-                            else -> "The Mac could not save $name: ${result.error}"
-                        })
-                    }
-                } catch (e: Exception) {
-                    _state.update { it.copy(transfer = "Could not send: ${e.message}") }
-                } finally {
-                    fileAcks.remove(id)
-                }
+            when (target?.route) {
+                "direct" -> sendDirect(uris, target)
+                null -> _state.update { it.copy(transfer = "Connect to the Mac to send files.") }
+                else -> for (uri in uris) if (!sendThroughMac(uri, target)) break
             }
+        }
+    }
+
+    /** On the io thread. False when the rest should not be tried. */
+    private fun sendThroughMac(uri: Uri, target: SendTarget): Boolean {
+        val c = connection?.takeIf { it.isReady } ?: run { _state.update { it.copy(transfer = "Connect to the Mac to send files.") }; return false }
+        val relay = target.route == "relay"
+        val to = if (relay) " to ${target.title}" else ""
+        val id = nextTransferId++
+        val acks = java.util.concurrent.LinkedBlockingQueue<FileAck>()
+        fileAcks[id] = { acks.put(it) }
+        val started = SystemClock.elapsedRealtime()
+        try {
+            val name = Files.send(app, uri, id, c::sendAndWait, to = if (relay) target.id else null,
+                stop = { acks.peek()?.takeIf { !it.ok }?.let { it.error ?: "Not delivered." } }) { n, sent, total ->
+                _state.update { it.copy(transfer = "Sending $n$to (${percent(sent, total)}%)") }
+            }
+            val result = acks.poll(if (relay) 300 else 120, TimeUnit.SECONDS)
+            Log.i(TAG, "sent $name to ${target.title} in ${SystemClock.elapsedRealtime() - started} ms: ${result?.ok}")
+            _state.update {
+                it.copy(transfer = when {
+                    result == null -> "${if (relay) target.title else "The Mac"} did not confirm $name."
+                    result.ok -> if (relay) "Sent $name to ${target.title}" else "Sent $name to the Mac"
+                    relay -> result.error ?: "${target.title} did not take $name."
+                    else -> "The Mac could not save $name: ${result.error}"
+                })
+            }
+            return result?.ok == true
+        } catch (e: Exception) {
+            val early = acks.peek()?.takeIf { !it.ok }?.error
+            _state.update { it.copy(transfer = early ?: "Could not send: ${e.message}") }
+            return false
+        } finally {
+            fileAcks.remove(id)
+        }
+    }
+
+    /** On the io thread: one direct link for all the files. */
+    private fun sendDirect(uris: List<Uri>, target: SendTarget) {
+        val credential = settings.peerCredentials.firstOrNull { it.id == target.id }
+        val address = peerFinder.peers.value[target.id]
+        if (credential == null || address == null) { _state.update { it.copy(transfer = "${target.title} is not on this Wi-Fi now.") }; return }
+        _state.update { it.copy(transfer = "Connecting to ${credential.name}") }
+        val acks = ConcurrentHashMap<Long, java.util.concurrent.LinkedBlockingQueue<FileAck>>()
+        val session = try {
+            PeerSession.connect(address, credential, settings.deviceId, ScreenGeometry.deviceName(app), { _, frame ->
+                if (frame.type == MessageType.FILE_ACK) runCatching { frame.decode<FileAck>() }.getOrNull()?.let { a -> acks[a.transferId]?.put(a) }
+            }, { })
+        } catch (e: Exception) {
+            _state.update { it.copy(transfer = "Could not reach ${credential.name}: ${e.message}") }
+            return
+        }
+        try {
+            for (uri in uris) {
+                val id = nextTransferId++
+                val q = java.util.concurrent.LinkedBlockingQueue<FileAck>().also { acks[id] = it }
+                val started = SystemClock.elapsedRealtime()
+                val name = Files.send(app, uri, id, session::send, from = settings.deviceId, fromName = ScreenGeometry.deviceName(app),
+                    stop = { q.peek()?.takeIf { !it.ok }?.let { it.error ?: "Not delivered." } }) { n, sent, total ->
+                    _state.update { it.copy(transfer = "Sending $n to ${credential.name} (${percent(sent, total)}%)") }
+                }
+                val result = q.poll(120, TimeUnit.SECONDS)
+                Log.i(TAG, "sent $name directly in ${SystemClock.elapsedRealtime() - started} ms: ${result?.ok}")
+                if (result?.ok != true) {
+                    _state.update { it.copy(transfer = result?.error ?: "${credential.name} did not confirm $name.") }
+                    return
+                }
+                _state.update { it.copy(transfer = "Sent $name to ${credential.name}") }
+            }
+        } catch (e: Exception) {
+            _state.update { it.copy(transfer = "Could not send to ${credential.name}: ${e.message}") }
+        } finally {
+            session.close()
         }
     }
 
