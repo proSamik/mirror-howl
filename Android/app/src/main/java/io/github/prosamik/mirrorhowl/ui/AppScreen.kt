@@ -38,6 +38,8 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.Notes
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -52,6 +54,8 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import io.github.prosamik.mirrorhowl.protocol.SendTargets
+import io.github.prosamik.mirrorhowl.protocol.ShareItems
+import io.github.prosamik.mirrorhowl.protocol.ReceivedShare
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -118,6 +122,8 @@ interface AppActions {
     fun openAppInfo()
     fun open(uri: Uri, mimeType: String?)
     fun share(uri: Uri, mimeType: String?)
+    /** Opens an http(s) link in the browser. */
+    fun openLink(url: String)
 }
 
 /** A pairing in progress from this screen: by approval, or with a code (prefilled from a QR code). No [mac]: typed address. */
@@ -182,7 +188,10 @@ fun AppScreen(actions: AppActions) {
             title = { Text("Send to") },
             text = {
                 Column {
-                    Text(if (uris.size == 1) "1 item" else "${uris.size} items", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val texts = state.pendingTexts
+                    val what = if (uris.isEmpty() && texts.size == 1) ShareItems.make(0, texts[0]).let { ShareItems.headline(it.kind, it.text, null) }
+                        else (uris.size + texts.size).let { if (it == 1) "1 item" else "$it items" }
+                    Text(what, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.size(8.dp))
                     SendToList(state)
                 }
@@ -637,6 +646,7 @@ private fun FilesCard(state: EngineState, actions: AppActions) {
                         }) { IconLabel(Icons.Outlined.Image, "Photos") }
                     }
                     state.transfer?.let { Hint(it) }
+                    state.receivedItems.take(20).forEach { ReceivedShareRow(it, actions) }
                     if (state.received.isEmpty()) {
                         Hint("Files from your Mac are saved in Downloads, in the Mirror Howl folder.")
                     } else {
@@ -673,6 +683,29 @@ private fun SendToList(state: EngineState) {
                 }
             }
         }
+    }
+}
+
+/** A received link (Open, web links only) or text (Copy). */
+@Composable
+private fun ReceivedShareRow(item: ReceivedShare, actions: AppActions) {
+    val context = LocalContext.current
+    val web = if (item.kind == "link") ShareItems.webUrl(item.text) else null
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (item.kind == "link") Icons.Outlined.Link else Icons.AutoMirrored.Outlined.Notes, null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.size(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(item.headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("From ${item.from}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        TextButton(onClick = {
+            if (web != null) actions.openLink(web.toString())
+            else {
+                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Mirror Howl", item.text))
+            }
+        }) { OneLine(if (web != null) "Open" else "Copy") }
+        IconButton(onClick = { MirrorEngine.removeReceivedItem(item) }) { Icon(Icons.Outlined.Close, "Remove") }
     }
 }
 
