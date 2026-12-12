@@ -74,7 +74,16 @@ path requests time out after 1 s (plus the gesture's own length) and report that
 Positions are 0...1 in the panel's native portrait orientation. The Mac converts from device points in the current
 orientation (`NativeTouch.normalized` in MirrorHowlKit, tested for all four orientations against the mapping verified on
 the iPad). The Mac app finds the hardware UDID with `xcrun devicectl list devices --json-output`, matching the model
-identifier the device reports.
+identifier the device reports (`CoreDeviceMatch` in MirrorHowlKit). When several devices have that model, only an exact
+name that singles one out counts; otherwise fast touch stays off and says why, never the first of the list. The RSD
+handshake's peer info carries the device's own `UniqueDeviceID`: a tunnel whose device says another UDID is refused,
+so input can only reach the device it was meant for. Every input line in the log (`input tap to iPad (UDID) via
+coredevice`) names the device and its UDID.
+
+The quick Start tap on the sharing sheet (a remembered spot, tapped without reading the screen) needs the device app's
+report that the sheet is up, made during this start and at most 1 s old at the moment of the tap, with the app in front
+(`QuickSheetGuard`). The report is dropped when the app leaves the front. Otherwise the flow reads the screen and taps
+only a Start button it sees.
 
 ## Keyboard
 
