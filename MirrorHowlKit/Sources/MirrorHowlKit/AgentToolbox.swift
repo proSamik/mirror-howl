@@ -26,12 +26,14 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
     public var isLocked: Bool
     /// The Mirror Howl app on the device is open and connected (needed for files and the camera).
     public var iPadAppConnected: Bool
+    /// The device's sound played live on the Mac (nil from Macs that do not know).
+    public var sound: DeviceSoundInfo?
 
     enum CodingKeys: String, CodingKey {
         case id, name, model, systemVersion, screenStreaming, cameraStreaming, screenWidthPoints, screenHeightPoints
         case screenWidthPixels, screenHeightPixels, orientation, controlReady, inputPath, family
         case isLocked = "is_locked"
-        case iPadAppConnected, streamCodec
+        case iPadAppConnected, streamCodec, sound
     }
 
     public init(id: String, name: String, model: String, systemVersion: String, screenStreaming: Bool, cameraStreaming: Bool,
@@ -54,6 +56,28 @@ public struct DeviceSummary: Codable, Sendable, Equatable {
         self.iPadAppConnected = iPadAppConnected
         self.family = family
         self.streamCodec = streamCodec
+    }
+}
+
+/// The device's sound on the Mac, for `get_device_info` and `set_device_sound`.
+public struct DeviceSoundInfo: Codable, Sendable, Equatable {
+    /// Sound is turned on for this device (the window's speaker button, or set_device_sound).
+    public var on: Bool
+    /// Volume of this device's sound on the Mac, 0...1 (the Mac's own volume is never changed).
+    public var volume: Double
+    /// Sound is arriving from the device and playing now.
+    public var live: Bool
+    /// In plain words: playing, waiting for sound, off, or why there is none.
+    public var state: String
+    /// Sound arrives this late after the device played it (device to Mac speaker), when measured.
+    public var latencyMs: Int?
+
+    public init(on: Bool, volume: Double, live: Bool, state: String, latencyMs: Int? = nil) {
+        self.on = on
+        self.volume = volume
+        self.live = live
+        self.state = state
+        self.latencyMs = latencyMs
     }
 }
 
@@ -126,6 +150,8 @@ public protocol DeviceHub: Sendable {
     func startRecording(deviceId: String?, mode: RecordingMode?, sound: Bool?) async throws -> RecordingInfo
     /// Stops the recording and finishes its file.
     func stopRecording(deviceId: String?) async throws -> RecordingInfo
+    /// Turns the device's sound on the Mac on or off and sets its volume (nil: unchanged).
+    func setDeviceSound(deviceId: String?, on: Bool?, volume: Double?) async throws -> DeviceSoundInfo
 }
 
 extension DeviceHub {
@@ -136,6 +162,9 @@ extension DeviceHub {
     }
     public func stopRecording(deviceId: String?) async throws -> RecordingInfo {
         throw HubError("Recording is not available in this Mac app.")
+    }
+    public func setDeviceSound(deviceId: String?, on: Bool?, volume: Double?) async throws -> DeviceSoundInfo {
+        throw HubError("Device sound is not available in this Mac app.")
     }
 }
 
@@ -206,7 +235,7 @@ public struct AgentToolbox: MCPToolProvider {
         return [
             MCPTool(name: "list_devices", description: "List the iPhones and iPads connected to this Mac, with their id, screen size and whether the screen, camera and control are live.",
                     inputSchema: ["type": "object", "properties": [:], "required": []]),
-            MCPTool(name: "get_device_info", description: "Details of one device: family (iphone or ipad), model, system version, screen size in points and pixels, orientation, lock state and whether control is ready.", inputSchema: o([:])),
+            MCPTool(name: "get_device_info", description: "Details of one device: family (iphone or ipad), model, system version, screen size in points and pixels, orientation, lock state, whether control is ready, and its sound on the Mac (sound.on, sound.live, sound.volume).", inputSchema: o([:])),
             MCPTool(name: "screenshot", description: "PNG of the device screen as it is right now (latest mirrored frame, upright). Call it before and after every action.",
                     inputSchema: o(["max_width": n("Scale the image down to at most this many pixels wide. Default 1024.")])),
             MCPTool(name: "camera_frame", description: "JPEG of the latest frame from the device camera (only when the camera stream is on). Use it only when the user asked for the camera.",
@@ -271,6 +300,9 @@ public struct AgentToolbox: MCPToolProvider {
                     inputSchema: o(["mode": ["type": "string", "enum": ["clean", "demo"], "description": "clean or demo. Default: the Mac app's setting."],
                                     "sound": ["type": "boolean", "description": "Record the device's sound. Default: the Mac app's setting."]])),
             MCPTool(name: "stop_recording", description: "Stop recording the device screen; returns the file path and duration.", inputSchema: o([:])),
+            MCPTool(name: "set_device_sound", description: "Play the device's sound (videos, music, games) live on the Mac while its screen is shared, or stop it, and set its volume on the Mac. The Mac's own volume and output are never changed. Returns the sound state.",
+                    inputSchema: o(["on": ["type": "boolean", "description": "true: play the device's sound on the Mac; false: mute it (the device stops sending sound)."],
+                                    "volume": n("Volume of this device's sound on the Mac, 0 to 1.")])),
             MCPTool(name: "wait", description: "Wait before the next step, for animations or loading. Max 10000 ms.",
                     inputSchema: ["type": "object", "properties": ["ms": ["type": "number", "description": "Milliseconds to wait"]], "required": ["ms"]]),
         ]
@@ -358,6 +390,14 @@ public struct AgentToolbox: MCPToolProvider {
 
             case "stop_recording":
                 let info = try await hub.stopRecording(deviceId: deviceId)
+                return .text(JSONValue.from(info).encodedString(pretty: true))
+
+            case "set_device_sound":
+                let on = a["on"]?.boolValue
+                let volume = a["volume"]?.doubleValue
+                guard on != nil || volume != nil else { throw HubError("Pass on (true or false), volume (0 to 1), or both.") }
+                if let volume, !(0...1).contains(volume) { throw HubError("volume must be between 0 and 1.") }
+                let info = try await hub.setDeviceSound(deviceId: deviceId, on: on, volume: volume)
                 return .text(JSONValue.from(info).encodedString(pretty: true))
 
             case "wait":
