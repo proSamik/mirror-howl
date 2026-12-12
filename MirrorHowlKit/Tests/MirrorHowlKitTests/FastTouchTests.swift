@@ -74,11 +74,21 @@ struct StripLayoutTests {
         // Zoomed out iPhone (about 300 pt): Home, App Switcher, Spotlight and the Screen/Camera switch stay.
         let narrow = StripLayout.visible(windowWidth: 300)
         #expect(narrow.shown == [.home, .appSwitcher, .spotlight, .screenCamera])
-        #expect(narrow.overflow == [.screenshot, .rotate])
+        #expect(narrow.overflow == [.screenshot, .record, .rotate])
         // Very narrow: only the top priorities, and "…" holds the rest.
         let tiny = StripLayout.visible(windowWidth: 200)
         #expect(tiny.shown == [.home, .appSwitcher])
         #expect(StripLayout.visible(windowWidth: 100).shown.isEmpty)
+    }
+
+    @Test func recordStaysVisibleWhileRecording() {
+        // Narrow window while recording: Record with its timer comes first.
+        let tiny = StripLayout.visible(windowWidth: 220, recording: true)
+        #expect(tiny.shown.first == .record || tiny.shown.contains(.record))
+        #expect(!tiny.overflow.contains(.record))
+        let wide = StripLayout.visible(windowWidth: 600, recording: true)
+        #expect(wide.shown == StripLayout.displayOrder)
+        #expect(StripLayout.visible(windowWidth: 500, android: true).shown == StripLayout.androidOrder)
     }
 }
 
