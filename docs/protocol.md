@@ -102,7 +102,7 @@ Message types:
 | `0x4A` | videoFeedback | Mac to device | JSON `VideoFeedback` `{"channel", "lossPercent", "received"}`, every second while UDP video flows |
 | `0x4B` | extensionStatus | Broadcast extension to Mac | JSON `ExtensionStatus` `{"paused"}` when ReplayKit pauses or resumes (device locked), `{"memoryMB", "peakMB", "soundIn", "soundOut", "soundAgeMs"}` every 5 s (sound runs ReplayKit handed over and sent since the broadcast started, and the oldest run's age when it was handed over) |
 | `0x4C` | openBroadcastPicker | Mac to device app | none: open the broadcast picker (the app is in front) |
-| `0x4D` | appState      | device app to Mac | JSON `AppState` `{"inFront": true, "sharing": false, "volume": 0.9375}` (`sharing` and `volume` optional; `volume`, iPhone and iPad, the system volume while the app is in front, also sent when it changes) |
+| `0x4D` | appState      | device app to Mac | JSON `AppState` `{"inFront": true, "sharing": false}` (`sharing` optional) |
 | `0x4E` | confirmBroadcastSheet | device app to Mac | none: the user tapped Start Sharing in the app; tap the sheet's Start Sharing |
 | `0x4F` | broadcastSheetShown | device app to Mac | JSON `SheetFrame` `{"x", "y", "width", "height"}`: the sharing sheet is up; the area it is in, in screen points |
 | `0x50` | fileBegin     | both        | JSON `FileBegin`            |
