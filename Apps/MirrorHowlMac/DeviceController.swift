@@ -83,6 +83,10 @@ final class DeviceController: Identifiable {
     /// Camera frames for the Mac camera extension (set by MacCamera).
     @ObservationIgnored let cameraTap = FrameTap()
     @ObservationIgnored let screenDecoder = H264Decoder()
+    /// Decoded screen pictures for a Demo recording (set while one runs), on the decoding thread.
+    @ObservationIgnored let screenTap = FrameTap()
+    /// Recording this device's screen (Record button, ⇧⌘R, start_recording).
+    let recording = DeviceRecording()
     @ObservationIgnored let cameraDecoder = H264Decoder()
     /// One display layer per window showing this device (a CALayer can only be in one view), fed the same frames.
     @ObservationIgnored private let screenLayers = NSHashTable<AVSampleBufferDisplayLayer>.weakObjects()
@@ -332,7 +336,10 @@ final class DeviceController: Identifiable {
         self.reportedName = name
         // Show only the newest frame: if the main thread is behind, older waiting frames are dropped.
         let screenSlot = screenSlot, cameraSlot = cameraSlot
+        let screenTap = screenTap
+        recording.device = self
         screenDecoder.onDecoded = { [weak self] frame in
+            screenTap.handler?(frame) // a Demo recording, on the decoding thread
             guard screenSlot.put(frame) else { return } // a present is already scheduled; it will take this one
             DispatchQueue.main.async { MainActor.assumeIsolated { if let f = screenSlot.take() { self?.present(f, camera: false) } } }
         }
@@ -373,6 +380,7 @@ final class DeviceController: Identifiable {
             // screenshot until the first frame arrives.
             peer.requestKeyframe(channel: .screen)
             if !switching { watchStaleStream(); lastScreenFrameAt = Date(); stallStage = 0; onSharingStarted?() }
+            if !switching { recording.broadcastAttached() }
             updateAutoShare { $0.sharingConnected() }
             shareMessage = nil
             startStallDetector()
@@ -609,8 +617,20 @@ final class DeviceController: Identifiable {
                 if turned { Task { await self.refreshOrientation() } }
             }
             if taggedOrientation != frame.orientation { taggedOrientation = frame.orientation }
+            recording.presented()
         }
     }
+
+    // MARK: Recording
+
+    /// A keyframe on the screen channel now (a Clean recording starts at one).
+    func requestScreenKeyframe() { broadcastPeer?.requestKeyframe(channel: .screen, minInterval: 0) }
+
+    /// Sends to the broadcast connection (sound on or off for a recording).
+    func sendToBroadcast(_ frame: Frame) { broadcastPeer?.send(frame) }
+
+    /// The broadcast can send the device's sound (newer apps say so in their hello).
+    var broadcastSendsSound: Bool { broadcastPeer?.features.contains(MirrorProtocol.featureDeviceAudio) ?? false }
 
     // MARK: Geometry
 
@@ -782,6 +802,13 @@ final class DeviceController: Identifiable {
     }
 
     var deviceControl: DeviceControl {
+        var control = baseDeviceControl
+        let recording = recording
+        control.onGesture = { g in recording.agentGesture(g) }
+        return control
+    }
+
+    private var baseDeviceControl: DeviceControl {
         DeviceControl(touch: family.isApple ? hid : android, services: family.isApple ? services : nil, geometry: { [weak self] in
             await MainActor.run {
                 guard let self else { return (CGSizeValue(width: 1, height: 1), .portrait) }
@@ -818,6 +845,7 @@ final class DeviceController: Identifiable {
 
     /// Sends live touch events (device points) to fast touch at once, without waiting for anything.
     func liveTouch(_ events: [LiveTouchEvent]) {
+        recording.liveTouch(events)
         if !family.isApple { androidLiveTouch(events); return }
         guard let hid, !events.isEmpty else { return }
         let s = deviceSizePoints
