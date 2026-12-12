@@ -121,7 +121,7 @@ if ! "$ADB" -s "$DEVICE" install -r "$APK"; then
   fail "Install failed. If the app was installed before with another key (debug vs release), uninstall it first:
   $ADB -s $DEVICE uninstall $PACKAGE"
 fi
-"$ADB" -s "$DEVICE" shell am start -n "$PACKAGE/.ui.MainActivity" >/dev/null
+"$ADB" -s "$DEVICE" shell am start -n "$PACKAGE/io.github.prosamik.mirrorhowl.ui.MainActivity" >/dev/null
 
 cat <<'EOF'
 
