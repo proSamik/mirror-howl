@@ -15,6 +15,14 @@ struct DeviceListView: View {
                 Image(decorative: "AppLogo").resizable().frame(width: 34, height: 34)
                 Text("Mirror Howl").font(.title2.weight(.semibold))
                 Spacer()
+                if !model.pairedDevices.isEmpty && model.availableUnpaired.isEmpty {
+                    // The scan for unpaired devices runs quietly; the Available section shows once it finds one.
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .foregroundStyle(.tertiary)
+                        .symbolEffect(.variableColor.iterative, options: .repeat(.continuous))
+                        .help("Looking for devices nearby")
+                        .accessibilityLabel("Looking for devices nearby")
+                }
                 OpenPairingButton().buttonStyle(.bordered)
                 Button { openSettings() } label: { Image(systemName: "gearshape") }
                     .accessibilityLabel("Settings")
@@ -26,23 +34,63 @@ struct DeviceListView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(model.pairedDevices) { paired in DeviceRow(paired: paired) }
-                        Divider().padding(.vertical, 8)
-                        AvailableDevicesList()
+                        DeviceGrid()
+                        // Available only while the scan finds unpaired devices, near the top so it is noticed.
+                        if !model.availableUnpaired.isEmpty {
+                            Divider().padding(.vertical, 8)
+                            AvailableDevicesList(showsHint: false)
+                        }
                         Divider().padding(.vertical, 8)
                         RecentReceivedFiles()
                     }
                 }
                 Text("Devices connect by themselves when \(AppName.inline()) is open on them and both are on the same Wi-Fi.")
-                    .font(.body)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
         }
         .padding(24)
     }
 }
 
-/// One paired device: symbol, name, family, state, the webcam switch, Start or Stop Sharing, Open, and Forget.
+/// The paired devices as cards, two per row, or one per row when the window is narrow. Cards in a row share the
+/// row's height; an odd last card keeps one column, on the left.
+struct DeviceGrid: View {
+    @Environment(MacModel.self) private var model
+    static let twoColumnWidth: CGFloat = 640
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            rows(columns: 2).frame(minWidth: Self.twoColumnWidth)
+            rows(columns: 1)
+        }
+    }
+
+    private func rows(columns: Int) -> some View {
+        let devices = model.pairedDevices
+        let rowCount = (devices.count + columns - 1) / columns
+        return VStack(spacing: 10) {
+            ForEach(0..<rowCount, id: \.self) { row in
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(0..<columns, id: \.self) { column in
+                        let index = row * columns + column
+                        if index < devices.count {
+                            DeviceRow(paired: devices[index]).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// One paired device as a card: symbol, name, family and state with Forget at the top right, then the webcam
+/// switch, Start or Stop Sharing, and Open on one line.
 struct DeviceRow: View {
     @Environment(MacModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -57,40 +105,54 @@ struct DeviceRow: View {
         let connected = device?.isConnected == true
         let family = model.family(of: paired.deviceId)
         let name = model.displayName(paired.deviceId)
-        HStack(spacing: 14) {
-            Image(systemName: family?.symbol ?? "ipad.and.iphone")
-                .font(.system(size: 30, weight: .thin))
-                .frame(width: 40)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.headline).lineLimit(1)
-                Text("\(family?.name ?? "iPhone or iPad") Device").font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    Circle().fill(connected ? Color.green : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
-                    Text(device.map(Self.status) ?? "Not connected").font(.caption).foregroundStyle(.secondary)
-                    if connected { windowBadge }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: family?.symbol ?? "ipad.and.iphone")
+                    .font(.system(size: 22, weight: .thin))
+                    .frame(width: 28, height: 28)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.headline).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Circle().fill(connected ? Color.green : Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
+                        Text("\(family?.name ?? "iPhone or iPad"), \(device.map(Self.status) ?? "Not connected")")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if connected { windowBadge }
+                    }
                 }
+                Spacer(minLength: 8)
+                Button { confirmForget = true } label: { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
+                    .help("Forget This Device")
+                    .accessibilityLabel("Forget \(name)")
             }
-            Spacer(minLength: 12)
-            if let device, connected {
-                Toggle("Webcam", isOn: webcamBinding(device))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .help("Use this \(device.family.name) as Mirror Howl Camera in other Mac apps")
-                ShareButton(device: device, opensWindow: true)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                if let device, connected {
+                    Toggle("Webcam", isOn: webcamBinding(device))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .help("Use this \(device.family.name) as Mirror Howl Camera in other Mac apps")
+                        .fixedSize()
+                    Spacer(minLength: 4)
+                    ShareButton(device: device, opensWindow: true)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                Button("Open") { open() }
+                    .buttonStyle(.borderedProminent)
+                    .fixedSize()
+                    .disabled(!connected)
             }
-            Button("Open") { open() }
-                .buttonStyle(.borderedProminent)
-                .fixedSize()
-                .disabled(!connected)
-            Button { confirmForget = true } label: { Image(systemName: "trash") }
-                .buttonStyle(.borderless)
-                .help("Forget This Device")
-                .accessibilityLabel("Forget \(name)")
+            .lineLimit(1)
         }
-        .padding(14)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(hovering && connected ? AnyShapeStyle(.background.tertiary) : AnyShapeStyle(.background.secondary),
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        // The whole row opens the device, like Open (its buttons keep their own clicks).
+        // The whole card opens the device, like Open (its buttons keep their own clicks).
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovering = $0 }
         .pointerStyle(connected ? .link : nil)
@@ -193,6 +255,8 @@ struct ShareButton: View {
 /// "Available": devices nearby with the app open and not paired (like Bluetooth's list), each with Pair.
 struct AvailableDevicesList: View {
     @Environment(MacModel.self) private var model
+    /// The hint while nothing is found; the device list shows this list only once something is found.
+    var showsHint = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -200,7 +264,7 @@ struct AvailableDevicesList: View {
                 Text("Available").font(.headline)
                 ProgressView().controlSize(.mini)
             }
-            if model.availableUnpaired.isEmpty {
+            if showsHint && model.availableUnpaired.isEmpty {
                 Text("Open \(AppName.inline()) on an iPhone or iPad nearby to see it here.")
                     .font(.body)
                     .foregroundStyle(.secondary)
