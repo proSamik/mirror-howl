@@ -117,6 +117,8 @@ Message types:
 | `0x59` | peerAuth      | device to device (direct link) | JSON `PeerAuth`: proof |
 | `0x5A` | sealed        | device to device (direct link) | one whole frame, AES-256-GCM |
 | `0x5B` | shareItem     | both, and device to device | JSON `ShareItem`: a link or some text, answered with `fileAck` (docs/file-sharing.md) |
+| `0x5C` | fileWait      | Mac to device app or share extension | JSON `FileWait` `{"transferId", "waiting", "message"}`: the Mac holds this file, link or text for an away device, or the device is back and the file goes on (docs/file-sharing.md, Waiting for a device) |
+| `0x5D` | itemWaiting   | Mac to broadcast extension | JSON `ItemWaiting` `{"fromName", "kind", "name"}`: the Mac holds something for this device while its app is closed; the extension shows a notification |
 
 Before a connection is trusted (`hello` or pairing accepted), an unknown type or channel closes it. After that, both
 sides skip frames of types or channels they do not know (the Mac logs each new type once), so a newer app can add
@@ -241,15 +243,17 @@ Every later connection starts with `hello`:
 {"protocolVersion": 1, "deviceId": "6F1C...", "deviceName": "iPad", "token": "...", "role": "broadcast"}
 ```
 
-`role` is `app`, `broadcast` or `share`. A device app may add `"features": ["peers", "items"]`: `peers`, it reads
-`peerList` and `peerCredentials`; `items`, it reads `shareItem` (docs/file-sharing.md). The Mac sends those only to
-connections that list them.
+`role` is `app`, `broadcast` or `share`. A device app may add `"features": ["peers", "items", "hold"]`: `peers`, it reads
+`peerList` and `peerCredentials`; `items`, it reads `shareItem`; `hold`, it reads `fileWait` and `away` in `peerList`
+(the app and the share extension; docs/file-sharing.md). A broadcast extension may list `itemWaiting`: it reads
+`itemWaiting`. The Mac sends those only to connections that list them.
 
 The Mac answers `authResult` `{"ok": true, "macName": "...", "connection": "direct", "features": ["androidControl"]}`
 (`connection` is the Mac's Connection setting, `direct` or `router`; `features` lists what the Mac supports beyond this
 document: `"androidControl"` means it handles Android's control messages `0x60` to `0x67`, docs/android.md;
 `"fileRelay"` that it passes files on to other devices and sends `peerList` and `peerCredentials`; `"items"` that it
-takes and relays `shareItem`, docs/file-sharing.md. Missing means none). If the token or the protocol version is wrong it answers
+takes and relays `shareItem`, docs/file-sharing.md; `"hold"` that it holds what is sent to an away device and sends
+`fileWait`. Missing means none). If the token or the protocol version is wrong it answers
 `{"ok": false, "error": "..."}` and closes. Before a connection is trusted, the Mac ignores everything except
 `hello`, `pairRequest` and `pairApprovalRequest`.
 
