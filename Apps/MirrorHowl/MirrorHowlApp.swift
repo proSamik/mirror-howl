@@ -64,7 +64,7 @@ struct ContentView: View {
         .background(Color(.systemGroupedBackground))
         // iPad drag and drop: files and photos dropped from other apps go to the Mac.
         .onDrop(of: [.item], isTargeted: $dropTargeted) { providers in
-            guard model.isConnected else { model.show(.macNotFound); return false }
+            guard model.sendTarget != nil else { model.show(.macNotFound); return false }
             Task { await model.send(providers: providers) }
             return true
         }
@@ -272,19 +272,22 @@ struct ContentView: View {
     private var filesSection: some View {
         Section {
             DisclosureGroup(isExpanded: $filesExpanded) {
+                // Other devices to send to (through the Mac, or directly when the Mac is away): pick one first.
+                let choosing = SendTargets.needsChoice(model.sendTargets)
+                if choosing { sendToPicker }
                 // A label above two equal buttons on iPhone; one row on iPad. Button text stays on one line.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
-                        Text("Send to Mac").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                        Text(choosing ? "Send" : "Send to Mac").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                         sendButtons
                     }
                     .frame(minWidth: 520)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Send to Mac").font(.subheadline).foregroundStyle(.secondary)
+                        Text(choosing ? "Send" : "Send to Mac").font(.subheadline).foregroundStyle(.secondary)
                         sendButtons
                     }
                 }
-                .disabled(!model.isConnected)
+                .disabled(model.sendTarget == nil)
                 Toggle("Save received photos and videos to Photos", isOn: Binding(get: { model.saveMediaToPhotos }, set: { model.saveMediaToPhotos = $0 }))
                 if let status = model.transferStatus {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
@@ -307,6 +310,21 @@ struct ContentView: View {
             guard !items.isEmpty else { return }
             pickedPhotos = []
             Task { await sendPhotos(items) }
+        }
+    }
+
+    /// "Send to": the Mac and the devices reachable now; the others below it with what to do.
+    @ViewBuilder private var sendToPicker: some View {
+        let targets = model.sendTargets
+        Picker("Send to", selection: Binding(get: { model.sendTarget?.id ?? SendTargets.macId }, set: { model.sendTargetId = $0 })) {
+            ForEach(targets.filter(\.isAvailable)) { target in
+                Label(target.title, systemImage: target.family?.symbol ?? "laptopcomputer").tag(target.id)
+            }
+        }
+        .pickerStyle(.menu)
+        ForEach(targets.filter { !$0.isAvailable && $0.note != nil && $0.id != SendTargets.macId }) { target in
+            Label(target.note ?? "", systemImage: target.family?.symbol ?? "iphone")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
