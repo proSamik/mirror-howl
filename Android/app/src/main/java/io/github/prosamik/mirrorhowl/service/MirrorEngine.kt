@@ -718,7 +718,7 @@ object MirrorEngine {
         } else if (!on) {
             peerListener?.stop(); peerListener = null
         }
-        if (on && inFront) peerFinder.start() else peerFinder.stop()
+        if (on && (inFront || testLooking)) peerFinder.start() else peerFinder.stop()
     }
 
     private fun acceptPeer(session: PeerSession) {
@@ -739,8 +739,27 @@ object MirrorEngine {
     fun chooseTarget(id: String) = _state.update { it.copy(sendTargetId = id) }
 
     /** For tests from adb (see MainActivity): looks for the target up to 30 s (direct ones too), then sends to it. */
+    /** For tests from adb: deletes this app's test files in Downloads/Mirror Howl and test links and texts. */
+    fun cleanTestData() {
+        io.execute {
+            for (item in Files.list(app)) {
+                if (item.name.startsWith("mh-test-") || item.name.startsWith("mh-agent-test-")) runCatching { app.contentResolver.delete(item.uri, null, null) }
+            }
+            post {
+                val list = _state.value.receivedItems.filterNot { it.text.contains("mh-test") }
+                settings.receivedItems = list
+                _state.update { it.copy(receivedItems = list) }
+                refreshReceived()
+                Log.i(TAG, "test data cleaned")
+            }
+        }
+    }
+
+    @Volatile private var testLooking = false
+
     fun testSend(id: String, uris: List<Uri>, texts: List<String>) {
-        post { if (settings.peerCredentials.isNotEmpty()) peerFinder.start() }
+        testLooking = true
+        post { updateDirect() }
         Thread {
             repeat(30) {
                 post { refreshTargets() }
@@ -749,10 +768,13 @@ object MirrorEngine {
                     Log.i(TAG, "send test: to $id")
                     chooseTarget(id)
                     sendFiles(uris, texts)
+                    io.execute { testLooking = false; post { updateDirect() } }
                     return@Thread
                 }
             }
             Log.i(TAG, "send test: $id not reachable")
+            testLooking = false
+            post { updateDirect() }
         }.start()
     }
 
@@ -828,18 +850,30 @@ object MirrorEngine {
     /** On the io thread: one direct link for all the files. */
     private fun sendDirect(uris: List<Uri>, texts: List<String>, target: SendTarget) {
         val credential = settings.peerCredentials.firstOrNull { it.id == target.id }
-        val address = peerFinder.peers.value[target.id]
+        // Looked up again: the device's port may have changed since it was found.
+        val address = peerFinder.resolveNow(target.id)
         if (credential == null || address == null) { _state.update { it.copy(transfer = "${target.title} is not on this Wi-Fi now.") }; return }
         _state.update { it.copy(transfer = "Connecting to ${credential.name}") }
+        Log.i(TAG, "direct link to ${credential.name} at $address")
         val acks = ConcurrentHashMap<Long, java.util.concurrent.LinkedBlockingQueue<FileAck>>()
+        val onFrame: (PeerSession, Frame) -> Unit = { _, frame ->
+            if (frame.type == MessageType.FILE_ACK) runCatching { frame.decode<FileAck>() }.getOrNull()?.let { a -> acks[a.transferId]?.put(a) }
+        }
         val session = try {
-            PeerSession.connect(address, credential, settings.deviceId, ScreenGeometry.deviceName(app), { _, frame ->
-                if (frame.type == MessageType.FILE_ACK) runCatching { frame.decode<FileAck>() }.getOrNull()?.let { a -> acks[a.transferId]?.put(a) }
-            }, { })
+            try {
+                PeerSession.connect(address, credential, settings.deviceId, ScreenGeometry.deviceName(app), onFrame) { }
+            } catch (e: java.net.ConnectException) {
+                // Android's mDNS cache can keep an old port for a while; devices listen on the usual one when it is free.
+                if (address.port == MirrorProtocol.PEER_PORT) throw e
+                PeerSession.connect(InetSocketAddress(address.address, MirrorProtocol.PEER_PORT), credential, settings.deviceId,
+                    ScreenGeometry.deviceName(app), onFrame) { }
+            }
         } catch (e: Exception) {
+            Log.w(TAG, "direct link to ${credential.name} failed: ${e.message}")
             _state.update { it.copy(transfer = "Could not reach ${credential.name}: ${e.message}") }
             return
         }
+        Log.i(TAG, "direct link to ${credential.name} is up")
         try {
             for (uri in uris) {
                 val id = nextTransferId++
