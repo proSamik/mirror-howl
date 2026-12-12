@@ -306,7 +306,7 @@ struct MCPHTTPHarnessTests {
         let (s2, _) = try await call(["jsonrpc": "2.0", "method": "notifications/initialized"])
         #expect(s2 == 202)
         let (_, list) = try await call(["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
-        #expect(list["result"]?["tools"]?.arrayValue?.count == 29)
+        #expect(list["result"]?["tools"]?.arrayValue?.count == 31)
         let (_, shot) = try await call(["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "screenshot", "arguments": [:]]])
         #expect(shot["result"]?["isError"] == true)
         #expect(shot["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue?.contains("No device is connected") == true)
