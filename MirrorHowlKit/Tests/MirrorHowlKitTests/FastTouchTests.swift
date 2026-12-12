@@ -67,14 +67,15 @@ struct FastTouchTests {
 @Suite("Strip layout")
 struct StripLayoutTests {
     @Test func overflowByWidth() {
-        // An iPhone window at real size (about 400 pt) fits everything with 6 pt spacing.
-        #expect(StripLayout.visible(windowWidth: 400).overflow.isEmpty)
+        // An iPhone window at real size (about 400 pt) fits everything but Rotate with 6 pt spacing; 440 fits all.
+        #expect(StripLayout.visible(windowWidth: 400).overflow == [.rotate])
+        #expect(StripLayout.visible(windowWidth: 440).overflow.isEmpty)
         #expect(StripLayout.visible(windowWidth: 600).shown == StripLayout.displayOrder)
         #expect(StripLayout.visible(windowWidth: 1400).overflow.isEmpty)
         // Zoomed out iPhone (about 300 pt): Home, App Switcher, Spotlight and the Screen/Camera switch stay.
         let narrow = StripLayout.visible(windowWidth: 300)
         #expect(narrow.shown == [.home, .appSwitcher, .spotlight, .screenCamera])
-        #expect(narrow.overflow == [.screenshot, .record, .rotate])
+        #expect(narrow.overflow == [.screenshot, .record, .sound, .rotate])
         // Very narrow: only the top priorities, and "…" holds the rest.
         let tiny = StripLayout.visible(windowWidth: 200)
         #expect(tiny.shown == [.home, .appSwitcher])
