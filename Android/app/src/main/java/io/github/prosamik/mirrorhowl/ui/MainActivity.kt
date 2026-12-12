@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             else -> emptyList()
         }
-        if (uris.isNotEmpty()) MirrorEngine.sendFiles(uris)
+        if (uris.isNotEmpty()) MirrorEngine.share(uris)
     }
 
     private val actions = object : AppActions {
