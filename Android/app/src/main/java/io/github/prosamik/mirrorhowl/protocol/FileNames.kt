@@ -28,4 +28,10 @@ object FileNames {
         while (exists("$base $n$ext")) n++
         return "$base $n$ext"
     }
+
+    /** "Photo 2026-12-12 10.25.33.png": for items whose own name is only a number (the photo picker's). Local time. */
+    fun dated(kind: String, millis: Long, ext: String?, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): String {
+        val f = java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US).apply { timeZone = zone }
+        return "$kind ${f.format(java.util.Date(millis))}" + (ext?.takeIf { it.isNotEmpty() }?.let { ".$it" } ?: "")
+    }
 }
