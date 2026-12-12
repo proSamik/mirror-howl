@@ -178,6 +178,8 @@ final class PadModel {
     var directPeers: [String: NWEndpoint] = [:]
     /// The device picked in "Send to" ("mac" for the Mac).
     var sendTargetId = SendTargets.macId
+    /// Links and texts received, newest first (Files lists them with Open or Copy).
+    var receivedItems = ReceivedShareItems.decode(UserDefaults.standard.data(forKey: "receivedShareItems")).items
     /// The app is in front and active (iOS takes files directly only then).
     @ObservationIgnored var isActive = true
     @ObservationIgnored let peerBrowser = PeerBrowser()
@@ -229,6 +231,7 @@ final class PadModel {
         updateAdvert()
         updateDirectSharing()
         if isPaired { connect() }
+        runLaunchSendTest()
     }
 
     /// The extension reads these from the App Group.
@@ -459,7 +462,7 @@ final class PadModel {
         if failingSince == nil { failingSince = Date() }
         scheduleNotice()
         let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .app,
-                                                         features: [MirrorProtocol.featurePeers])))
+                                                         features: [MirrorProtocol.featurePeers, MirrorProtocol.featureItems])))
         adopt(client)
         client.connect(to: settings.macEndpoints())
     }
@@ -474,6 +477,14 @@ final class PadModel {
             switch frame.channel {
             case .file:
                 if uploader.handle(frame) { return }
+                if frame.type == .shareItem {
+                    guard let item = try? frame.decodeJSON(ShareItem.self) else { return }
+                    Task { @MainActor in
+                        let error = self.itemReceived(item, fallbackFrom: self.macName ?? "Mac")
+                        client?.send(.json(.fileAck, FileAck(transferId: item.itemId, ok: error == nil, error: error), channel: .file))
+                    }
+                    return
+                }
                 guard let event = inbox.receiver.handle(frame) else { return }
                 switch event {
                 case .finished(_, _, let ack): client?.send(.json(.fileAck, ack, channel: .file))
@@ -674,7 +685,7 @@ final class PadModel {
 
     // MARK: Files
 
-    private func loadReceived() {
+    func loadReceived() {
         let folder = Self.receivedFolder
         let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
                                                                  options: [.skipsHiddenFiles])) ?? []
