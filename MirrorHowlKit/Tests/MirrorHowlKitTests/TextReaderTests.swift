@@ -86,9 +86,20 @@ struct TextReaderTests {
         #expect(fake.calls == ["neuralEngine"])
     }
 
+    /// The helper cannot answer (it is still compiling Vision's model): the fast reader answers instead.
+    @Test func whenTheHelperFailsTheFastReaderAnswers() async throws {
+        let fake = FakeReaders(), clock = FakeClock()
+        fake.helperFails = true
+        let r = reader(fake, clock)
+        #expect(try await r.read(Data()) == [FakeReaders.line])
+        #expect(fake.calls == ["neuralEngine", "cpu", "helper", "fast"])
+        #expect(r.lastPath == "fast")
+    }
+
     @Test func whenEverythingFailsTheErrorNamesTheReadersError() async {
         let fake = FakeReaders(), clock = FakeClock()
         fake.helperFails = true
+        fake.localFails = [.neuralEngine, .cpu, .fast]
         let r = reader(fake, clock)
         await #expect(throws: HubError("Text recognition failed: CRImageReaderError")) { try await r.read(Data()) }
     }
@@ -151,6 +162,61 @@ struct TextReaderTests {
         #expect(Date().timeIntervalSince(start) < 10)
     }
 
+    /// The bug: a fresh helper must first compile Vision's model (20 s to minutes) and was killed at 20 s every time,
+    /// so it never got there and reads failed until the app restarted. Now a slow helper keeps running in the
+    /// background (only one), its answer is not waited for, and the next helper starts once it is done.
+    @Test func aSlowHelperWarmsUpInTheBackgroundAndTheNextOneIsUsed() throws {
+        let exe = try script("""
+        cat > /dev/null
+        if [ ! -f "$(dirname "$0")/warm" ]; then sleep 2; touch "$(dirname "$0")/warm"; fi
+        printf '[{"text":"Warm","confidence":1,"x":0,"y":0,"width":0.1,"height":0.1}]'
+        """)
+        defer { try? FileManager.default.removeItem(at: exe.deletingLastPathComponent()) }
+        let helper = TextHelper(answerTimeout: 0.5, warmUpLimit: 10)
+        #expect(throws: HubError.self) { try helper.read(exe, image: Data([1])) }
+        #expect(helper.isWarming)
+        // While it warms up, no second helper starts: the read fails at once.
+        let start = Date()
+        #expect(throws: HubError("the text recognition helper is still preparing its model")) { try helper.read(exe, image: Data([1])) }
+        #expect(Date().timeIntervalSince(start) < 0.3)
+        let deadline = Date().addingTimeInterval(8)
+        while helper.isWarming, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        #expect(!helper.isWarming)
+        #expect(try helper.read(exe, image: Data([1])).map(\.text) == ["Warm"])
+    }
+
+    /// A helper that never answers is stopped at the warm-up limit, and the next read starts a new one.
+    @Test func aStuckHelperIsKilledAndReplaced() throws {
+        let exe = try script("trap '' TERM; sleep 30")
+        defer { try? FileManager.default.removeItem(at: exe.deletingLastPathComponent()) }
+        let helper = TextHelper(answerTimeout: 0.3, warmUpLimit: 1)
+        #expect(throws: HubError.self) { try helper.read(exe, image: Data()) }
+        #expect(helper.isWarming)
+        let deadline = Date().addingTimeInterval(6)
+        while helper.isWarming, Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        #expect(!helper.isWarming) // terminated, then killed (it ignores SIGTERM)
+    }
+
+    /// The debug switch (`DMSimulateBrokenTextReader`) with real Vision and a helper that never answers in time (as
+    /// in the bug): the read still returns the text, from the fast reader, within the helper's answer timeout.
+    @Test func theDebugSwitchRecoversWithRealVision() async throws {
+        let exe = try script("trap '' TERM; cat > /dev/null; sleep 30")
+        defer { try? FileManager.default.removeItem(at: exe.deletingLastPathComponent()) }
+        let helper = TextHelper(answerTimeout: 1, warmUpLimit: 3)
+        let r = TextReader(local: { try TextReader.visionRead($0, engine: $1) }, helper: { try helper.read(exe, image: $0) })
+        r.simulateBrokenReader = true
+        let png = try Self.picture(of: "Start Sharing")
+        let start = Date()
+        let lines = try await r.read(png)
+        #expect(lines.contains { $0.text.contains("Start Sharing") })
+        #expect(r.lastPath == "fast")
+        #expect(Date().timeIntervalSince(start) < 8)
+        // A second read while the helper warms up does not wait for it.
+        let again = Date()
+        #expect(try await r.read(png).contains { $0.text.contains("Start Sharing") })
+        #expect(Date().timeIntervalSince(again) < 3)
+    }
+
     // MARK: Vision itself
 
     @Test func visionReadsTextFromAPicture() throws {
@@ -159,6 +225,8 @@ struct TextReaderTests {
         #expect(lines.contains { $0.text.contains("Start Sharing") })
         let cpu = try TextReader.visionRead(png, engine: .cpu)
         #expect(cpu.contains { $0.text.contains("Start Sharing") })
+        let fast = try TextReader.visionRead(png, engine: .fast)
+        #expect(fast.contains { $0.text.contains("Start Sharing") })
     }
 
     static func picture(of text: String) throws -> Data {
