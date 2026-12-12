@@ -21,6 +21,51 @@ final class FrameTap: @unchecked Sendable {
     }
 }
 
+/// Camera latency, from the time the device app got the frame (its clock, through the ping/pong clock sync) to three
+/// points on the Mac: the whole frame arrived, decoded, and queued for Mirror Howl Camera. Every 5 s one line in
+/// Console (MirrorHowl, camera) with p50 and p95 over the last 30 s, the frame rate and size. Numbers only.
+final class CameraLatencyProbe: @unchecked Sendable {
+    enum Stage: Int { case arrived, decoded, queued }
+
+    private let lock = NSLock()
+    private weak var peer: PeerConnection?
+    private var samples: [[(at: UInt64, ms: Double)]] = [[], [], []]
+    private var decodedInWindow = 0
+    private var size = CGSize.zero
+    private var lastLog = MonoClock.nowMicros()
+    var deviceName = ""
+
+    /// The connection the camera comes over (the app's), for its clock sync; nil when it goes away.
+    func use(_ peer: PeerConnection?) { lock.withLock { self.peer = peer; samples = [[], [], []]; decodedInWindow = 0 } }
+
+    func note(_ stage: Stage, capturedMicros: UInt64, size: CGSize? = nil) {
+        let now = MonoClock.nowMicros()
+        guard capturedMicros > 0, let peer = lock.withLock({ peer }),
+              let ms = peer.clockSync.latencyMilliseconds(deviceCapture: capturedMicros, macShown: now), ms > -50, ms < 5000 else { return }
+        let line: String? = lock.withLock {
+            let now = MonoClock.nowMicros() // under the lock: never earlier than a time stored before
+            samples[stage.rawValue].append((now, ms))
+            samples[stage.rawValue].removeAll { $0.at + 30_000_000 < now }
+            guard stage == .decoded else { return nil }
+            decodedInWindow += 1
+            if let size { self.size = size }
+            let seconds = Double(now - lastLog) / 1_000_000
+            guard seconds >= 5 else { return nil }
+            defer { lastLog = now; decodedInWindow = 0 }
+            func p(_ s: Stage, _ q: Double) -> Double {
+                var stats = RollingStats(capacity: samples[s.rawValue].count)
+                samples[s.rawValue].forEach { stats.add($0.ms) }
+                return stats.percentile(q) ?? -1
+            }
+            return String(format: "%@: camera latency p50/p95 over 30 s: arrived %.0f/%.0f ms, decoded %.0f/%.0f ms, to Mac camera %.0f/%.0f ms (%d frames); now %.1f fps, %dx%d, %@, %@",
+                          deviceName, p(.arrived, 50), p(.arrived, 95), p(.decoded, 50), p(.decoded, 95), p(.queued, 50), p(.queued, 95),
+                          samples[Stage.decoded.rawValue].count, Double(decodedInWindow) / seconds, Int(self.size.width), Int(self.size.height),
+                          peer.transport(.camera), peer.pathDescription)
+        }
+        if let line { cameraLog.info("\(line, privacy: .public)") }
+    }
+}
+
 // MARK: Install
 
 /// Installs and removes the camera extension (<bundle id>.systemextension inside this app) and reports its state.
@@ -195,17 +240,19 @@ final class CameraSinkWriter: @unchecked Sendable {
 
     /// Converts a decoded frame to BGRA at 1920 x 1080 when the camera sends at least that, else 1280 x 720
     /// (letterboxed, never mirrored), and queues it. The extension fits it to the format the app chose.
-    func write(_ frame: DecodedFrame) {
+    /// True when the frame was queued.
+    @discardableResult
+    func write(_ frame: DecodedFrame) -> Bool {
         let input = CGSize(width: CVPixelBufferGetWidth(frame.pixelBuffer), height: CVPixelBufferGetHeight(frame.pixelBuffer))
         let size = VirtualCamera.outputSize(input: input, allow1080: true)
         guard let (q, transfer, pool) = lock.withLock({ () -> (CMSimpleQueue, VTPixelTransferSession, CVPixelBufferPool)? in
             guard running, let queue, let transfer, let pool = pool(for: size) else { return nil }
             return (queue, transfer, pool)
-        }) else { return }
-        guard CMSimpleQueueGetCount(q) < CMSimpleQueueGetCapacity(q) else { return } // the extension is behind: drop
+        }) else { return false }
+        guard CMSimpleQueueGetCount(q) < CMSimpleQueueGetCapacity(q) else { return false } // the extension is behind: drop
         var out: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
-        guard let out, VTPixelTransferSessionTransferImage(transfer, from: frame.pixelBuffer, to: out) == noErr else { return }
+        guard let out, VTPixelTransferSessionTransferImage(transfer, from: frame.pixelBuffer, to: out) == noErr else { return false }
         let key = Int(size.width)
         let format: CMVideoFormatDescription? = lock.withLock {
             if let f = formats[key] { return f }
@@ -214,15 +261,15 @@ final class CameraSinkWriter: @unchecked Sendable {
             formats[key] = f
             return f
         }
-        guard let format else { return }
+        guard let format else { return false }
         var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: VirtualCamera.frameRate),
                                         presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateForImageBuffer(allocator: nil, imageBuffer: out, dataReady: true, makeDataReadyCallback: nil, refcon: nil,
                                                  formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
-              let sample else { return }
+              let sample else { return false }
         // The queue takes ownership; the extension releases it after reading.
-        CMSimpleQueueEnqueue(q, element: Unmanaged.passRetained(sample).toOpaque())
+        return CMSimpleQueueEnqueue(q, element: Unmanaged.passRetained(sample).toOpaque()) == noErr
     }
 
     // MARK: CoreMediaIO helpers
@@ -351,7 +398,10 @@ final class MacCamera {
         feedingDeviceName = device.name
         cameraLog.info("webcam picture from \(device.name, privacy: .public)")
         let writer = self.writer
-        device.cameraTap.handler = { frame in writer.write(frame) }
+        let probe = device.cameraLatency
+        device.cameraTap.handler = { frame in
+            if writer.write(frame) { probe.note(.queued, capturedMicros: frame.capturedMicros) }
+        }
     }
 
     private func stopFeeding() {
