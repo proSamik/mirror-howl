@@ -460,6 +460,9 @@ For MCP clients that only speak stdio, use the zero-dependency proxy (Node 18 or
 claude mcp add mirror-howl -e MIRROR_HOWL_TOKEN=<token> -- node /path/to/mirror-howl/mcp/mirror-howl-mcp.mjs
 ```
 
+Agents can also record: `start_recording` (optional `mode`: `clean` or `demo`, and `sound`) and `stop_recording`, which
+returns the file path and duration. Every tool is in [docs/mcp-tools.md](docs/mcp-tools.md).
+
 ## Camera
 
 Open Camera Settings from the "…" menu, the gear on the camera picture, or Device, Camera Settings. Click the picture
