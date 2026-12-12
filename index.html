@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mirror Howl: mirror and control your iPhone, iPad or Android phone from your Mac</title>
-<meta name="description" content="Mirror Howl mirrors your iPhone, iPad or Android phone to your Mac. iPhone and iPad use a direct peer-to-peer Wi-Fi link. Control it with the mouse and keyboard, use its camera as a Mac webcam, and let AI agents use it through a built-in MCP server. Open source, AGPL-3.0.">
+<meta name="description" content="Mirror Howl shares your iPhone, iPad or Android screen to your Mac, like iPhone Mirroring. Control it with the mouse and keyboard or through AI agents (built-in MCP server), keep the camera working and use it as a Mac webcam. No Android Developer Mode. Open source, AGPL-3.0.">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#ffffff">
 <link rel="icon" type="image/png" href="assets/icon.png">
 <link rel="apple-touch-icon" href="assets/icon.png">
 <meta property="og:title" content="Mirror Howl">
-<meta property="og:description" content="Mirror and control your iPhone, iPad or Android phone from your Mac. Use its camera as a webcam and let AI agents use it. Open source.">
+<meta property="og:description" content="Share and control your iPhone, iPad or Android screen from your Mac, by hand or through AI agents. Like iPhone Mirroring, with the camera still working and usable as a webcam. Open source.">
 <meta property="og:image" content="https://prosamik.github.io/mirror-howl/assets/icon.png">
 <meta property="og:url" content="https://prosamik.github.io/mirror-howl/">
 <link rel="stylesheet" href="style.css?v=4">
@@ -40,7 +40,7 @@
     <div class="wrap">
       <img class="icon" src="assets/icon.png" alt="Mirror Howl app icon: a silver wolf howling on a dark background" width="128" height="128">
       <h1 id="title">Mirror Howl</h1>
-      <p class="pitch">Mirror your iPhone, iPad or Android phone on your Mac. Control it with the mouse and keyboard, use its camera as a webcam, and let AI agents use it too.</p>
+      <p class="pitch">Share and control your iPhone, iPad or Android screen from your Mac, by hand with the mouse and keyboard or through AI agents. It works like iPhone Mirroring, also for iPad and Android, and the camera keeps working: control it from the Mac or use it as your webcam. No Developer Mode needed on Android.</p>
       <div class="buttons">
         <a class="btn primary" href="https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/Mirror-Howl-0.4.0.dmg">Download for Mac</a>
         <a class="btn" href="#install">iPhone and iPad</a>
@@ -86,7 +86,7 @@
         </li>
         <li class="card">
           <h3>Camera with full control</h3>
-          <p>Front, wide, ultra wide and telephoto. Zoom, Cinematic blur, Center Stage, manual ISO, shutter, focus and white balance.</p>
+          <p>The camera keeps working while you mirror. Front, wide, ultra wide and telephoto. Zoom, Cinematic blur, Center Stage, manual ISO, shutter, focus and white balance.</p>
         </li>
         <li class="card">
           <h3>Mac webcam</h3>
@@ -102,13 +102,29 @@
         </li>
         <li class="card">
           <h3>Android</h3>
-          <p>Android 10 or later: mirroring, control through the app's accessibility service, camera and files. Same Mac app, same protocol.</p>
+          <p>Android 10 or later: mirroring, control through the app's accessibility service, camera and files. No Developer Mode, USB debugging or adb. Same Mac app, same protocol.</p>
         </li>
         <li class="card">
           <h3>Local only</h3>
           <p>No cloud service, no account and no analytics. Only devices you pair are accepted.</p>
         </li>
       </ul>
+      <h3>Mirror Howl vs iPhone Mirroring</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col"></th><th scope="col">Apple iPhone Mirroring</th><th scope="col">Mirror Howl</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Mirror and control from a Mac window</th><td>iPhone</td><td>iPhone, iPad and Android</td></tr>
+            <tr><th scope="row">Device camera while mirrored</th><td>No</td><td>Yes: controlled from the Mac, and usable as a Mac webcam</td></tr>
+            <tr><th scope="row">AI agents</th><td>No</td><td>Yes, a built-in MCP server</td></tr>
+            <tr><th scope="row">Android Developer Mode needed</th><td>Not supported</td><td>No (accessibility service)</td></tr>
+            <tr><th scope="row">iOS or iPadOS Developer Mode needed</th><td>No</td><td>For fast touch and the agent tools (iOS or iPadOS 27); mirroring alone works without it</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="fineprint">Apple: "Access to the iPhone camera and mic is not available in iPhone Mirroring, including for Face ID or phone calls." (<a href="https://support.apple.com/en-us/120421">support.apple.com</a>)</p>
     </div>
   </section>
 
