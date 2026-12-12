@@ -161,6 +161,12 @@ like on the Mac and never overwritten ("photo 2.png"). `fileAck.savedName` is th
 carry `contentType` as a uniform type identifier for common types (`public.jpeg`, `public.png`, `public.mpeg-4` and so
 on) and leave it out otherwise.
 
+Links and text (`shareItem`, docs/file-sharing.md): the app lists `"items"` in its `hello` features. Chrome's Share
+and other apps' text shares (`ACTION_SEND` with `EXTRA_TEXT`) go through the same Send to list as files. Received
+ones are kept in the app's Received list (newest 100) with Open (only http and https, in the browser) or Copy, and
+post a notification while the app is in the background. Photos and files picked in the app keep their own name
+(`OpenableColumns.DISPLAY_NAME`), or a dated one when that is only a number ("Photo 2026-12-12 10.25.33.jpg").
+
 ## Control messages
 
 All on channel 0 (control) of the **app** connection. Coordinates are **dp** (the `points` of device info) with the
