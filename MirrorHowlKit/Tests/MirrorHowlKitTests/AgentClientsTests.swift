@@ -161,6 +161,27 @@ struct AgentClientsTests {
         #expect(!c.status(.vscode).connected)
     }
 
+    /// A config file Connect made is taken away again by Remove, backups with the token too; a file the person had
+    /// before stays, even when our entry was its only content.
+    @Test func removeLeavesTheFolderAsBeforeConnect() throws {
+        let home = try TempHome()
+        let c = connector(home)
+        try c.connect(.vscode)
+        try c.connect(.vscode) // Update: a backup of our own file, with the token
+        #expect(home.exists(Self.copilotGlobal + ".mirror-howl-backup"))
+        try c.remove(.vscode)
+        #expect(!home.exists(Self.copilotGlobal))
+        #expect(!home.exists(Self.copilotGlobal + ".mirror-howl-backup"))
+        #expect(!c.status(.vscode).connected)
+
+        // The person's own file with only an empty server list: Connect backs it up, Remove writes it back empty.
+        try home.write(Self.copilotGlobal, #"{"mcpServers": {}}"#)
+        try c.connect(.vscode)
+        try c.remove(.vscode)
+        let kept = try ConfigJSON.parse(try #require(home.read(Self.copilotGlobal)))
+        #expect(kept["mcpServers"]?.objectPairs?.isEmpty == true)
+    }
+
     @Test func copilotHomeIsHonoured() throws {
         let home = try TempHome()
         let env = AgentClientEnvironment(home: home.url, variables: ["COPILOT_HOME": home.url.appendingPathComponent("cop").path], findTool: { _ in nil })
