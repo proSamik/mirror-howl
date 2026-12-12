@@ -1,4 +1,8 @@
 import AVFAudio
+import AudioToolbox
+#if os(macOS)
+import CoreAudio
+#endif
 import Foundation
 import os
 
@@ -45,7 +49,8 @@ public struct JitterBuffer: Sendable {
     public var capacityFrames: Int { ring.count / channels }
 
     public init(sampleRate: Int = 48_000, channels: Int = 2, targetMilliseconds: Int = 50, minMilliseconds: Int = 40,
-                maxMilliseconds: Int = 160, slackMilliseconds: Int = 40, capacityMilliseconds: Int = 1000) {
+                maxMilliseconds: Int = 160, slackMilliseconds: Int = 40, capacityMilliseconds: Int = 1000,
+                headroomMilliseconds: Int = 120, lateGraceMilliseconds: Int = 1000, floorBlockMilliseconds: Int = 5000) {
         self.sampleRate = sampleRate
         self.channels = channels
         let f = { (ms: Int) in ms * sampleRate / 1000 }
@@ -53,6 +58,9 @@ public struct JitterBuffer: Sendable {
         minTargetFrames = f(minMilliseconds)
         maxTargetFrames = f(maxMilliseconds)
         slackFrames = f(slackMilliseconds)
+        latencyHeadroomFrames = f(headroomMilliseconds)
+        lateGraceFrames = f(lateGraceMilliseconds)
+        floorBlockFrames = f(floorBlockMilliseconds)
         ring = [Float](repeating: 0, count: max(f(capacityMilliseconds), f(maxMilliseconds) * 2) * channels)
     }
 
@@ -61,10 +69,51 @@ public struct JitterBuffer: Sendable {
 
     private func duration(_ frames: Int) -> UInt64 { UInt64(frames) * 1_000_000 / UInt64(sampleRate) }
 
+    /// Most delay allowed on top of the sender's own (the lowest recent age): the target plus `latencyHeadroomFrames`.
+    public var maxLatencyFrames: Int { targetFrames + latencyHeadroomFrames }
+    public var latencyHeadroomFrames: Int
+    /// Runs dropped because they arrived too late to play in time.
+    public private(set) var lateFrames = 0
+    /// The lowest age of recent runs, frames: what capture, the device and the network take at best. Sound older than
+    /// this plus the headroom waited somewhere (a stall, a queue) and is dropped.
+    public var ageFloorFrames: Int? { floorBlocks.isEmpty ? nil : floorBlocks.min() }
+    /// Lowest age per block of `floorBlockFrames` of sound, the last two blocks: the floor follows a lasting rise
+    /// within two blocks and a fall at once.
+    private var floorBlocks: [Int] = []
+    private var floorBlockFill = 0
+    private let floorBlockFrames: Int
+    /// Frames of late runs in a row; after `lateGraceFrames` the higher age is taken as the new floor (the device's
+    /// own delay rose, e.g. after another app took the audio), so sound plays instead of staying silent.
+    private var lateStreakFrames = 0
+    public var lateGraceFrames: Int
+
     /// Adds a run of interleaved samples whose first sample was captured at `micros` (the device's clock).
-    public mutating func push(_ samples: UnsafeBufferPointer<Float>, micros: UInt64) {
+    ///
+    /// `ageMicros`, when the clocks are known: how old the run already is (Mac now minus its capture time on the Mac's
+    /// clock). Its delay when it plays is its age plus what waits before it. Above the floor (`ageFloorFrames`) that
+    /// is kept under `maxLatencyFrames`: the oldest waiting sound is dropped to make room, and a run that is itself
+    /// too old (a burst after a stall, sound that waited in a queue) is dropped. Drop rather than drift.
+    public mutating func push(_ samples: UnsafeBufferPointer<Float>, micros: UInt64, ageMicros: Int64? = nil) {
         var frames = samples.count / channels
         guard frames > 0 else { return }
+        if let ageMicros {
+            let age = Int(max(0, ageMicros) * Int64(sampleRate) / 1_000_000)
+            var excess = age - (ageFloorFrames ?? age)
+            if excess > latencyHeadroomFrames {
+                if lateStreakFrames < lateGraceFrames {
+                    lateStreakFrames += frames
+                    lateFrames += frames
+                    return
+                }
+                floorBlocks = [age] // a lasting rise: the new normal
+                floorBlockFill = 0
+                excess = 0
+            }
+            lateStreakFrames = 0
+            noteFloor(age, frames: frames)
+            let room = maxLatencyFrames - max(0, excess)
+            if count > room { drop(count - room) }
+        }
         var src = 0
         if frames > capacityFrames { // longer than the whole ring: keep the newest part
             src = (frames - capacityFrames) * channels
@@ -72,7 +121,10 @@ public struct JitterBuffer: Sendable {
         }
         let free = capacityFrames - count
         if frames > free { drop(frames - free) }
-        if count == 0 { headMicros = micros + duration(src / channels) }
+        // The newest run sets the time: what waits is taken to be just before it (sound the device or the network
+        // left out is not counted as delay that is not there).
+        let first = micros + duration(src / channels)
+        headMicros = first >= duration(count) ? first - duration(count) : 0
         let cap = capacityFrames
         var write = (readFrame + count) % cap
         for f in 0..<frames {
@@ -84,8 +136,8 @@ public struct JitterBuffer: Sendable {
         count += frames
     }
 
-    public mutating func push(_ samples: [Float], micros: UInt64) {
-        samples.withUnsafeBufferPointer { push($0, micros: micros) }
+    public mutating func push(_ samples: [Float], micros: UInt64, ageMicros: Int64? = nil) {
+        samples.withUnsafeBufferPointer { push($0, micros: micros, ageMicros: ageMicros) }
     }
 
     /// Throws away the oldest `frames`.
@@ -97,6 +149,17 @@ public struct JitterBuffer: Sendable {
         droppedFrames += n
         headMicros = count > 0 ? headMicros.map { $0 + duration(n) } : nil
         fadeLeft = Self.fadeFrames
+    }
+
+    private mutating func noteFloor(_ age: Int, frames: Int) {
+        if floorBlocks.isEmpty { floorBlocks = [age] }
+        floorBlocks[floorBlocks.count - 1] = min(floorBlocks[floorBlocks.count - 1], age)
+        floorBlockFill += frames
+        if floorBlockFill >= floorBlockFrames {
+            floorBlockFill = 0
+            floorBlocks.append(age)
+            if floorBlocks.count > 2 { floorBlocks.removeFirst() }
+        }
     }
 
     /// A run arrived `gapFrames` after the one before (as frames of time): the target covers the recent worst wait.
@@ -120,6 +183,9 @@ public struct JitterBuffer: Sendable {
         headMicros = nil
         playing = false
         calmFrames = 0
+        floorBlocks = []
+        floorBlockFill = 0
+        lateStreakFrames = 0
     }
 
     /// What `pull` did, for the latency measurement.
@@ -211,6 +277,14 @@ public final class LiveAudioPlayer: @unchecked Sendable {
         public var engineRunning = false
         /// Sound onsets (a click after quiet): device time and Mac speaker time, µs; newest last. For latency tests.
         public var onsets: [Onset] = []
+        /// Sound stops (quiet after sound, e.g. a pause): Mac speaker time of the first quiet sample, µs; newest last.
+        public var stops: [UInt64] = []
+        /// How old the runs were when they arrived (Mac arrival minus the device's capture time, through the clock
+        /// sync), lowest and highest in the last second, ms. Nil before the clock is known.
+        public var arrivalAgeMin: Double?
+        public var arrivalAgeMax: Double?
+        /// The lowest recent age (the device's and network's own delay, which the Mac cannot shorten), ms.
+        public var ageFloorMilliseconds: Double?
         public init() {}
     }
 
@@ -223,6 +297,9 @@ public final class LiveAudioPlayer: @unchecked Sendable {
         var buffer: JitterBuffer
         var stats = Stats()
         var quietFrames = 0
+        var loudFrames = 0
+        /// device − Mac clock, µs (DeviceSound sets it from the clock sync).
+        var clockOffset: Int64?
         var peakSince: UInt64 = 0
         var inputPeakSince: UInt64 = 0
     }
@@ -275,10 +352,14 @@ public final class LiveAudioPlayer: @unchecked Sendable {
             out.bufferedMilliseconds = s.buffer.bufferedMilliseconds
             out.targetMilliseconds = s.buffer.targetMilliseconds
             out.underruns = s.buffer.underruns
-            out.droppedMilliseconds = Double(s.buffer.droppedFrames) * 1000 / Double(Self.sampleRate)
+            out.droppedMilliseconds = Double(s.buffer.droppedFrames + s.buffer.lateFrames) * 1000 / Double(Self.sampleRate)
+            out.ageFloorMilliseconds = s.buffer.ageFloorFrames.map { Double($0) * 1000 / Double(Self.sampleRate) }
             return out
         }
     }
+
+    /// The device's clock against the Mac's (device − Mac, µs), from the clock sync, for the arrival ages.
+    public func setClockOffset(_ offset: Int64?) { shared.withLock { $0.clockOffset = offset } }
 
     /// Clears what waits (the screen sharing ended or reconnected); keeps the engine for a moment.
     public func flush() {
@@ -294,13 +375,20 @@ public final class LiveAudioPlayer: @unchecked Sendable {
             guard !samples.isEmpty else { return }
             let loudest = samples.reduce(Float(0)) { max($0, abs($1)) }
             let first = self.shared.withLock { s in
-                s.buffer.push(samples, micros: frame.ptsMicroseconds)
+                let ageMicros = s.clockOffset.map { Int64(arrived) - (Int64(frame.ptsMicroseconds) - $0) }
+                s.buffer.push(samples, micros: frame.ptsMicroseconds, ageMicros: ageMicros)
                 let gap = s.stats.lastArrivalMicros > 0 ? Double(arrived &- s.stats.lastArrivalMicros) / 1000 : 0
+                let age = s.clockOffset.map { Double(Int64(arrived) - (Int64(frame.ptsMicroseconds) - $0)) / 1000 }
                 if gap > 0, gap < 1000 { s.buffer.noteArrival(gapFrames: Int(gap * Double(Self.sampleRate) / 1000)) }
                 if arrived &- s.inputPeakSince > 1_000_000 {
                     s.stats.inputPeak = loudest; s.stats.arrivalGapMilliseconds = gap; s.inputPeakSince = arrived
+                    s.stats.arrivalAgeMin = age; s.stats.arrivalAgeMax = age
                 } else {
                     s.stats.inputPeak = max(s.stats.inputPeak, loudest); s.stats.arrivalGapMilliseconds = max(s.stats.arrivalGapMilliseconds, gap)
+                    if let age {
+                        s.stats.arrivalAgeMin = min(s.stats.arrivalAgeMin ?? age, age)
+                        s.stats.arrivalAgeMax = max(s.stats.arrivalAgeMax ?? age, age)
+                    }
                 }
                 s.stats.framesReceived += 1
                 s.stats.lastArrivalMicros = arrived
@@ -336,7 +424,9 @@ public final class LiveAudioPlayer: @unchecked Sendable {
             return
         }
         let output = engine.outputNode
-        let latency = output.presentationLatency
+        // What the output adds after the engine (device and stream latency, safety offset, its buffer), read from
+        // Core Audio; AVAudioEngine's own figure leaves most of it out. Reading changes nothing.
+        let latency = max(output.presentationLatency, Self.deviceOutputLatency(output) ?? 0)
         outputLatencyMicros = UInt64(max(0, latency) * 1_000_000)
         let outRate = output.outputFormat(forBus: 0).sampleRate
         self.engine = engine
@@ -357,6 +447,45 @@ public final class LiveAudioPlayer: @unchecked Sendable {
         }
         startIdleTimer()
         log.info("sound: playing on the Mac's output (\(Int(outRate)) Hz, output latency \(Int(latency * 1000)) ms)")
+    }
+
+    /// Seconds from the output unit's input to the speaker on its Core Audio device, nil when it cannot be read.
+    private static func deviceOutputLatency(_ output: AVAudioOutputNode) -> Double? {
+        #if os(macOS)
+        guard let unit = output.audioUnit else { return nil }
+        var device = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, &size) == noErr,
+              device != 0 else { return nil }
+        func value(_ selector: AudioObjectPropertySelector, scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeOutput,
+                   object: AudioObjectID? = nil) -> UInt32 {
+            var address = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+            var v: UInt32 = 0
+            var s = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(object ?? device, &address, 0, nil, &s, &v) == noErr ? v : 0
+        }
+        var rate = Float64(0)
+        var rateSize = UInt32(MemoryLayout<Float64>.size)
+        var rateAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal,
+                                                     mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(device, &rateAddress, 0, nil, &rateSize, &rate) == noErr, rate > 0 else { return nil }
+        var frames = value(kAudioDevicePropertyLatency) + value(kAudioDevicePropertySafetyOffset)
+            + value(kAudioDevicePropertyBufferFrameSize, scope: kAudioObjectPropertyScopeGlobal)
+        // The first output stream's own latency.
+        var streamsAddress = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeOutput,
+                                                        mElement: kAudioObjectPropertyElementMain)
+        var streamsSize = UInt32(0)
+        if AudioObjectGetPropertyDataSize(device, &streamsAddress, 0, nil, &streamsSize) == noErr, streamsSize >= UInt32(MemoryLayout<AudioStreamID>.size) {
+            var stream = AudioStreamID(0)
+            var one = UInt32(MemoryLayout<AudioStreamID>.size)
+            if AudioObjectGetPropertyData(device, &streamsAddress, 0, nil, &one, &stream) == noErr, stream != 0 {
+                frames += value(kAudioStreamPropertyLatency, scope: kAudioObjectPropertyScopeGlobal, object: stream)
+            }
+        }
+        return Double(frames) / rate
+        #else
+        return nil
+        #endif
     }
 
     private func stopEngine() {
@@ -388,9 +517,10 @@ public final class LiveAudioPlayer: @unchecked Sendable {
     // MARK: Render (the audio thread)
 
     private func render(_ frames: Int, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>?, isSilence: UnsafeMutablePointer<ObjCBool>) {
-        // The audio thread renders about one buffer ahead of the speaker; the output adds its own latency.
+        // The audio thread renders about one device buffer ahead of the speaker; `outputLatencyMicros` counts that
+        // buffer and the device's own latency.
         let now = MonoClock.nowMicros()
-        let leaves = now + outputLatencyMicros + UInt64(frames) * 1_000_000 / UInt64(Self.sampleRate)
+        let leaves = now + outputLatencyMicros
         shared.withLockUnchecked { s in // unchecked: the audio thread's pointers, used only inside
             let pulled = s.buffer.pull(frames: frames, left: left, right: right)
             if pulled.frames == 0 { isSilence.pointee = true }
@@ -401,13 +531,27 @@ public final class LiveAudioPlayer: @unchecked Sendable {
             // Peak over the last second, and click onsets after 150 ms of quiet (latency tests).
             var peak: Float = 0
             var onsetAt = -1
-            for i in 0..<pulled.frames {
-                let v = abs(left[i])
+            var stopAt = Int.min
+            let quietRun = Self.sampleRate * 15 / 100
+            for i in 0..<frames {
+                let v = i < pulled.frames ? abs(left[i]) : 0
                 if v > peak { peak = v }
-                if onsetAt < 0, v > 0.2, s.quietFrames >= Self.sampleRate * 15 / 100 { onsetAt = i }
-                s.quietFrames = v < 0.02 ? s.quietFrames + 1 : 0
+                if onsetAt < 0, v > 0.02, s.quietFrames >= quietRun { onsetAt = i }
+                if v < 0.004 {
+                    s.quietFrames += 1
+                    // 20 ms of quiet after 150 ms of sound: the sound stopped where the quiet began.
+                    if s.quietFrames == Self.sampleRate / 50, s.loudFrames >= quietRun { stopAt = i - Self.sampleRate / 50 }
+                    if s.quietFrames >= Self.sampleRate / 50 { s.loudFrames = 0 }
+                } else {
+                    s.quietFrames = 0
+                    s.loudFrames += 1
+                }
             }
-            if pulled.frames < frames { s.quietFrames += frames - pulled.frames }
+            if stopAt != Int.min { // may be before this buffer (the quiet began in the last one)
+                let at = Int64(leaves) + Int64(stopAt) * 1_000_000 / Int64(Self.sampleRate)
+                s.stats.stops.append(UInt64(max(0, at)))
+                if s.stats.stops.count > 16 { s.stats.stops.removeFirst() }
+            }
             if onsetAt >= 0, let m = pulled.micros {
                 let offset = UInt64(onsetAt) * 1_000_000 / UInt64(Self.sampleRate)
                 s.stats.onsets.append(Onset(deviceMicros: m + offset, macMicros: leaves + offset))
