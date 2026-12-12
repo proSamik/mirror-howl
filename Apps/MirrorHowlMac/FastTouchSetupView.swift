@@ -125,9 +125,13 @@ struct FastTouchBanner: View {
         .animation(.easeInOut(duration: 0.25), value: visible)
         .task(id: device.isConnected) {
             since = Date()
+            var wasForced = FastTouchSetupStore.testOverride?.isEmpty == false
             while !Task.isCancelled, device.family.isApple {
                 now = Date()
-                if !device.fastTouchReady { await store.refresh(device) }
+                // The test switch isn't observed, so check again once when it changes, too.
+                let forcedNow = FastTouchSetupStore.testOverride?.isEmpty == false
+                if !device.fastTouchReady || forcedNow != wasForced { await store.refresh(device) }
+                wasForced = forcedNow
                 try? await Task.sleep(for: .seconds(device.fastTouchReady ? 10 : 5))
             }
         }
@@ -210,12 +214,16 @@ struct FastTouchSetupPanel: View {
         .padding(16)
         .frame(width: 360)
         .task(id: device.isConnected) {
+            var wasForced = Self.forced
             while !Task.isCancelled {
-                if !device.fastTouchReady || Self.forced {
+                // The test switch isn't observed, so check again once when it changes, too.
+                let forcedNow = Self.forced
+                if !device.fastTouchReady || forcedNow || forcedNow != wasForced {
                     checking = true
                     await store.refresh(device)
                     checking = false
                 }
+                wasForced = forcedNow
                 try? await Task.sleep(for: .seconds(3))
             }
         }
