@@ -357,7 +357,7 @@ struct AgentClientsTests {
             try c.connect(client)
             let result = await c.test(client)
             #expect(result.ok, "\(client.name): \(result.message)")
-            #expect(result.message.contains("31 Mirror Howl tools"))
+            #expect(result.message.contains("32 Mirror Howl tools"))
         }
         var stale = c
         stale.token = "another-token"
