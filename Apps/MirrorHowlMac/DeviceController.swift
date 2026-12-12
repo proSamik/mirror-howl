@@ -890,6 +890,8 @@ final class DeviceController: Identifiable {
         android.controlOn = state.accessibility
         fastTouchReady = state.accessibility
         fastTouchStatus = state.accessibility ? "Control on (accessibility service)" : Self.androidControlOff
+        // Sharing that lost the Mac (it just restarted) reconnects by itself: the automatic start waits for it.
+        deviceSaysSharing = state.screenSharing ? Date() : nil
         networkLog.info("\(self.name, privacy: .public): Android control \(state.accessibility ? "on" : "off", privacy: .public), sharing \(state.screenSharing ? "on" : "off", privacy: .public)")
     }
 
@@ -905,10 +907,24 @@ final class DeviceController: Identifiable {
         hid = nil
         services = nil
         fastTouchStatus = "Looking for \(name)"
+        hidLog.info("\(self.name, privacy: .public): starting fast touch\(force ? " (retry)" : "", privacy: .public)")
         Task { [weak self] in
             guard let self else { return }
             defer { self.fastTouchStarting = false }
-            guard let udid = await DeviceDirectory.udid(model: model, name: self.reportedName) else {
+            // devicectl can come back empty for a moment (right after the Mac app starts, or while CoreDevice is busy):
+            // look again a few times before saying the device can't be seen, or touch would stay off until it reconnects.
+            var found: String?
+            for attempt in 0..<4 {
+                if attempt > 0 {
+                    hidLog.info("\(self.name, privacy: .public): devicectl does not list it yet, looking again (\(attempt))")
+                    try? await Task.sleep(for: .seconds(2 << attempt))
+                    guard self.isConnected, self.hid == nil else { return }
+                }
+                found = await DeviceDirectory.udid(model: model, name: self.reportedName)
+                if found != nil { break }
+            }
+            guard let udid = found else {
+                hidLog.error("\(self.name, privacy: .public): devicectl does not list it; fast touch is off")
                 self.fastTouchStatus = "This Mac can't see \(self.name) as a developer device. Turn on Developer Mode and connect it to this Mac once with a cable."
                 return
             }
