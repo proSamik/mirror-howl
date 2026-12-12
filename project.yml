@@ -84,13 +84,15 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).mirrorhowl
-        NSLocalNetworkUsageDescription: Mirror Howl finds your Mac on the local network and sends it this device's screen.
+        NSLocalNetworkUsageDescription: Mirror Howl finds your Mac on the local network, sends it this device's screen, and shares files with your other paired devices.
         # Only standard encryption (Apple's own networking and CryptoKit): no export compliance documents needed.
         ITSAppUsesNonExemptEncryption: false
-        # The Mac's service, and this device's own advert while it is not paired (pairing by approval).
+        # The Mac's service, this device's own advert while it is not paired (pairing by approval), and paired devices
+        # taking files directly (docs/file-sharing.md).
         NSBonjourServices:
           - _devmirror._tcp
           - _mirrorhowl-dev._tcp
+          - _mirrorhowl-peer._tcp
         NSCameraUsageDescription: Mirror Howl scans the pairing QR code your Mac shows, and sends this camera to your Mac when you turn on Camera.
         # mirrorhowl://pair?... links (the Mac's pairing QR code, scanned with the Camera app) open the app and pair.
         CFBundleURLTypes:
@@ -187,9 +189,10 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         MirrorAppGroup: group.$(BUNDLE_ID_PREFIX).mirrorhowl
-        NSLocalNetworkUsageDescription: Mirror Howl sends what you share to your Mac on the local network.
+        NSLocalNetworkUsageDescription: Mirror Howl sends what you share to your Mac or your other paired devices on the local network.
         NSBonjourServices:
           - _devmirror._tcp
+          - _mirrorhowl-peer._tcp
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
