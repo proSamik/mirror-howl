@@ -126,6 +126,13 @@ struct SharedSettings: @unchecked Sendable {
 
     var isPaired: Bool { token != nil && macServiceName != nil }
 
+    /// Secrets for sending to and taking files from other paired devices directly, as the Mac last gave them (the whole
+    /// list each time: a device missing from it was forgotten on the Mac). In the App Group for the share extension.
+    var peerCredentials: [PeerCredential] {
+        get { PeerCredentials.decode(defaults.data(forKey: "peerCredentials")).peers }
+        nonmutating set { defaults.set(PeerCredentials(peers: newValue).encoded(), forKey: "peerCredentials") }
+    }
+
     /// The broadcast extension is sharing the screen. Written by the extension, read by the app.
     var isBroadcasting: Bool {
         get { defaults.bool(forKey: "broadcasting") }
@@ -133,7 +140,7 @@ struct SharedSettings: @unchecked Sendable {
     }
 
     func forgetMac() {
-        for key in ["token", "macServiceName", "macName", "macHost", "macPort"] { defaults.removeObject(forKey: key) }
+        for key in ["token", "macServiceName", "macName", "macHost", "macPort", "peerCredentials"] { defaults.removeObject(forKey: key) }
     }
 
     /// Where to connect: the Bonjour service if known, else the last address.
