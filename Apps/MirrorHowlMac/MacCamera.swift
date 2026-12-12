@@ -368,8 +368,12 @@ struct WebcamSourcePicker: View {
 
     var body: some View {
         let cam = model.macCamera
-        Picker("Picture from", selection: Bindable(cam).sourceDeviceId) {
-            Text("Automatic").tag(String?.none)
+        // A saved device that is no longer in the list (forgotten, or paired again under a new id) matched no tag,
+        // so the picker showed nothing. The camera already falls back to Automatic then, so show Automatic.
+        let known = cam.sourceDeviceId.flatMap { id in model.devices.contains { $0.id == id } ? id : nil }
+        let selection = Binding<String?>(get: { known }, set: { cam.sourceDeviceId = $0 })
+        Picker("Picture from", selection: selection) {
+            Text(known == nil ? cam.feedingDeviceName.map { "Automatic (\($0))" } ?? "Automatic" : "Automatic").tag(String?.none)
             ForEach(model.devices, id: \.id) { d in
                 Text(d.name).tag(String?.some(d.id))
             }
