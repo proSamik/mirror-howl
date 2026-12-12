@@ -252,13 +252,17 @@ public struct ReceivedFileInfo: Codable, Sendable, Equatable, Identifiable {
     public var path: String
     public var size: Int64
     public var receivedAt: Date
+    /// The sending device's name ("" when not known: files received before origins were recorded).
     public var from: String
+    /// The sending device's id, when known (the Mac's device panels list only their own device's files).
+    public var deviceId: String?
 
-    public init(name: String, path: String, size: Int64, receivedAt: Date, from: String) {
+    public init(name: String, path: String, size: Int64, receivedAt: Date, from: String, deviceId: String? = nil) {
         self.name = name
         self.path = path
         self.size = size
         self.receivedAt = receivedAt
         self.from = from
+        self.deviceId = deviceId
     }
 }
