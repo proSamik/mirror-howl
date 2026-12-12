@@ -29,7 +29,7 @@ class WireTest {
             MessageType.FILE_BEGIN to 0x50, MessageType.FILE_CHUNK to 0x51, MessageType.FILE_END to 0x52, MessageType.FILE_ACK to 0x53,
             MessageType.FILE_CANCEL to 0x54,
             MessageType.PEER_LIST to 0x55, MessageType.PEER_CREDENTIALS to 0x56, MessageType.PEER_HELLO to 0x57,
-            MessageType.PEER_HELLO_REPLY to 0x58, MessageType.PEER_AUTH to 0x59, MessageType.SEALED to 0x5A,
+            MessageType.PEER_HELLO_REPLY to 0x58, MessageType.PEER_AUTH to 0x59, MessageType.SEALED to 0x5A, MessageType.SHARE_ITEM to 0x5B,
             MessageType.TOUCH to 0x60, MessageType.GESTURE to 0x61, MessageType.GLOBAL_ACTION to 0x62, MessageType.INPUT_TEXT to 0x63,
             MessageType.GET_UI_TREE to 0x64, MessageType.CONTROL_RESULT to 0x65, MessageType.UI_TREE to 0x66, MessageType.CONTROL_STATE to 0x67,
         )
