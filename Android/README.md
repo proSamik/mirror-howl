@@ -114,6 +114,10 @@ can turn them off afterwards.
 
 Allow notifications when asked: the app shows one while connected so Android keeps the connection alive.
 
+**After an update.** Installing a newer APK by hand (`adb install -r`, the install script, or opening the APK) can turn
+Mirror Howl's accessibility service off on some phones. Check that "Control from the Mac" says "On" (the Mac's
+Settings, Control shows the phone as **Ready**); if not, repeat step 2.
+
 ## What is where
 
 | Path | What |
