@@ -31,6 +31,8 @@ struct ReceivedListTests {
         #expect(ReceivedClearText.question(files: 2, links: 1, texts: 0) == "Remove 2 files and 1 link from the list?")
         #expect(ReceivedClearText.question(files: 2, links: 1, texts: 4) == "Remove 2 files, 1 link and 4 texts from the list?")
         #expect(ReceivedClearText.question(files: 0, links: 0, texts: 2) == "Remove 2 texts from the list?")
+        #expect(ReceivedClearText.question(files: 0, recordings: 1, links: 0, texts: 0) == "Remove 1 recording from the list?")
+        #expect(ReceivedClearText.question(files: 1, recordings: 2, links: 1, texts: 0) == "Remove 1 file, 2 recordings and 1 link from the list?")
         #expect(ReceivedClearText.message(files: 3) == "The files stay in Finder.")
         #expect(ReceivedClearText.message(files: 1) == "The file stays in Finder.")
         #expect(ReceivedClearText.message(files: 0) == nil)
@@ -52,7 +54,8 @@ struct ReceivedListTests {
 
     @Test func entriesTellFilesAndItemsApart() {
         let id = UUID()
-        let set: Set<ReceivedEntry> = [.file("/r/a.png"), .item(id), .file("/r/a.png")]
-        #expect(set.count == 2)
+        let set: Set<ReceivedEntry> = [.file("/r/a.png"), .item(id), .file("/r/a.png"), .recording("/m/a.mov")]
+        #expect(set.count == 3)
+        #expect(ReceivedEntry.recording("/m/a.mov").path == "/m/a.mov" && ReceivedEntry.item(id).path == nil)
     }
 }
