@@ -76,7 +76,7 @@ enum ActiveRecordings {
 ///
 /// Clean takes the encoded frames the mirror accepts (H264Decoder.onAccepted) and writes them as they are; Demo takes
 /// the decoded pictures (the screen tap), draws them in the device frame with touch marks and encodes on the Mac. The
-/// device's sound is asked for with `audioCommand` (only from apps that list the feature), and the Mac's microphone
+/// device's sound comes from the stream DeviceSound asks for (only from apps that list the feature), and the Mac's microphone
 /// joins Demo recordings when it is on. A reconnect is invisible to the file (the last picture holds over the gap);
 /// sharing gone for a minute, the device removed or the app quitting stop it and finish the file.
 @MainActor
@@ -166,7 +166,8 @@ final class DeviceRecording {
             }
         }
         soundAnswered = false
-        if useSound { device.sendToBroadcast(.json(.audioCommand, AudioCommand(on: true), channel: .screen)) }
+        // The same sound stream the Mac plays live (DeviceSound asks for it, even while muted).
+        device.sound.recordingWantsSound(useSound, session: s)
         ActiveRecordings.add(device.id, s)
         self.mode = mode
         sound = useSound
@@ -188,7 +189,7 @@ final class DeviceRecording {
         defer { isStopping = false }
         device.screenDecoder.onAccepted = nil
         device.screenTap.handler = nil
-        if sound { device.sendToBroadcast(.json(.audioCommand, AudioCommand(on: false), channel: .screen)) }
+        device.sound.recordingWantsSound(false, session: nil) // live sound goes on if it is on
         mic?.stop()
         mic = nil
         watchTask?.cancel()
@@ -302,11 +303,10 @@ final class DeviceRecording {
         }
     }
 
-    /// The broadcast connected again (a reconnect): ask for sound again, the device forgot it.
+    /// The broadcast connected again (a reconnect). DeviceSound asks for sound again (the device forgot it).
     func broadcastAttached() {
         guard isRecording, let device else { return }
         soundAnswered = false
-        if sound { device.sendToBroadcast(.json(.audioCommand, AudioCommand(on: true), channel: .screen)) }
         if mode == .clean { device.requestScreenKeyframe() }
     }
 
