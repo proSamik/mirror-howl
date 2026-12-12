@@ -216,7 +216,9 @@ class PeerListener(context: Context, private val meId: String, private val meNam
 
     fun start() {
         if (server != null) return
-        val s = try { ServerSocket(0) } catch (e: IOException) { Log.w(TAG, "no peer listener: ${e.message}"); return }
+        // The same port each time when it is free (48302, as on iOS), so a cached address stays right; else any.
+        val s = runCatching { ServerSocket(MirrorProtocol.PEER_PORT) }.getOrNull()
+            ?: try { ServerSocket(0) } catch (e: IOException) { Log.w(TAG, "no peer listener: ${e.message}"); return }
         server = s
         Thread({
             while (!s.isClosed) {
@@ -329,6 +331,29 @@ class PeerFinder(context: Context) {
                 done()
             }
         })
+    }
+
+    /** Looks the device up again now (its port may have changed since it was found). Blocking, up to 4 s. */
+    fun resolveNow(id: String): InetSocketAddress? {
+        val name = synchronized(this) { names.entries.firstOrNull { it.value == id }?.key } ?: return _peers.value[id]
+        val info = NsdServiceInfo().apply { serviceName = name; serviceType = MirrorProtocol.PEER_SERVICE_TYPE }
+        val latch = CountDownLatch(1)
+        var found: InetSocketAddress? = null
+        @Suppress("DEPRECATION")
+        runCatching {
+            nsd.resolveService(info, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) { latch.countDown() }
+                override fun onServiceResolved(resolved: NsdServiceInfo) {
+                    @Suppress("DEPRECATION")
+                    val host = if (android.os.Build.VERSION.SDK_INT >= 34) resolved.hostAddresses.firstOrNull { it is Inet4Address } ?: resolved.hostAddresses.firstOrNull() else resolved.host
+                    if (host != null && resolved.attributes["id"]?.decodeToString() == id) found = InetSocketAddress(host, resolved.port)
+                    latch.countDown()
+                }
+            })
+        }
+        latch.await(4, TimeUnit.SECONDS)
+        found?.let { a -> _peers.update { it + (id to a) } }
+        return found ?: _peers.value[id]
     }
 
     @Synchronized
