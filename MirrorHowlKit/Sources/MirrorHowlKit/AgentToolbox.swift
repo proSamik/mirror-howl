@@ -189,7 +189,7 @@ public struct AgentToolbox: MCPToolProvider {
     If no screen picture is available, call start_screen_share: it starts sharing with no touch on the device. If the device is locked, ask the user to unlock it; never try to type a passcode.
     Camera privacy: call camera_frame (and start_camera) only when the user asked you to look at or use the camera. Never look through the camera on your own.
     Use wait after launching apps or when content is loading. Type into a field only after tapping it, and check with a screenshot that it has focus.
-    If a tool says fast touch isn't ready, tell the user to check Settings, Control in the Mac app (Developer Mode on, the device paired with this Mac); screenshots of the live stream still work.
+    If a tool says control needs fast touch, tell the user the exact step it names (pair with a cable once and tap Trust, turn on Developer Mode, update to iOS or iPadOS 27); the Mac app's Set Up Fast Touch checklist shows the same steps. Screenshots and get_ui_tree still work meanwhile.
     With more than one device connected, pass device_id from list_devices. get_device_info says whether it is an iPhone or an iPad.
     """
 
