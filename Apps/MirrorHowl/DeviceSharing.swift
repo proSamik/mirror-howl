@@ -135,15 +135,22 @@ extension PadModel {
     /// For tests on real devices (no effect otherwise): launched with `-sendTestFile <file in Documents>
     /// -sendTestTo <device id, or mac>` (xcrun devicectl device process launch ... -- -sendTestFile ...), the app sends
     /// that file as soon as the target is in Send to (up to 60 s).
-    /// `-cleanTestFiles YES` deletes test files (names starting "mh-test-") from Documents and Received.
+    /// `-cleanTestFiles YES` deletes test files (names starting "mh-test-" or "mh-agent-test-", and partial files) from
+    /// Documents and Received, and test links and texts (containing "mh-test") from the list.
     func runLaunchSendTest() {
         let args = UserDefaults.standard
         if args.bool(forKey: "cleanTestFiles") {
             for folder in [URL.documentsDirectory, Self.receivedFolder] {
                 let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-                for name in names where name.hasPrefix("mh-test-") { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+                for name in names where name.hasPrefix("mh-test-") || name.hasPrefix("mh-agent-test-") || name.hasPrefix(".incoming-") {
+                    try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+                }
             }
             loadReceived()
+            var store = ReceivedShareItems.decode(UserDefaults.standard.data(forKey: "receivedShareItems"))
+            for item in store.items where item.text.contains("mh-test") { store.remove(id: item.id) }
+            UserDefaults.standard.set(store.encoded(), forKey: "receivedShareItems")
+            receivedItems = store.items
         }
         guard let file = args.string(forKey: "sendTestFile"), let to = args.string(forKey: "sendTestTo") else { return }
         let url = URL.documentsDirectory.appendingPathComponent(file)
