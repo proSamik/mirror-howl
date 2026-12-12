@@ -563,6 +563,7 @@ final class DeviceController: Identifiable {
 
     func appStateChanged(_ state: AppState) {
         appInFront = state.inFront
+        if let v = state.volume { sound.deviceVolumeReported(v) }
         // The sheet belongs to the app in front: once the app is not, its last report says nothing about the screen.
         if !state.inFront { sheetFrame = nil }
         if let sharing = state.sharing { deviceSaysSharing = sharing ? Date() : nil }
