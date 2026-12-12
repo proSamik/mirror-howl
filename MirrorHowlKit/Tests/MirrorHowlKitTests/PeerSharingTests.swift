@@ -211,6 +211,87 @@ struct PeerSharingTests {
         #expect(SendTargets.defaultTarget(targets) == nil)
     }
 
+    // MARK: One Send to sheet
+
+    private let realme = PeerInfo(id: "P", name: "realme", family: .android)
+    private let iPad = PeerInfo(id: "I", name: "iPad", family: .ipad)
+
+    private func viaMac(_ peers: [PeerInfo]) -> [SendTarget] {
+        SendTargets.list(macName: "Studio", macConnected: true, macPeers: peers, credentials: creds, reachable: [])
+    }
+
+    @Test func everySheetStartsOnTheMacNotTheLastChoice() {
+        var first = SendChoice(targets: viaMac([realme]))
+        do { let r = first.pick("P"); #expect(r) }
+        do { let r = first.confirm(shownId: "P"); #expect(r?.route == .relay("P")) }
+        // A new share: a new sheet, the Mac again.
+        let second = SendChoice(targets: viaMac([realme]))
+        #expect(second.selectedId == "mac")
+        #expect(second.selected?.route == .mac)
+        #expect(!second.picked)
+    }
+
+    @Test func nothingIsSentWithoutConfirm() {
+        var choice = SendChoice(targets: viaMac([realme]))
+        choice.update(viaMac([realme, iPad]))
+        choice.update(viaMac([iPad]))
+        choice.update(viaMac([realme]))
+        #expect(!choice.confirmed)
+        #expect(choice.selectedId == "mac")
+    }
+
+    @Test func sendGoesToTheRowShownCheckedOnly() {
+        var choice = SendChoice(targets: viaMac([realme]))
+        do { let r = choice.confirm(shownId: "mac"); #expect(r?.route == .mac) }
+        var picked = SendChoice(targets: viaMac([realme]))
+        picked.pick("P")
+        // Send drawn with the Mac checked, but the selection moved before the tap: nothing is sent.
+        do { let r = picked.confirm(shownId: "mac"); #expect(r == nil) }
+        #expect(!picked.confirmed)
+        do { let r = picked.confirm(shownId: "P"); #expect(r?.id == "P") }
+    }
+
+    @Test func sendIsTakenOnce() {
+        var choice = SendChoice(targets: viaMac([realme]))
+        do { let r = choice.confirm(shownId: "mac"); #expect(r != nil) }
+        do { let r = choice.confirm(shownId: "mac"); #expect(r == nil) }
+        do { let r = choice.pick("P"); #expect(!r) }
+        #expect(choice.selectedId == "mac")
+    }
+
+    @Test func listUpdatesNeverMoveAPickedRow() {
+        var choice = SendChoice(targets: viaMac([realme]))
+        choice.pick("P")
+        choice.update(viaMac([iPad, realme]))
+        #expect(choice.selectedId == "P")
+        // The picked device left: back to the Mac, and it is not picked again when it comes back.
+        choice.update(viaMac([iPad]))
+        #expect(choice.selectedId == "mac")
+        #expect(!choice.picked)
+        choice.update(viaMac([iPad, realme]))
+        #expect(choice.selectedId == "mac")
+    }
+
+    @Test func unreachableRowsCannotBePicked() {
+        var choice = SendChoice(targets: SendTargets.list(macName: "Studio", macConnected: false, macPeers: [], credentials: creds, reachable: ["P"]))
+        #expect(choice.selectedId == "P") // the Mac is not connected: the device found directly
+        do { let r = choice.pick("mac"); #expect(!r) }
+        do { let r = choice.pick("I"); #expect(!r) }
+        do { let r = choice.pick("nobody"); #expect(!r) }
+        #expect(choice.selectedId == "P")
+    }
+
+    @Test func theMacTakesOverTheDefaultWhenItConnectsUnlessSomethingWasPicked() {
+        let direct = SendTargets.list(macName: "Studio", macConnected: false, macPeers: [], credentials: creds, reachable: ["P"])
+        var auto = SendChoice(targets: direct)
+        auto.update(viaMac([realme]))
+        #expect(auto.selectedId == "mac")
+        var picked = SendChoice(targets: direct)
+        picked.pick("P")
+        picked.update(SendTargets.list(macName: "Studio", macConnected: false, macPeers: [], credentials: creds, reachable: ["P", "I"]))
+        #expect(picked.selectedId == "P")
+    }
+
     // MARK: Wire
 
     @Test func newMessagesAndFieldsRoundTrip() throws {
