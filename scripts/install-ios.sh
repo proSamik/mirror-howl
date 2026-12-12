@@ -1,8 +1,11 @@
 #!/bin/bash
-# Builds the iPhone and iPad app and installs it on connected devices: scripts/install-ios.sh [UDID|all]
-# With no argument it lists the devices it can see.
+# Builds the iPhone and iPad app and installs it on connected devices: scripts/install-ios.sh [--debug] [UDID|all]
+# With no argument it lists the devices it can see. --debug builds the Debug configuration (with the device test hooks
+# of docs/file-sharing.md) instead of Release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+config=Release
+if [[ "${1:-}" == "--debug" ]]; then config=Debug; shift; fi
 [[ -d MirrorHowl.xcodeproj ]] || scripts/setup.sh
 
 list="$(mktemp)"
@@ -18,7 +21,7 @@ for d in json.load(open(sys.argv[1]))["result"]["devices"]:
 if [[ $# -eq 0 ]]; then
   echo "Devices this Mac can see (connect one by cable once and trust this Mac if yours is missing):"
   devices | sed 's/^/  /'
-  echo "Run: scripts/install-ios.sh <UDID>   or   scripts/install-ios.sh all"
+  echo "Run: scripts/install-ios.sh <UDID>   or   scripts/install-ios.sh all   (add --debug first for a Debug build)"
   exit 0
 fi
 if [[ "$1" == "all" ]]; then targets=$(devices | cut -f1); else targets="$1"; fi
@@ -26,10 +29,10 @@ if [[ "$1" == "all" ]]; then targets=$(devices | cut -f1); else targets="$1"; fi
 
 build="$(mktemp -d)"
 trap 'rm -f "$list"; rm -rf "$build"' EXIT
-echo "Building the iPhone and iPad app..."
-xcodebuild -project MirrorHowl.xcodeproj -scheme MirrorHowl -configuration Release -destination 'generic/platform=iOS' \
+echo "Building the iPhone and iPad app ($config)..."
+xcodebuild -project MirrorHowl.xcodeproj -scheme MirrorHowl -configuration "$config" -destination 'generic/platform=iOS' \
   -derivedDataPath "$build" -allowProvisioningUpdates -quiet build
-app="$build/Build/Products/Release-iphoneos/MirrorHowl.app"
+app="$build/Build/Products/$config-iphoneos/MirrorHowl.app"
 bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
 
 for udid in $targets; do
