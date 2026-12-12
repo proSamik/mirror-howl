@@ -386,7 +386,7 @@ final class DeviceController: Identifiable {
             // Mid-stream (the Mac relaunched): ask for config and a keyframe right away, and show a CoreDevice
             // screenshot until the first frame arrives.
             peer.requestKeyframe(channel: .screen)
-            if !switching { watchStaleStream(); lastScreenFrameAt = Date(); stallStage = 0; onSharingStarted?() }
+            if !switching { watchStaleStream(); lastScreenFrameAt = Date(); stallStage = 0 }
             if !switching { recording.broadcastAttached() }
             updateAutoShare { $0.sharingConnected() }
             shareMessage = nil
@@ -416,7 +416,8 @@ final class DeviceController: Identifiable {
     @ObservationIgnored private var lastMemoryLog = Date.distantPast
     @ObservationIgnored var extensionPeakMB: Int?
     @ObservationIgnored var reofferUDP: ((PeerConnection) -> Void)?
-    /// The broadcast connected (not a path switch): MacModel opens the window of a device it just paired.
+    /// The first screen picture of a sharing session arrived: MacModel opens the window of a device it just paired or
+    /// that the person started sharing from the device list or the menu.
     @ObservationIgnored var onSharingStarted: (() -> Void)?
     @ObservationIgnored private var lastScreenFrameAt = Date()
     @ObservationIgnored private var stallTask: Task<Void, Never>?
@@ -621,7 +622,9 @@ final class DeviceController: Identifiable {
                 // The picture turned between portrait and landscape: ask for the new interface orientation now
                 // (the picture's turn depends on it), not at the next status poll.
                 let turned = screenSize != .zero && (screenSize.width > screenSize.height) != (size.width > size.height)
+                let first = screenSize == .zero
                 screenSize = size
+                if first { onSharingStarted?() }
                 android.screenSize = CGSizeValue(width: deviceSizePoints.width, height: deviceSizePoints.height)
                 if turned { Task { await self.refreshOrientation() } }
             }
