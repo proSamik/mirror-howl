@@ -134,6 +134,32 @@ object SendTargets {
     }
 }
 
+/**
+ * One "Send to" choice, as in MirrorHowlKit's SendChoice. A new one for every share and after every send, so it starts
+ * on the default (the Mac when it is connected), never on the last device; list updates never move a row the person
+ * picked; and Send goes only to the row that was shown checked.
+ */
+data class SendChoice(val targets: List<SendTarget> = emptyList(), val selectedId: String = SendTargets.MAC, val picked: Boolean = false) {
+    /** The row shown checked, when it can be sent to. */
+    val selected: SendTarget? get() = targets.firstOrNull { it.id == selectedId && it.available }
+
+    /** New targets: the picked row stays while it can be reached; when it goes, or nothing was picked, the default. */
+    fun update(new: List<SendTarget>): SendChoice =
+        if (picked && new.any { it.id == selectedId && it.available }) copy(targets = new)
+        else SendChoice(new, SendTargets.default(new)?.id ?: SendTargets.MAC, false)
+
+    /** The person tapped a row; rows that can't be reached are ignored. */
+    fun pick(id: String): SendChoice = if (targets.any { it.id == id && it.available }) copy(selectedId = id, picked = true) else this
+
+    /** Send tapped while [shownId] was checked: that target, or null when the checked row changed or can't be reached. */
+    fun confirm(shownId: String): SendTarget? = if (shownId == selectedId) selected else null
+
+    companion object {
+        /** A fresh choice over [targets]: the default, nothing picked. */
+        fun fresh(targets: List<SendTarget>) = SendChoice().update(targets)
+    }
+}
+
 /** Links and text, as in MirrorHowlKit's ShareItems. */
 object ShareItems {
     const val MAX_TEXT_BYTES = 100 * 1024
