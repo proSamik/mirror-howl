@@ -201,6 +201,10 @@ targets:
               NSExtensionActivationSupportsFileWithMaxCount: 50
               NSExtensionActivationSupportsImageWithMaxCount: 50
               NSExtensionActivationSupportsMovieWithMaxCount: 50
+              # Links (Safari, Chrome) and text (Notes), shared like AirDrop (docs/file-sharing.md).
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
 
   MirrorHowlCamera:
     type: system-extension
