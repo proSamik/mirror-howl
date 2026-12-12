@@ -102,7 +102,7 @@ Message types:
 | `0x4A` | videoFeedback | Mac to device | JSON `VideoFeedback` `{"channel", "lossPercent", "received"}`, every second while UDP video flows |
 | `0x4B` | extensionStatus | Broadcast extension to Mac | JSON `ExtensionStatus` `{"paused"}` when ReplayKit pauses or resumes (device locked), `{"memoryMB", "peakMB", "soundIn", "soundOut", "soundAgeMs"}` every 5 s (sound runs ReplayKit handed over and sent since the broadcast started, and the oldest run's age when it was handed over) |
 | `0x4C` | openBroadcastPicker | Mac to device app | none: open the broadcast picker (the app is in front) |
-| `0x4D` | appState      | device app to Mac | JSON `AppState` `{"inFront": true, "sharing": false}` (`sharing` optional) |
+| `0x4D` | appState      | device app to Mac | JSON `AppState` `{"inFront": true, "sharing": false, "volume": 0.9375}` (`sharing` and `volume` optional; `volume`, iPhone and iPad, the system volume while the app is in front, also sent when it changes) |
 | `0x4E` | confirmBroadcastSheet | device app to Mac | none: the user tapped Start Sharing in the app; tap the sheet's Start Sharing |
 | `0x4F` | broadcastSheetShown | device app to Mac | JSON `SheetFrame` `{"x", "y", "width", "height"}`: the sharing sheet is up; the area it is in, in screen points |
 | `0x50` | fileBegin     | both        | JSON `FileBegin`            |
@@ -355,6 +355,12 @@ never the microphone). Android 10 and later capture it with `AudioPlaybackCaptur
 `MediaProjection` (48 kHz stereo, 20 ms runs): only apps that allow capture are heard, and Android needs the
 microphone permission for it. Uncompressed PCM is about 1.5 Mbit/s for 48 kHz stereo; the Mac encodes it to AAC
 when it writes the file. Older Macs never send `audioCommand`, so newer devices never send sound to them.
+
+Keeping the device silent (iPhone and iPad): the Mac saves the `volume` the app reported (it reads it while in
+front; the broadcast extension's own reading stays at its first value), brings the device to 0 with fast touch
+volume-down presses (its level in 1/16 steps, plus one), and presses volume up as many steps as its level when it
+stops playing the sound (sharing stops, sound off, disconnect, quit). A report above 0 while held silent is the
+person's own change and is left alone.
 
 Live playback on the Mac: the runs are resampled to 48 kHz stereo and go into a small jitter buffer that plays on
 the Mac's current default output (AVAudioEngine; the Mac's devices and volume are never changed, the per-device
