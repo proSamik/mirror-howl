@@ -22,6 +22,9 @@ class AudioTest {
         assertEquals(AudioCommand(true), Frame(MessageType.AUDIO_COMMAND, payload = """{"on":true}""".encodeToByteArray()).decode<AudioCommand>())
         assertEquals("""{"on":false,"error":"x"}""".length, Frame.json(MessageType.AUDIO_STATUS, AudioStatus("x", false)).payload.size)
         assertEquals("""{"on":true}""", Frame.json(MessageType.AUDIO_STATUS, AudioStatus(on = true)).payload.decodeToString())
+        // The permission code the Mac turns into "Allow sound in Mirror Howl on the phone".
+        val missing = Frame.json(MessageType.AUDIO_STATUS, AudioStatus("x", false, AudioStatus.REASON_PERMISSION)).payload.decodeToString()
+        assertEquals(true, missing.contains(""""reason":"permission""""))
     }
 
     @Test
