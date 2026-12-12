@@ -166,8 +166,8 @@ Developer Mode. Android needs none of this: see [Android](#android).
    Settings after it.
 2. **Turn on Developer Mode.** On the device, open Settings, Privacy & Security, Developer Mode and turn it on.
 3. **Restart.** Tap **Restart** in the alert.
-4. **Turn On.** After the restart, confirm the alert that asks to turn on Developer Mode (**Turn On**; Apple's guide
-   calls it Enable) and enter the passcode.
+4. **Enable.** After the restart, confirm the alert that asks to turn on Developer Mode: swipe up, tap **Enable** and
+   enter the passcode.
 5. **Check it.** Open Mirror Howl on the device and on the Mac. In the Mac app, Settings, Control shows the device as
    **Ready**. Click once in the device window: the tap reaches the device.
 
@@ -331,7 +331,8 @@ Apple ID and install it:
   need it).
 
 **Android.** Open the `.apk` on the phone (allow installing unknown apps for your browser or file manager when asked),
-then follow [Android](#android) to pair and turn on control.
+then follow [Android](#android) to pair and turn on control. To update, open the newer `.apk` the same way; afterwards
+check that control is still on (see [Android](#android)).
 
 **Updating from 0.3 or earlier.** From 0.4.0 the apps use new ids (Mac `com.prosamik.mirrorhowl.mac`, iPhone and iPad
 `com.prosamik.mirrorhowl`, Android `com.prosamik.mirrorhowl`), so they install as new apps:
@@ -380,6 +381,11 @@ Android Studio): see [Android/README.md](Android/README.md). Then pair it like a
 with matching numbers, or a code). To control the phone from the Mac, turn on Mirror Howl in the phone's Settings,
 Accessibility, once: taps, swipes, long presses, typing, Home, Back and Recents then work from the Mac window and for
 agents, and Start Sharing from the Mac taps Android's consent for you.
+
+Updating the app by hand (opening a newer APK, or `adb install -r`) can turn Mirror Howl's accessibility service off on
+some phones. After an update, check that Settings, Accessibility, Mirror Howl is still on: the app's **Control from the
+Mac** card says "On", and the Mac's Settings, Control shows the phone as **Ready** (else **Off**). If it is off, tap
+**Turn On** on that card and switch Mirror Howl on again.
 
 ### 1. Get the code and generate the project
 
