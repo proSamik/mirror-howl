@@ -1,6 +1,7 @@
 import PhotosUI
 import QuickLook
 import ReplayKit
+import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 import MirrorHowlKit
@@ -261,7 +262,10 @@ struct ContentView: View {
         } header: {
             Text("Camera")
         } footer: {
-            Text("The camera streams only while this app is open.")
+            // iPad (and an iPhone build with the multitasking camera entitlement) keeps the camera running in the background.
+            Text(AVCaptureSession().isMultitaskingCameraAccessSupported
+                 ? "The camera keeps streaming when you switch to another app."
+                 : "The camera streams only while this app is open.")
         }
     }
 
