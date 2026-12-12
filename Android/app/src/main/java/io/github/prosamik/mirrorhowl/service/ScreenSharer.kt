@@ -13,7 +13,10 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import android.os.SystemClock
 import io.github.prosamik.mirrorhowl.net.MirrorConnection
+import io.github.prosamik.mirrorhowl.protocol.AudioCommand
+import io.github.prosamik.mirrorhowl.protocol.AudioStatus
 import io.github.prosamik.mirrorhowl.protocol.BroadcastReconnect
+import io.github.prosamik.mirrorhowl.protocol.FEATURE_DEVICE_AUDIO
 import io.github.prosamik.mirrorhowl.protocol.Channel
 import io.github.prosamik.mirrorhowl.protocol.ExtensionStatus
 import io.github.prosamik.mirrorhowl.protocol.Frame
@@ -37,14 +40,18 @@ import java.net.InetSocketAddress
 class ScreenSharer(
     private val context: Context,
     private val projection: MediaProjection,
-    private val hello: Hello,
+    hello: Hello,
     /** The Mac's addresses now (its port changes when its app restarts), asked again for every new connection. */
     private val addresses: () -> List<InetSocketAddress>,
     private val deviceId: String,
     /** Called once when sharing ends, with the reason in plain words. */
     private val onStopped: (String) -> Unit,
 ) : MirrorConnection.Listener {
+    /** The broadcast hello, saying the phone can send its sound for recordings. */
+    private val hello = hello.copy(features = ((hello.features ?: emptyList()) + FEATURE_DEVICE_AUDIO).distinct())
     private val thread = HandlerThread("screen-sharer").apply { start() }
+    /** The phone's sound, while the Mac records with sound. */
+    private val sound = SoundCapture(context, projection) { connection.sendAudio(it.frame()) }
     private val handler = Handler(thread.looper)
     /** Replaced by a new one when the Mac comes back; video goes only to the current one. */
     @Volatile private var connection = MirrorConnection(MirrorConnection.Opening.Hello(hello), addresses(), this)
@@ -91,6 +98,7 @@ class ScreenSharer(
             MirrorConnection.State.Ready -> handler.post {
                 if (stopped || connection !== this.connection) return@post
                 reconnect.connected()
+                sound.stop() // a new connection: the Mac asks again if it records with sound
                 sendDeviceInfo()
                 // Shared while the screen is off (the Mac started it): say so now, the off event came before.
                 if (!context.getSystemService(android.os.PowerManager::class.java).isInteractive) {
@@ -134,9 +142,17 @@ class ScreenSharer(
             MessageType.REQUEST_KEYFRAME -> if (frame.channel == Channel.SCREEN) keyframeNow()
             MessageType.VIDEO_FEEDBACK -> runCatching { frame.decode<VideoFeedback>() }.getOrNull()
                 ?.takeIf { it.channel == Channel.SCREEN.id }?.let { encoder?.reportLoss(it.lossPercent) }
+            MessageType.AUDIO_COMMAND -> runCatching { frame.decode<AudioCommand>() }.getOrNull()?.let { cmd ->
+                handler.post { if (connection === this.connection && !stopped) setSound(cmd.on) }
+            }
             MessageType.STOP_BROADCAST -> if (connection === this.connection) stop(runCatching { frame.decode<Goodbye>().reason }.getOrDefault("Sharing was stopped from the Mac."))
             else -> {}
         }
+    }
+
+    private fun setSound(on: Boolean) {
+        val error = if (on) sound.start() else { sound.stop(); null }
+        connection.send(Frame.json(MessageType.AUDIO_STATUS, AudioStatus(error = error, on = on && error == null), Channel.SCREEN))
     }
 
     /** Config and a keyframe now: the last picture is drawn again, so it does not wait for the screen to change. */
@@ -209,6 +225,7 @@ class ScreenSharer(
         Log.i(TAG, "stop: $reason")
         handler.post {
             retry?.let { handler.removeCallbacks(it) }; retry = null
+            sound.stop()
             runCatching { context.unregisterReceiver(screenReceiver) }
             context.getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
             display?.release(); display = null
