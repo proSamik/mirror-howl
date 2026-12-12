@@ -53,6 +53,7 @@ struct IPadsSettings: View {
             } footer: {
                 Text("Direct connects the device to this Mac over peer-to-peer Wi-Fi, like AirDrop. It is faster and smoother, especially on iPhone. Router goes through your Wi-Fi network instead.")
             }
+            LiveSoundSettingsSection()
             Section {
                 Toggle("Start sharing when a device first connects", isOn: $model.autoStartSharing)
             } footer: {
@@ -150,7 +151,7 @@ struct FilesSettings: View {
                 Text("Files and photos sent from your iPhone or iPad, and screenshots you save, go here. To send files to a device, drop them on its mirrored screen.")
             }
             Section {
-                if model.received.isEmpty && model.receivedItems.isEmpty {
+                if model.received.isEmpty && model.receivedItems.isEmpty && model.recordings.isEmpty {
                     Text("Nothing yet").foregroundStyle(.secondary)
                 } else {
                     // The same list as Received Files: right-click a row, Delete takes the selection off the list,
@@ -161,6 +162,13 @@ struct FilesSettings: View {
                                 ReceivedFileRow(file: $0, now: context.date, showsDevice: true, selectable: true).tag(ReceivedEntry.file($0.path))
                             }
                             ReceivedItemsSection(showsDevice: true, now: context.date)
+                            if !model.recordings.isEmpty {
+                                Section("Recordings") {
+                                    ForEach(model.recordings) {
+                                        ReceivedFileRow(file: $0, now: context.date, showsDevice: true, selectable: true).tag(ReceivedEntry.recording($0.path))
+                                    }
+                                }
+                            }
                         }
                         .listStyle(.inset)
                         .frame(minHeight: 220, idealHeight: 300)
@@ -171,10 +179,10 @@ struct FilesSettings: View {
                 HStack {
                     Text("Recent")
                     Spacer()
-                    ClearReceivedButton(files: model.received, items: model.receivedItems)
+                    ClearReceivedButton(files: model.received, items: model.receivedItems, recordings: model.recordings)
                 }
             } footer: {
-                Text("Right-click a row to remove it from the list or move it to the Trash. Delete removes the selected rows from the list.")
+                Text("Click a file to show it in Finder, double-click to open it. Right-click a row to remove it from the list or move it to the Trash; Delete removes the selected rows from the list.")
             }
         }
         .formStyle(.grouped)
