@@ -84,18 +84,21 @@ private let iPadLook = DemoDeviceLook(family: .ipad, screenPoints: CGSize(width:
     let writer = RecordingWriter(mode: .demo, folder: folder, base: "Demo", withAudio: false)
     let look = DemoDeviceLook(family: .iphone, screenPoints: CGSize(width: 200, height: 400), cornerRadius: 30, bezel: 8,
                               cutouts: [.init(rect: CGRect(x: 0.35, y: 0.02, width: 0.3, height: 0.04), style: .capsule)])
+    // The recorder draws its first frame as soon as it starts, so the clock is read before it is made: every frame's
+    // time is then at or after `start`.
+    let start = MonoClock.nowMicros()
     let demo = try DemoRecorder(look: look, pixelsPerPoint: 2, dark: true, writer: writer, fps: 30)
     var pb: CVPixelBuffer?
     CVPixelBufferCreate(nil, 400, 800, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pb)
     let picture = try #require(pb)
-    let start = MonoClock.nowMicros()
     for i in 0..<10 {
         demo.update(picture: picture, orientation: .up)
         if i == 3 { demo.touch { marks, now in marks.tap(at: CGPoint(x: 100, y: 200), micros: now) } }
         try await Task.sleep(for: .milliseconds(50))
     }
     demo.stop()
-    let result = await writer.finish(endMicros: MonoClock.nowMicros())
+    let end = MonoClock.nowMicros()
+    let result = await writer.finish(endMicros: end)
     #expect(result.error == nil)
     let url = try #require(result.files.first)
     #expect(url.pathExtension == "mp4")
@@ -103,5 +106,10 @@ private let iPadLook = DemoDeviceLook(family: .ipad, screenPoints: CGSize(width:
     #expect(p.codec == kCMVideoCodecType_HEVC || p.codec == kCMVideoCodecType_H264)
     #expect(p.size == demo.canvas)
     #expect(p.frames >= 8)
-    #expect(p.duration > 0.3 && Double(MonoClock.nowMicros() - start) / 1_000_000 >= p.duration)
+    // The file runs from the first frame to the end, holding the last picture at least 1/60 s (RecordingWriter.close),
+    // so it can be up to 1/60 s longer than the time between `start` and `end`. The movie keeps its length in 1/600 s.
+    let span = Double(end - start) / 1_000_000
+    #expect(span >= 0.5) // ten 50 ms sleeps
+    #expect(result.duration > 0.3 && result.duration <= span + 1.0 / 60)
+    #expect(abs(p.duration - result.duration) <= 1.0 / 600)
 }
