@@ -116,6 +116,7 @@ struct DeviceCommands: Commands {
             Divider()
             Button("Volume Up") { d?.perform("Volume Up") { try await $0.press(.volumeUp) } }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
             Button("Volume Down") { d?.perform("Volume Down") { try await $0.press(.volumeDown) } }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            SoundMenuItems(device: d)
             Divider()
             Button("Start Sharing") { model.run(on: d) { try await d?.startScreenShare() } }
             Button("Stop Sharing") { model.run(on: d) { try await d?.stopScreenShare() } }
@@ -464,6 +465,7 @@ struct ScreenContent: View {
                 }
             }
             if let device, device.family.isApple, !model.appLock.isLocked { FastTouchBanner(device: device) }
+            if let device, !model.appLock.isLocked { SoundHint(device: device) }
             VStack {
                 Spacer()
                 if let toast = device?.toast ?? model.toast {
@@ -598,6 +600,7 @@ struct TitleStrip: View {
                     Divider()
                     Button("Volume Up") { d.perform("Volume Up") { try await $0.press(.volumeUp) } }
                     Button("Volume Down") { d.perform("Volume Down") { try await $0.press(.volumeDown) } }
+                    if !layout.shown.contains(.sound) { SoundMenuItems(device: d) }
                     Divider()
                     OpenCameraPanelButton(device: d)
                     Menu("Camera") {
@@ -641,6 +644,7 @@ struct TitleStrip: View {
         case .screenshot:
             icon("camera.viewfinder", DeviceShortcut.screenshot.help) { d.takeScreenshot() }.disabled(!d.hasScreen)
         case .record: RecordStripButton(device: d)
+        case .sound: SoundStripButton(device: d)
         case .screenCamera: ScreenCameraSwitch(device: d)
         }
     }
@@ -654,6 +658,7 @@ struct TitleStrip: View {
         case .rotate: Menu("Rotate") { Button("Rotate") { d.rotate(to: nil) }; RotateMenuItems(device: d) }
         case .screenshot: Button("Screenshot") { d.takeScreenshot() }.disabled(!d.hasScreen)
         case .record: Menu("Record") { RecordMenuItems(device: d) }
+        case .sound: EmptyView() // in the menu's sound items below
         case .screenCamera:
             Button("Show Screen") { d.mainView = .screen }
             Button("Show Camera") { d.showCamera() }
@@ -1291,10 +1296,11 @@ struct DebugOverlay: View {
                     let dt = max(0.001, now.timeIntervalSince(last.at))
                     let fps = Double(s.frames - last.frames) / dt
                     let mbps = Double(s.bytes - last.bytes) * 8 / dt / 1_000_000
-                    line = String(format: "%@ %dx%d  %.0f fps  %.1f Mbps  decode %.1f ms\nlatency p50 %.0f ms  p95 %.0f ms  %@\ninput queue %d  last input %@",
+                    line = String(format: "%@ %dx%d  %.0f fps  %.1f Mbps  decode %.1f ms\nlatency p50 %.0f ms  p95 %.0f ms  %@\ninput queue %d  last input %@\n%@",
                                   s.codec == .hevc ? "HEVC" : "H.264", Int(s.size.width), Int(s.size.height), fps, mbps,
                                   s.decodeMilliseconds, device.videoLatency.percentile(50) ?? -1, device.videoLatency.percentile(95) ?? -1,
-                                  PathKind.friendly(device.pathDescription) + " (\(device.pathDescription)), video over \(device.screenTransport)", device.inputDepth, device.lastInputMilliseconds.map { "\($0) ms" } ?? "none")
+                                  PathKind.friendly(device.pathDescription) + " (\(device.pathDescription)), video over \(device.screenTransport)", device.inputDepth, device.lastInputMilliseconds.map { "\($0) ms" } ?? "none",
+                                  device.sound.debugLine)
                 }
                 last = (s.frames, s.bytes, now)
                 try? await Task.sleep(for: .seconds(1))
