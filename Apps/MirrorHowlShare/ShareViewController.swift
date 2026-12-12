@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 import UIKit
 import MirrorHowlKit
@@ -36,49 +37,157 @@ final class ShareState {
     var progress: Double = 0
     var finished = false
     var failed = false
+    /// "Send to": shown only when there is somewhere else than the Mac to send to.
+    var choosing = false
+    var targets: [SendTarget] = []
+    var selectedId = SendTargets.macId
 
     private let settings = SharedSettings()
     private let uploader = FileUploader()
     private var client: MirrorClient?
+    private var macConnected = false
+    private var macPeers: [PeerInfo] = []
+    private var direct: [String: NWEndpoint] = [:]
+    private let browser = PeerBrowser()
+    private var choice: CheckedContinuation<SendTarget?, Never>?
 
     func send(_ providers: [NSItemProvider]) async {
         guard let token = settings.token, settings.isPaired else {
             return fail("Pair with your Mac first: open Mirror Howl and enter the code shown on the Mac.")
         }
-        title = "Sending to \(settings.macName ?? "your Mac")"
+        let macName = settings.macName ?? "your Mac"
+        let credentials = settings.peerCredentials
+        title = "Sending to \(macName)"
         detail = "Preparing"
+        // Other paired devices on the network, in case the Mac is not reachable.
+        if !credentials.isEmpty {
+            let ownId = settings.deviceId
+            browser.onChange = { [weak self] found in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.direct = found.filter { $0.key != ownId }
+                    self.refreshTargets()
+                }
+            }
+            browser.start()
+        }
+        defer { browser.stop() }
         let urls = await SharedItems.load(providers)
         defer { SharedItems.cleanUp(urls) }
         guard !urls.isEmpty else { return fail("Nothing here can be sent as a file.") }
 
         detail = "Connecting"
-        let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .share)))
+        let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .share,
+                                                        features: [MirrorProtocol.featurePeers])))
         self.client = client
         let uploader = self.uploader
-        client.onFrame = { frame in _ = uploader.handle(frame) }
-        if let problem = await connect(client) { return fail(FriendlyError.message(problem, mac: settings.macName).text) }
+        client.onFrame = { [weak self] frame in
+            if uploader.handle(frame) { return }
+            guard frame.type == .peerList, let list = try? frame.decodeJSON(PeerList.self) else { return }
+            Task { @MainActor in self?.macPeers = list.peers; self?.refreshTargets() }
+        }
+        // With other devices to fall back on, give up on the Mac sooner.
+        let problem = await connect(client, timeout: credentials.isEmpty ? 10 : 4)
+        macConnected = problem == nil
+        if macConnected { try? await Task.sleep(for: .milliseconds(300)) } // the peer list follows the hello's answer
+        refreshTargets()
 
+        var target = SendTargets.defaultTarget(targets)
+        if SendTargets.needsChoice(targets) {
+            choosing = true
+            title = "Send to"
+            detail = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files"
+            target = await withCheckedContinuation { choice = $0 }
+            choosing = false
+            guard target != nil else { return }
+        } else if !macConnected {
+            return fail(FriendlyError.message(problem ?? .macNotFound, mac: settings.macName).text)
+        }
+        guard let target else { return fail(FriendlyError.message(.macNotFound, mac: settings.macName).text) }
+
+        switch target.route {
+        case .direct(let id):
+            client.close(reason: "Sending to another device directly.")
+            await sendDirect(urls, to: id)
+        case .relay(let id):
+            await sendThroughMac(urls, client: client, to: id, name: target.title)
+        default:
+            await sendThroughMac(urls, client: client, to: nil, name: macName)
+        }
+    }
+
+    private func refreshTargets() {
+        targets = SendTargets.list(macName: settings.macName ?? "Mac", macConnected: macConnected, macPeers: macPeers,
+                                   credentials: settings.peerCredentials, reachable: Set(direct.keys))
+        if !targets.contains(where: { $0.id == selectedId && $0.isAvailable }) {
+            selectedId = SendTargets.defaultTarget(targets)?.id ?? SendTargets.macId
+        }
+    }
+
+    /// The Send button of the picker.
+    func choose() {
+        let target = targets.first { $0.id == selectedId && $0.isAvailable }
+        guard let target else { return }
+        choice?.resume(returning: target)
+        choice = nil
+    }
+
+    private func sendThroughMac(_ urls: [URL], client: MirrorClient, to relay: String?, name: String) async {
+        title = "Sending to \(name)"
         for (i, url) in urls.enumerated() {
             detail = urls.count == 1 ? url.lastPathComponent : "\(i + 1) of \(urls.count): \(url.lastPathComponent)"
             do {
-                let ack = try await uploader.send(url, over: client) { percent in
+                let ack = try await uploader.send(url, over: client, to: relay) { percent in
                     self.progress = (Double(i) + Double(percent) / 100) / Double(urls.count)
                 }
-                if !ack.ok { return fail(ack.error ?? "The Mac could not save \(url.lastPathComponent).") }
+                if !ack.ok { return fail(ack.error ?? "\(name) could not save \(url.lastPathComponent).") }
             } catch {
                 return fail(FriendlyError.text(for: error, device: settings.family.name, context: "send \(url.lastPathComponent)"))
             }
         }
         client.close(reason: "Sent.")
-        progress = 1
-        finished = true
-        title = "Sent to \(settings.macName ?? "your Mac")"
-        detail = "In Downloads, Mirror Howl."
+        done(to: name, detail: relay == nil ? "In Downloads, Mirror Howl." : "Delivered.")
     }
 
-    /// Waits up to 10 s for the Mac to accept the connection.
+    private func sendDirect(_ urls: [URL], to id: String) async {
+        guard let credential = settings.peerCredentials.first(where: { $0.id == id }), let endpoint = direct[id] else {
+            return fail("That device is not on the network now.")
+        }
+        title = "Sending to \(credential.name)"
+        detail = "Connecting"
+        let me = (id: settings.deviceId, name: settings.deviceName)
+        let uploader = self.uploader
+        let session: PeerSession
+        do {
+            session = try await PeerSession.connect(to: endpoint, credential: credential, me: me,
+                                                    onFrame: { _, frame in _ = uploader.handle(frame) }, onClose: { _ in })
+        } catch {
+            return fail("Could not reach \(credential.name): \(error.localizedDescription)")
+        }
+        defer { session.close() }
+        for (i, url) in urls.enumerated() {
+            detail = urls.count == 1 ? url.lastPathComponent : "\(i + 1) of \(urls.count): \(url.lastPathComponent)"
+            do {
+                let ack = try await uploader.send(url, over: session, from: me) { percent in
+                    self.progress = (Double(i) + Double(percent) / 100) / Double(urls.count)
+                }
+                if !ack.ok { return fail(ack.error ?? "\(credential.name) could not save \(url.lastPathComponent).") }
+            } catch {
+                return fail("Could not send \(url.lastPathComponent) to \(credential.name): \(error.localizedDescription)")
+            }
+        }
+        done(to: credential.name, detail: "Delivered.")
+    }
+
+    private func done(to name: String, detail: String) {
+        progress = 1
+        finished = true
+        title = "Sent to \(name)"
+        self.detail = detail
+    }
+
     /// Connects; nil when connected, else why not (Local Network only when iOS said it blocked the connection).
-    private func connect(_ client: MirrorClient) async -> FriendlyError.Kind? {
+    private func connect(_ client: MirrorClient, timeout: Double) async -> FriendlyError.Kind? {
         let ready = AsyncStream<FriendlyError.Kind?> { cont in
             client.onStateChange = { state in
                 switch state {
@@ -88,7 +197,7 @@ final class ShareState {
                 default: break
                 }
             }
-            Task { try? await Task.sleep(for: .seconds(10)); cont.yield(.macNotFound); cont.finish() }
+            Task { try? await Task.sleep(for: .seconds(timeout)); cont.yield(.macNotFound); cont.finish() }
         }
         client.connect(to: settings.macEndpoints())
         for await problem in ready { return problem }
@@ -97,6 +206,7 @@ final class ShareState {
 
     private func fail(_ message: String) {
         client?.close()
+        choosing = false
         failed = true
         finished = true
         title = "Not sent"
@@ -104,6 +214,8 @@ final class ShareState {
     }
 
     func cancel() {
+        choice?.resume(returning: nil)
+        choice = nil
         if !finished { client?.close(reason: "Sending was cancelled.") }
     }
 }
@@ -120,14 +232,11 @@ struct ShareView: View {
                 Spacer()
                 Button(state.finished ? "Done" : "Cancel", action: done).bold(state.finished)
             }
-            Spacer()
-            Image(systemName: state.failed ? "exclamationmark.circle" : (state.finished ? "checkmark.circle" : "laptopcomputer"))
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(state.failed ? .orange : (state.finished ? .green : .secondary))
-            Text(state.title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
-            Text(state.detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(3)
-            if !state.finished { ProgressView(value: state.progress).frame(maxWidth: 260) }
-            Spacer()
+            if state.choosing {
+                chooser
+            } else {
+                status
+            }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -137,6 +246,51 @@ struct ShareView: View {
             guard state.finished, !state.failed else { return }
             try? await Task.sleep(for: .seconds(1.2))
             done()
+        }
+    }
+
+    /// "Send to": the Mac first, then the other devices; ones that can't be reached now are greyed out with what to do.
+    private var chooser: some View {
+        VStack(spacing: 12) {
+            Text(state.title).font(.title3.weight(.semibold))
+            Text(state.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            List(state.targets) { target in
+                Button {
+                    state.selectedId = target.id
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: target.family?.symbol ?? "laptopcomputer").frame(width: 24)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(target.title).lineLimit(1)
+                            if let note = target.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        if target.id == state.selectedId && target.isAvailable { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!target.isAvailable)
+                .opacity(target.isAvailable ? 1 : 0.5)
+            }
+            .listStyle(.insetGrouped)
+            Button(action: state.choose) {
+                Text("Send").lineLimit(1).frame(maxWidth: .infinity, minHeight: 32)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    private var status: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            Image(systemName: state.failed ? "exclamationmark.circle" : (state.finished ? "checkmark.circle" : "laptopcomputer"))
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(state.failed ? .orange : (state.finished ? .green : .secondary))
+            Text(state.title).font(.title3.weight(.semibold)).multilineTextAlignment(.center)
+            Text(state.detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(3)
+            if !state.finished { ProgressView(value: state.progress).frame(maxWidth: 260) }
+            Spacer()
         }
     }
 }
