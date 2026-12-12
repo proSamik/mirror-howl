@@ -81,9 +81,10 @@ final class DeviceSound {
     @ObservationIgnored private var requested = false
     @ObservationIgnored private var recordingWantsSound = false
     @ObservationIgnored private var lastAsk = Date.distantPast
-    @ObservationIgnored private var latency = RollingStats(capacity: 30)
+    @ObservationIgnored private var latency = RollingStats(capacity: 10)
     @ObservationIgnored private var lastLog = Date.distantPast
     @ObservationIgnored private var lastOnsetLogged: UInt64 = 0
+    @ObservationIgnored private var lastStopLogged: UInt64 = 0
     @ObservationIgnored private var lastFramesReceived = 0
     @ObservationIgnored private var monitor: Task<Void, Never>?
 
@@ -147,7 +148,7 @@ final class DeviceSound {
         requested = false
         player.flush()
         state = .off
-        latency = RollingStats(capacity: 30)
+        latency = RollingStats(capacity: 10)
         latencyMs = nil
     }
 
@@ -200,6 +201,7 @@ final class DeviceSound {
     }
 
     private func tick(_ device: DeviceController) {
+        player.setClockOffset(device.deviceClockOffset)
         let s = player.stats
         let fresh = s.lastArrivalMicros > 0 && MonoClock.nowMicros() &- s.lastArrivalMicros < 1_500_000
         if on, requested {
@@ -223,6 +225,10 @@ final class DeviceSound {
             let ms = device.deviceToMacMilliseconds(deviceMicros: o.deviceMicros, macMicros: o.macMicros) ?? -1
             soundLog.info("\(device.name, privacy: .public): sound onset at mac \(o.macMicros) us, device to speaker \(Int(ms)) ms")
         }
+        for t in s.stops where t > lastStopLogged {
+            lastStopLogged = t
+            soundLog.info("\(device.name, privacy: .public): sound stop at mac \(t) us")
+        }
         if Date().timeIntervalSince(lastLog) >= 5, s.framesReceived != lastFramesReceived {
             lastLog = Date()
             lastFramesReceived = s.framesReceived
@@ -234,9 +240,9 @@ final class DeviceSound {
     var debugLine: String {
         let s = player.stats
         let video = device?.videoLatency.percentile(50) ?? -1
-        return String(format: "sound %@, latency p50 %.0f ms (video p50 %.0f ms), buffer %.0f/%.0f ms, %d underruns, dropped %.0f ms, output %.0f ms, %d Hz, %d runs, gap max %.0f ms, level in %.2f out %.2f",
+        return String(format: "sound %@, latency p50 %.0f ms (video p50 %.0f ms), buffer %.0f/%.0f ms, %d underruns, dropped %.0f ms, output %.0f ms, %d Hz, %d runs, gap max %.0f ms, arrival age %.0f to %.0f ms (floor %.0f), level in %.2f out %.2f",
                       stateText, latency.percentile(50) ?? -1, video, s.bufferedMilliseconds, s.targetMilliseconds, s.underruns,
-                      s.droppedMilliseconds, s.outputLatencyMilliseconds, s.sourceSampleRate, s.framesReceived, s.arrivalGapMilliseconds, s.inputPeak, s.peak)
+                      s.droppedMilliseconds, s.outputLatencyMilliseconds, s.sourceSampleRate, s.framesReceived, s.arrivalGapMilliseconds, s.arrivalAgeMin ?? -1, s.arrivalAgeMax ?? -1, s.ageFloorMilliseconds ?? -1, s.inputPeak, s.peak)
     }
 
     // MARK: For people and agents
@@ -245,7 +251,13 @@ final class DeviceSound {
         switch state {
         case .off: return on ? "On (plays while the screen is shared)" : "Off"
         case .waiting: return "On, waiting for sound"
-        case .playing: return "Playing on the Mac"
+        case .playing:
+            // The device's own delay (iPadOS adds some after another app used audio) cannot be shortened here.
+            if let floor = player.stats.ageFloorMilliseconds, floor > 300 {
+                return String(format: "Playing on the Mac, %.1f s behind: the %@ delays its sound. Stop and start sharing to catch up.",
+                              floor / 1000, device?.family.name ?? "device")
+            }
+            return "Playing on the Mac"
         case .needsUpdate: return "Update Mirror Howl on the \(device?.family.name ?? "device") to hear its sound"
         case .needsPermission: return Self.permissionHint
         case .failed(let why): return why
