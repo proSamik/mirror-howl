@@ -391,3 +391,47 @@ public enum SendTargets {
         return !(available.count == 1 && available[0].route == .mac) && !available.isEmpty
     }
 }
+
+/// One "Send to" sheet. It starts on the default (the Mac when it is connected) every time, never on an earlier
+/// sheet's choice; list updates (the Mac connecting, devices coming and going) never move a row the person picked; and
+/// it sends only when Send is tapped, to the row that was shown checked, once.
+public struct SendChoice: Sendable, Equatable {
+    public private(set) var targets: [SendTarget] = []
+    public private(set) var selectedId = SendTargets.macId
+    /// The person picked a row in this sheet.
+    public private(set) var picked = false
+    /// Send was tapped and taken: nothing more goes out of this sheet.
+    public private(set) var confirmed = false
+
+    public init(targets: [SendTarget] = []) {
+        update(targets)
+    }
+
+    /// The row shown checked, when it can be sent to.
+    public var selected: SendTarget? { targets.first { $0.id == selectedId && $0.isAvailable } }
+
+    /// New targets. The picked row stays while it can be reached; when it goes, or nothing was picked, the default.
+    public mutating func update(_ new: [SendTarget]) {
+        targets = new
+        if picked, selected != nil { return }
+        picked = false
+        selectedId = SendTargets.defaultTarget(new)?.id ?? SendTargets.macId
+    }
+
+    /// The person tapped a row. False (and nothing changes) when it can't be reached or Send was already taken.
+    @discardableResult
+    public mutating func pick(_ id: String) -> Bool {
+        guard !confirmed, targets.contains(where: { $0.id == id && $0.isAvailable }) else { return false }
+        selectedId = id
+        picked = true
+        return true
+    }
+
+    /// Send tapped while `shownId` was the checked row: that target, once. nil when the checked row changed since it
+    /// was drawn, it can't be reached now, or Send was already taken.
+    public mutating func confirm(shownId: String) -> SendTarget? {
+        guard !confirmed, shownId == selectedId, let target = selected else { return nil }
+        confirmed = true
+        return target
+    }
+}
