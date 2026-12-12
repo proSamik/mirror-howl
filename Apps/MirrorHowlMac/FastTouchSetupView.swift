@@ -80,9 +80,10 @@ final class FastTouchSetupStore {
         let task = Task { @MainActor in
             guard let all = await DeviceDirectory.developerFacts() else { return }
             let model = device.info?.model ?? ""
-            let match = all.first { $0.udid == device.hardwareUDID }
-                ?? { let same = all.filter { $0.model == model }
-                     return same.count == 1 ? same[0] : same.first { $0.name == device.reportedName } }()
+            // The device fast touch is bound to, else the one CoreDeviceMatch singles out (never the first of a model).
+            let candidates = all.map { CoreDeviceMatch.Candidate(udid: $0.udid, model: $0.model, name: $0.name) }
+            let udid = device.hardwareUDID ?? CoreDeviceMatch.udid(model: model, name: device.reportedName, in: candidates)
+            let match = all.first { $0.udid == udid }
             checked[device.id] = Checked(facts: match, at: Date())
             let s = setup(for: device)
             if !s.isReady, s.steps.prefix(3).allSatisfy({ $0.state == .done }), device.hid == nil, device.isConnected {
