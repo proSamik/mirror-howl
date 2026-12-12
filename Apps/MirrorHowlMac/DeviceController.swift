@@ -1328,7 +1328,7 @@ final class DeviceController: Identifiable {
             let ack = try await fileAcks.wait(transferId, timeout: .seconds(120), timeoutError: HubError("\(self.name) did not confirm \(display)."))
             guard ack.ok else { throw HubError(ack.error ?? "\(self.name) could not save \(display).") }
             finishTransfer("out-\(transferId)", status: "Saved on \(self.name)")
-            return "Sent \(display) to \(self.name). It is in Files, On My \(family.name), Mirror Howl, Received, as \(ack.savedName ?? display)."
+            return "Sent \(display) to \(self.name). " + family.savedFileLocation(ack.savedName ?? display)
         } catch {
             finishTransfer("out-\(transferId)", status: FriendlyError.text(for: error, device: family.name, context: "send file"))
             throw error
