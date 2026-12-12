@@ -7,12 +7,22 @@ public struct FileBegin: Codable, Sendable, Equatable {
     public var size: Int64
     /// Uniform type identifier, e.g. "public.png". Optional.
     public var contentType: String?
+    /// Device → Mac: deliver this file to the connected device with this id instead of saving it (the Mac relays it).
+    public var to: String?
+    /// Who the file is from, when not the other end of the connection: the Mac sets it on a relayed file, and a device
+    /// sets it on a direct link. The id and name of the sending device.
+    public var from: String?
+    public var fromName: String?
 
-    public init(transferId: UInt32, name: String, size: Int64, contentType: String? = nil) {
+    public init(transferId: UInt32, name: String, size: Int64, contentType: String? = nil, to: String? = nil,
+                from: String? = nil, fromName: String? = nil) {
         self.transferId = transferId
         self.name = name
         self.size = size
         self.contentType = contentType
+        self.to = to
+        self.from = from
+        self.fromName = fromName
     }
 }
 
@@ -91,6 +101,7 @@ public enum FileChunk {
 /// Sends one file as begin, chunks, end. Reads the file a chunk at a time, so size does not matter for memory.
 public enum FileSender {
     public static func send(fileAt url: URL, name: String? = nil, transferId: UInt32, contentType: String? = nil,
+                            to target: String? = nil, from: String? = nil, fromName: String? = nil,
                             chunkSize: Int = MirrorProtocol.fileChunkSize, maxSize: Int64 = MirrorProtocol.maxFileSize,
                             isolation: isolated (any Actor)? = #isolation,
                             send: (Frame) async throws -> Void,
@@ -102,7 +113,8 @@ public enum FileSender {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
 
-        try await send(.json(.fileBegin, FileBegin(transferId: transferId, name: name ?? url.lastPathComponent, size: size, contentType: contentType), channel: .file))
+        try await send(.json(.fileBegin, FileBegin(transferId: transferId, name: name ?? url.lastPathComponent, size: size, contentType: contentType,
+                                                       to: target, from: from, fromName: fromName), channel: .file))
         var sent: Int64 = 0
         do {
             while sent < size {
