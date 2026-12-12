@@ -180,7 +180,7 @@ public final class RecordingWriter: @unchecked Sendable {
             segment = s
         }
         guard var s = segment else { return }
-        guard s.video.isReadyForMoreMediaData, let sample = H264Decoder.makeSample(frame, format: format) else {
+        guard s.video.isReadyForMoreMediaData, let sample = Self.makeVideoSample(frame, format: format) else {
             droppedFrames += 1
             waitingForKeyframe = true // a missing frame would break the pictures after it
             return
@@ -290,6 +290,20 @@ public final class RecordingWriter: @unchecked Sendable {
     // MARK: Helpers
 
     static func time(_ micros: UInt64) -> CMTime { CMTime(value: CMTimeValue(micros), timescale: 1_000_000) }
+
+    /// A frame as a sample for the movie, marked as a sync sample only when it is a keyframe (players seek to those).
+    static func makeVideoSample(_ frame: VideoFrame, format: CMVideoFormatDescription) -> CMSampleBuffer? {
+        guard let sample = H264Decoder.makeSample(frame, format: format) else { return nil }
+        if !frame.isKeyframe, let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+           CFArrayGetCount(attachments) > 0 {
+            let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+            CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque(),
+                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+            CFDictionarySetValue(dict, Unmanaged.passUnretained(kCMSampleAttachmentKey_DependsOnOthers).toOpaque(),
+                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        }
+        return sample
+    }
 
     /// The track rotation that shows a `width` x `height` picture upright, for how it must be turned.
     public static func transform(for orientation: DeviceOrientation, width: Double, height: Double) -> CGAffineTransform {
