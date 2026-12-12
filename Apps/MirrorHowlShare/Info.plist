@@ -25,6 +25,7 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_devmirror._tcp</string>
+		<string>_mirrorhowl-peer._tcp</string>
 	</array>
 	<key>NSExtension</key>
 	<dict>
@@ -46,6 +47,6 @@
 		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Mirror Howl sends what you share to your Mac on the local network.</string>
+	<string>Mirror Howl sends what you share to your Mac or your other paired devices on the local network.</string>
 </dict>
 </plist>
