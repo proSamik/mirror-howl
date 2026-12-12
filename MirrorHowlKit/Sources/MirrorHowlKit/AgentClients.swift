@@ -359,16 +359,37 @@ public struct AgentConnector: Sendable {
         return status(client)
     }
 
-    /// Removes our entries from a JSON config; false when there were none (the file is then not touched).
+    /// Removes our entries from a JSON config; false when there were none (the file is then not touched). With
+    /// `dropIfOnlyOurs` (the tool's current config, where Connect writes), a file left with nothing but an empty server
+    /// list and no backup of the person's own earlier file is deleted, so Connect then Remove leaves no trace.
     @discardableResult
-    func removeJSONEntries(at path: URL, key: String) throws -> Bool {
+    func removeJSONEntries(at path: URL, key: String, dropIfOnlyOurs: Bool = false) throws -> Bool {
         guard var config = try readJSON(path), var servers = config[key], let pairs = servers.objectPairs else { return false }
         let mine = pairs.filter { ours(name: $0.0, text: $0.1.compact()) }.map(\.0)
         guard !mine.isEmpty else { return false }
         for name in mine { servers.remove(name) }
         config.set(key, servers)
+        if dropIfOnlyOurs, config.objectPairs?.count == 1, servers.objectPairs?.isEmpty == true, !backupHoldsOtherSettings(path, key: key) {
+            // Nothing but our entry was in the file, so Connect made it: take it away again, with any backup of it
+            // (which holds the token), and the tool's folder is as it was before.
+            let real = path.resolvingSymlinksInPath()
+            try FileManager.default.removeItem(at: real)
+            try? FileManager.default.removeItem(at: Self.backupURL(real))
+            return true
+        }
         try write(config.pretty(), to: path, existed: true)
         return true
+    }
+
+    static func backupURL(_ real: URL) -> URL { URL(fileURLWithPath: real.path + ".mirror-howl-backup") }
+
+    /// True when the backup next to the file is the person's own earlier file (it has no entry of ours), which an
+    /// empty file left after Remove then stands for; false with no backup or one Mirror Howl's own Connect made.
+    func backupHoldsOtherSettings(_ path: URL, key: String) -> Bool {
+        let backup = Self.backupURL(path.resolvingSymlinksInPath())
+        guard FileManager.default.fileExists(atPath: backup.path) else { return false }
+        guard let config = try? readJSON(backup) else { return true }
+        return !(config[key]?.objectPairs ?? []).contains { ours(name: $0.0, text: $0.1.compact()) }
     }
 
     /// Removes every entry of ours and leaves the rest of the file as it was.
@@ -387,7 +408,7 @@ public struct AgentConnector: Sendable {
             let next = removedTOML(text)
             if next != text { try write(next, to: path, existed: true) }
         default:
-            try removeJSONEntries(at: path, key: Self.serversKey(client))
+            try removeJSONEntries(at: path, key: Self.serversKey(client), dropIfOnlyOurs: true)
             if let legacy = legacyConfig(client) { _ = try? removeJSONEntries(at: legacy.url, key: legacy.key) }
         }
         return status(client)
@@ -495,7 +516,7 @@ public struct AgentConnector: Sendable {
         try fm.createDirectory(at: real.deletingLastPathComponent(), withIntermediateDirectories: true)
         var permissions = 0o600
         if existed {
-            let backup = URL(fileURLWithPath: real.path + ".mirror-howl-backup")
+            let backup = Self.backupURL(real)
             try? fm.removeItem(at: backup)
             try fm.copyItem(at: real, to: backup)
             if let p = (try? fm.attributesOfItem(atPath: real.path))?[.posixPermissions] as? Int { permissions = p }
