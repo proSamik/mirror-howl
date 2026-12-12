@@ -443,7 +443,7 @@ final class DeviceController: Identifiable {
         // Once a minute in the log: the extension is killed near 50 MB.
         if status.memoryMB != nil, Date().timeIntervalSince(lastMemoryLog) > 60 {
             lastMemoryLog = Date()
-            let sound = status.soundIn.map { ", sound runs in \($0) out \(status.soundOut ?? 0)" } ?? ""
+            let sound = status.soundIn.map { ", sound runs in \($0) out \(status.soundOut ?? 0), oldest \(status.soundAgeMs ?? -1) ms" } ?? ""
             networkLog.info("\(self.name, privacy: .public): broadcast extension memory \(self.extensionMemoryMB ?? 0) MB, peak \(self.extensionPeakMB ?? 0) MB\(sound, privacy: .public)")
         }
         guard let paused = status.paused, paused != screenPaused else { return }
@@ -659,6 +659,9 @@ final class DeviceController: Identifiable {
 
     /// The broadcast can send the device's sound (newer apps say so in their hello).
     var broadcastSendsSound: Bool { broadcastPeer?.features.contains(MirrorProtocol.featureDeviceAudio) ?? false }
+
+    /// The device's clock minus the Mac's (µs), from the broadcast's clock sync; nil before the first ping.
+    var deviceClockOffset: Int64? { broadcastPeer?.clockSync.offset }
 
     /// How late a moment on the device's clock is at a time on the Mac's (ms), through the broadcast's clock sync.
     func deviceToMacMilliseconds(deviceMicros: UInt64, macMicros: UInt64) -> Double? {
