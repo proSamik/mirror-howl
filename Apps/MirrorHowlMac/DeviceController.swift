@@ -82,6 +82,8 @@ final class DeviceController: Identifiable {
 
     /// Camera frames for the Mac camera extension (set by MacCamera).
     @ObservationIgnored let cameraTap = FrameTap()
+    /// Camera latency to the Mac (arrived, decoded, queued for Mirror Howl Camera), logged every 5 s.
+    @ObservationIgnored let cameraLatency = CameraLatencyProbe()
     @ObservationIgnored let screenDecoder = H264Decoder()
     /// Decoded screen pictures for a Demo recording (set while one runs), on the decoding thread.
     @ObservationIgnored let screenTap = FrameTap()
@@ -345,6 +347,9 @@ final class DeviceController: Identifiable {
         }
         let tap = cameraTap
         let analyzer = analyzer
+        let latency = cameraLatency
+        latency.deviceName = name
+        cameraDecoder.onAccepted = { frame, _ in latency.note(.arrived, capturedMicros: frame.ptsMicroseconds) }
         analyzer.onResult = { [weak self] r in
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard let self else { return }
@@ -353,6 +358,8 @@ final class DeviceController: Identifiable {
             } }
         }
         cameraDecoder.onDecoded = { [weak self] frame in
+            latency.note(.decoded, capturedMicros: frame.capturedMicros,
+                         size: CGSize(width: CVPixelBufferGetWidth(frame.pixelBuffer), height: CVPixelBufferGetHeight(frame.pixelBuffer)))
             tap.handler?(frame) // on the decoding thread, straight to the Mac camera
             analyzer.submit(frame)
             guard cameraSlot.put(frame) else { return }
@@ -387,6 +394,7 @@ final class DeviceController: Identifiable {
         case .app:
             switching = appPeer != nil
             appPeer = peer
+            cameraLatency.use(peer)
             peer.requestKeyframe(channel: .camera)
             // Android control goes over this connection (unused for iPhone and iPad).
             android.send = { [weak peer] frame in peer?.send(frame) }
@@ -503,6 +511,7 @@ final class DeviceController: Identifiable {
         }
         if role == .app, appPeer === peer {
             appPeer = nil
+            cameraLatency.use(nil)
             android.send = nil
             android.failAll(HubError("The Mirror Howl app on \(name) disconnected."))
             appInFront = false
