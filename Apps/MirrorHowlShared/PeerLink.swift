@@ -288,7 +288,10 @@ final class PeerListener: @unchecked Sendable {
 
     func start() {
         queue.async { [weak self] in
-            guard let self, self.listener == nil, let l = try? NWListener(using: peerParameters()) else { return }
+            // The same port each time when it is free, so a device that found this one before reaches it again.
+            guard let self, self.listener == nil,
+                  let l = (try? NWListener(using: peerParameters(), on: NWEndpoint.Port(rawValue: MirrorProtocol.defaultPeerPort)!))
+                    ?? (try? NWListener(using: peerParameters())) else { return }
             var txt = NWTXTRecord()
             txt["id"] = self.me.id
             txt["family"] = self.me.family.rawValue
