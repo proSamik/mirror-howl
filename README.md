@@ -86,7 +86,7 @@ Details: [docs/file-sharing.md](docs/file-sharing.md).
 
 <table>
   <tr>
-    <td align="center" valign="top"><img src="docs/images/mac-device-list.png" height="360" alt="The Mac device list: paired devices as cards, two per row, with their state, Webcam, Start or Stop Sharing, Open and Forget, then received files and devices available nearby"><br><sub>Mac: the device list</sub></td>
+    <td align="center" valign="top"><img src="docs/images/mac-device-list.png" height="360" alt="The Mac device list: paired devices as cards, two per row, with their state, Webcam, Stop Sharing, Open and Forget, then received files and devices available nearby"><br><sub>Mac: the device list</sub></td>
     <td align="center" valign="top"><img src="docs/images/mac-pair.png" height="360" alt="Pair New Device on the Mac with demo data: steps, a QR code and the 6-digit code for a Mac named Studio Mac"><br><sub>Mac: Pair New Device</sub></td>
   </tr>
   <tr>
@@ -128,8 +128,9 @@ MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone 
   (⌃⌘H), App Switcher (⌃⌘A), Spotlight (⌃⌘K), Rotate (⌃⌘R), Screenshot (⌃⌘S), the Screen/Camera switch (⌃⌘C) and a
   "…" menu; each button shows its name and shortcut on hover. Control-Command keeps clear of the Mac's own shortcuts
   (⌘S, ⌘R, ⌘H, ⌘1 and ⌃⌘F, ⌃⌘Q, ⌃⌘D, ⌃⌘Space stay with macOS and your apps).
-- **Device list.** With no device open, the main window lists every paired device (state, Webcam, Start or Stop
-  Sharing, Open, Forget) and, under Available, the devices nearby with the app open, each with Pair. The menu bar icon
+- **Device list.** With no device open, the main window lists every paired device (state, Webcam, Forget, and Start
+  Sharing, which opens the device's window once its first picture arrives; while it shares, Stop Sharing and Open;
+  Open also shows while only the camera streams) and, under Available, the devices nearby with the app open, each with Pair. The menu bar icon
   lists them too.
 - **Names and appearance.** Devices with the same name are told apart by model (or a short id); right-click a device
   in the list to rename it. Settings, Devices, Appearance: System, Light or Dark.
@@ -433,7 +434,8 @@ The Mac window shows Pair New Device with a QR code (later: Device, Pair New Dev
 - **Enter a Code** in the app: the code under the QR code (or click Copy on the Mac and Paste on the device).
 
 Allow Local Network access on both when asked. Pairing happens once per device. After that the device connects by
-itself when the app is open; click Open (or the device's row) in the device list to see it.
+itself when the app is open; click Start Sharing in the device list: its window opens with the first picture (later,
+Open or the device's card).
 
 ### 5. Fast touch
 
@@ -523,9 +525,11 @@ If you have it, add `ENABLE_MULTITASKING_CAMERA = YES` to your `Config/Signing.l
 - **Device to Mac:** in the device app, Files, Send to Mac: Files or Photos; drop items on the app (iPad); or Share,
   Mirror Howl in any app. They go to `~/Downloads/Mirror Howl`, and a message on the device's window has Show in
   Finder. Received Files (the strip's "…" menu or the Device menu) lists what that device sent, newest first, with
-  files still coming in and their progress: click one to show it in Finder. The device list shows the latest ones from
-  every device with who sent them (Show All for the rest), and Settings, Files lists the recent ones (Clear, Remove
-  from List, Move to Trash).
+  files still coming in and their progress: double-click one to show it in Finder. The device list shows the latest
+  ones from every device with who sent them (Show All for the rest), and Settings, Files lists them all. The three
+  lists stay in step: right-click a file, link or text for Remove from List or Move to Trash, press Delete to take the
+  selected rows off the list, or click **Clear** ("Remove 3 files from the list? The files stay in Finder.", with Move
+  to Trash as the other choice).
 - **Screenshots:** ⌃⌘S, the strip button or the menu saves a PNG of the current picture into your Mac's screenshot
   folder (the one ⌘⇧3 uses, else the Desktop), named like macOS does. Option-drag the picture out of the window to drop
   a PNG anywhere.
