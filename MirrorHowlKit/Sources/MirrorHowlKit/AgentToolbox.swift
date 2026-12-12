@@ -262,7 +262,7 @@ public struct AgentToolbox: MCPToolProvider {
             MCPTool(name: "stop_camera", description: "Turn off the device camera stream.", inputSchema: o([:])),
             MCPTool(name: "get_clipboard", description: "Plain text on the device's clipboard.", inputSchema: o([:])),
             MCPTool(name: "set_clipboard", description: "Put plain text on the device's clipboard.", inputSchema: o(["text": s("Text to copy")], ["text"])),
-            MCPTool(name: "send_file_to_ipad", description: "Send a file to the device's Mirror Howl app; it is saved in Files, On My iPhone or On My iPad, Mirror Howl, Received. Give a path the Mac app can read, or name plus content_base64 for small files. The Mac opens the app if it is not connected. Max 2 GB.",
+            MCPTool(name: "send_file_to_ipad", description: "Send a file to the device's Mirror Howl app; it is saved in Files, On My iPhone or On My iPad, Mirror Howl, Received (Android: Download/Mirror Howl, also listed under Received in the app). Give a path the Mac app can read, or name plus content_base64 for small files. The Mac opens the app if it is not connected. Max 2 GB.",
                     inputSchema: o(["path": s("Path of the file on this Mac"), "name": s("File name when sending content_base64"),
                                     "content_base64": s("File bytes, base64. For small files (up to 20 MB).")])),
             MCPTool(name: "list_received_files", description: "Files the device sent to this Mac (saved in ~/Downloads/Mirror Howl), newest first.",
