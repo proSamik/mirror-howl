@@ -165,4 +165,18 @@ class PeerLinkTest {
         val f = Frame.json(MessageType.SHARE_ITEM, ShareItem(itemId = 2, kind = "link", text = "https://x.com", to = "P"), Channel.FILE)
         assertEquals("""{"itemId":2,"kind":"link","text":"https://x.com","to":"P"}""", f.payload.decodeToString())
     }
+
+    @Test
+    fun awayDevicesComeLastStillThroughTheMacWithWhatToDo() {
+        val peers = listOf(PeerInfo("iphone", "B", "iPhone", away = true), PeerInfo("ipad", "A", "iPad"))
+        val t = SendTargets.list("Studio", true, peers, creds, emptySet())
+        assertEquals(listOf("mac", "A", "B"), t.map { it.id })
+        assertEquals("relay", t[2].route)
+        assertTrue(t[2].available)
+        assertEquals("Open Mirror Howl on iPhone to receive", t[2].note)
+        assertEquals(null, t[1].note)
+        assertEquals("Waiting for iPhone: open Mirror Howl on iPhone to receive.", HoldNotices.waiting("iPhone"))
+        assertEquals("iPhone isn't open. Ask them to open Mirror Howl, then send again.", HoldNotices.notOpen("iPhone"))
+        assertEquals(600L, HoldNotices.HOLD_LIMIT_SECONDS)
+    }
 }
