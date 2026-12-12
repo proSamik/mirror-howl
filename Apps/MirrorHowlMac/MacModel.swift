@@ -263,11 +263,29 @@ final class MacModel {
         let movies = urls.filter { ["mov", "mp4"].contains($0.pathExtension.lowercased()) }
         recordingOrigins.prune(keeping: Set(movies.map(\.lastPathComponent)))
         UserDefaults.standard.set(recordingOrigins.encoded(), forKey: Self.recordingOriginsKey)
-        recordings = recordingOrigins.apply(to: movies.map { url in
+        hiddenRecordings.prune(keeping: Set(movies.map(\.path)))
+        saveHiddenRecordings()
+        recordings = hiddenRecordings.visible(recordingOrigins.apply(to: movies.map { url in
             let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             return ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: Int64(v?.fileSize ?? 0),
                                     receivedAt: v?.contentModificationDate ?? .distantPast, from: "")
-        }).sorted { $0.receivedAt > $1.receivedAt }
+        })).sorted { $0.receivedAt > $1.receivedAt }
+    }
+
+    /// Recordings taken off the lists (the movies stay in Movies, Mirror Howl).
+    private static let hiddenRecordingsKey = "hiddenRecordings"
+    @ObservationIgnored private var hiddenRecordings = HiddenReceivedFiles(paths: UserDefaults.standard.stringArray(forKey: MacModel.hiddenRecordingsKey) ?? [])
+
+    private func saveHiddenRecordings() {
+        UserDefaults.standard.set(hiddenRecordings.array, forKey: Self.hiddenRecordingsKey)
+    }
+
+    /// Takes recordings off the lists only; the movies stay in Movies, Mirror Howl.
+    func removeRecordings(_ files: [ReceivedFileInfo]) {
+        let paths = Set(files.map(\.path))
+        hiddenRecordings.hide(paths)
+        saveHiddenRecordings()
+        recordings.removeAll { paths.contains($0.path) }
     }
 
     /// A recording finished: list its files under the device's Recordings.
@@ -275,11 +293,13 @@ final class MacModel {
         for url in result.files {
             recordingOrigins.record(name: url.lastPathComponent, deviceId: device.id, deviceName: device.name)
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            hiddenRecordings.unhide(url.path)
             recordings.removeAll { $0.path == url.path }
             recordings.insert(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: Int64(size), receivedAt: Date(),
                                                from: device.name, deviceId: device.id), at: 0)
         }
         UserDefaults.standard.set(recordingOrigins.encoded(), forKey: Self.recordingOriginsKey)
+        saveHiddenRecordings()
     }
 
     private func saveReceivedOrigins() {
@@ -302,13 +322,14 @@ final class MacModel {
         received.removeAll { paths.contains($0.path) }
     }
 
-    /// Moves received files to the Trash (the user confirmed) and off the lists.
+    /// Moves received files or recordings to the Trash (the user confirmed) and off the lists.
     func trash(_ files: [ReceivedFileInfo]) {
         var failed: Error?
         for file in files {
             do {
                 try FileManager.default.trashItem(at: URL(fileURLWithPath: file.path), resultingItemURL: nil)
                 received.removeAll { $0.path == file.path }
+                recordings.removeAll { $0.path == file.path }
             } catch {
                 failed = error
             }
@@ -316,16 +337,18 @@ final class MacModel {
         if let failed { toast = FriendlyError.text(for: failed, device: "Mac", context: "move to Trash") }
     }
 
-    /// Takes the selected rows of a Received list off it: files (they stay in Downloads) and links or texts.
+    /// Takes the selected rows of a list off it: files and recordings (they stay in their folders) and links or texts.
     func removeFromList(_ entries: Set<ReceivedEntry>) {
-        var paths: Set<String> = [], ids: Set<UUID> = []
+        var paths: Set<String> = [], movies: Set<String> = [], ids: Set<UUID> = []
         for entry in entries {
             switch entry {
             case .file(let path): paths.insert(path)
+            case .recording(let path): movies.insert(path)
             case .item(let id): ids.insert(id)
             }
         }
         if !paths.isEmpty { removeFromRecent(received.filter { paths.contains($0.path) }) }
+        if !movies.isEmpty { removeRecordings(recordings.filter { movies.contains($0.path) }) }
         if !ids.isEmpty { removeReceivedItems(ids) }
     }
 
@@ -424,12 +447,13 @@ final class MacModel {
                 peer.requestKeyframe(channel: frame.channel)
             }
         case .audioFrame:
+            // Straight from this queue to the live player and a running recording (no main-thread hop per run).
             if let audio = try? AudioFrame(decoding: frame.payload), let id = peer.deviceId {
-                Task { @MainActor in self.device(id)?.recording.currentSession?.deviceAudio(audio) }
+                DeviceSoundRoutes.shared.deliver(audio, from: id)
             }
         case .audioStatus:
             if let status = try? frame.decodeJSON(AudioStatus.self), let id = peer.deviceId {
-                Task { @MainActor in self.device(id)?.recording.audioStatus(status) }
+                Task { @MainActor in self.device(id)?.sound.status(status) }
             }
         case .deviceInfo:
             if let info = try? frame.decodeJSON(DeviceInfo.self), let id = peer.deviceId {
@@ -822,6 +846,10 @@ struct MacDeviceHub: DeviceHub {
         let device = try await model.controller(for: deviceId)
         guard let info = await device.recording.stop() else { throw HubError("\(await device.name) is not being recorded. Call start_recording first.") }
         return info
+    }
+
+    func setDeviceSound(deviceId: String?, on: Bool?, volume: Double?) async throws -> DeviceSoundInfo {
+        try await model.controller(for: deviceId).sound.set(on: on, volume: volume)
     }
 
     func deviceFamily(deviceId: String?) async -> DeviceFamily {
