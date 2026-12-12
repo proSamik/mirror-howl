@@ -1,0 +1,108 @@
+package io.github.prosamik.mirrorhowl.protocol
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+
+/** Direct links and the "Send to" list. The vectors are the Mac's (MirrorHowlKit PeerSharingTests, CryptoKit). */
+class PeerLinkTest {
+    private val secret = ByteArray(32) { 7 }
+    private val ni = ByteArray(16) { 1 }
+    private val nr = ByteArray(16) { 2 }
+    private fun b64(b: ByteArray) = Base64.getEncoder().encodeToString(b)
+
+    @Test
+    fun proofsMatchCryptoKit() {
+        assertEquals("QCNtN04FephmTgW/+mjlmgxiq/ZTuMExNmKTzgEoLcw=", b64(PeerHandshake.replyProof(secret, "A", "B", ni, nr)))
+        assertEquals("2pBEJX9hxA+MPpGf4CkZptVHVOPDLkE0BiVEn76IBRE=", b64(PeerHandshake.authProof(secret, "A", "B", ni, nr)))
+        val p = PeerHandshake.replyProof(secret, "A", "B", ni, nr)
+        assertTrue(PeerHandshake.matches(p, p))
+        assertFalse(PeerHandshake.matches(null, p))
+        assertFalse(PeerHandshake.matches(PeerHandshake.authProof(secret, "A", "B", ni, nr), p))
+        assertFalse(PeerHandshake.matches(PeerHandshake.replyProof(ByteArray(32) { 8 }, "A", "B", ni, nr), p))
+    }
+
+    @Test
+    fun sealedFramesMatchCryptoKitAndOpenInOrder() {
+        val (i2r, r2i) = PeerHandshake.sessionKeys(secret, "A", "B", ni, nr)
+        assertEquals("xknXtRcM6IrnHAUYev1ymEsUuB6mKuvw90gXDaU+ygI=", b64(i2r))
+        val sealer = FrameSealer(i2r)
+        val ping = Frame(MessageType.PING, Channel.CONTROL, byteArrayOf(1, 2, 3))
+        val a = sealer.seal(ping)
+        val b = sealer.seal(ping)
+        assertEquals("+7EGVNN7q0Lhnn62lox4WVSFPNZrhK4n5Q==", b64(a.payload))
+        assertEquals("IO9nZ1c0gHzz/aNgzamJe43ScUN6I389lw==", b64(b.payload))
+        val opener = FrameOpener(i2r)
+        assertEquals(MessageType.PING, opener.open(a).type)
+        assertTrue(opener.open(b).payload.contentEquals(byteArrayOf(1, 2, 3)))
+        // Wrong order, wrong direction, replay, a changed byte: all refused.
+        assertTrue(runCatching { FrameOpener(i2r).open(b) }.isFailure)
+        assertTrue(runCatching { FrameOpener(r2i).open(a) }.isFailure)
+        val replay = FrameOpener(i2r).also { it.open(a) }
+        assertTrue(runCatching { replay.open(a) }.isFailure)
+        val tampered = Frame(MessageType.SEALED, Channel.CONTROL, a.payload.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() })
+        assertTrue(runCatching { FrameOpener(i2r).open(tampered) }.isFailure)
+    }
+
+    @Test
+    fun aWholeChunkSealsAndOpens() {
+        val key = ByteArray(32) { 3 }
+        val chunk = Frame(MessageType.FILE_CHUNK, Channel.FILE, ByteArray(MirrorProtocol.FILE_CHUNK_SIZE + 4) { it.toByte() })
+        val sealed = FrameSealer(key).seal(chunk)
+        assertEquals(chunk.encoded().size + 16, sealed.payload.size)
+        assertTrue(FrameOpener(key).open(sealed).payload.contentEquals(chunk.payload))
+    }
+
+    @Test
+    fun rateLimit() {
+        val l = PeerRateLimiter()
+        repeat(10) { assertTrue(l.allow("h", 0, 1000)) }
+        assertFalse(l.allow("h", 0, 1000))
+        assertTrue(l.allow("other", 0, 1000))
+        assertTrue(l.allow("h", 0, 61_001))
+        repeat(3) { l.failed("bad", 1000) }
+        assertFalse(l.allow("bad", 0, 2000))
+        assertTrue(l.allow("bad", 0, 301_001))
+        assertFalse(l.allow("x", 4, 1000))
+    }
+
+    private val creds = listOf(PeerCredential("android", "P", "realme", ""), PeerCredential("ipad", "I", "iPad", ""))
+
+    @Test
+    fun onlyTheMacMeansNoChoice() {
+        val t = SendTargets.list("Studio", true, emptyList(), creds, setOf("P"))
+        assertEquals(listOf("mac"), t.map { it.id })
+        assertFalse(SendTargets.needsChoice(t))
+    }
+
+    @Test
+    fun peersThroughTheMac() {
+        val t = SendTargets.list("Studio", true, listOf(PeerInfo("ipad", "I", "iPad")), creds, emptySet())
+        assertEquals(listOf("mac", "relay"), t.map { it.route })
+        assertTrue(SendTargets.needsChoice(t))
+        assertEquals("mac", SendTargets.default(t)?.id)
+    }
+
+    @Test
+    fun withoutTheMac() {
+        val t = SendTargets.list("Studio", false, emptyList(), creds, setOf("P"))
+        assertEquals(listOf("Studio", "realme (direct)", "iPad"), t.map { it.title })
+        assertEquals("Open Mirror Howl on iPad to receive", t[2].note)
+        assertEquals("P", SendTargets.default(t)?.id)
+        assertTrue(SendTargets.needsChoice(t))
+        assertFalse(SendTargets.needsChoice(SendTargets.list("Studio", false, emptyList(), creds, emptySet())))
+    }
+
+    @Test
+    fun messagesKeepTheMacsKeys() {
+        val begin = FileBegin(name = "a.png", size = 3, to = "P", transferId = 1)
+        assertEquals("""{"name":"a.png","size":3,"to":"P","transferId":1}""", Frame.json(MessageType.FILE_BEGIN, begin).payload.decodeToString())
+        val creds = Frame(MessageType.PEER_CREDENTIALS, Channel.CONTROL,
+            """{"peers":[{"family":"ipad","id":"I","name":"iPad","secret":"c2VjcmV0"}]}""".encodeToByteArray()).decode<PeerCredentials>()
+        assertEquals("iPad", creds.peers[0].name)
+        val hello = Hello(deviceId = "d", deviceName = "n", features = listOf("peers"), role = "app", token = "t")
+        assertTrue(Frame.json(MessageType.HELLO, hello).payload.decodeToString().contains(""""features":["peers"]"""))
+    }
+}
