@@ -292,6 +292,9 @@ struct ContentView: View {
                 if let status = model.transferStatus {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
                 }
+                ForEach(model.receivedItems.prefix(10)) { item in
+                    ReceivedItemRow(item: item, reuse: { model.reuse(item) }, remove: { model.removeReceivedItem(item) })
+                }
                 ForEach(model.received.prefix(10)) { file in
                     ReceivedRow(file: file, open: { previewURL = URL(fileURLWithPath: file.path) }, saveToPhotos: { model.saveReceivedToPhotos(file) })
                 }
@@ -440,6 +443,30 @@ struct AppHeader: View {
         .padding(.horizontal, 20)
         .padding(.top, 6)
         .padding(.bottom, 2)
+    }
+}
+
+/// A received link (Open; web links only) or text (Copy).
+struct ReceivedItemRow: View {
+    let item: ReceivedShareItem
+    let reuse: () -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        let canOpen = item.kind == .link && ShareItems.webURL(item.text) != nil
+        HStack(spacing: 12) {
+            Image(systemName: item.kind == .link ? "link" : "text.alignleft").foregroundStyle(.secondary).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.headline).lineLimit(1).truncationMode(.middle)
+                Text("From \(item.from)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button(canOpen ? "Open" : "Copy", action: reuse).buttonStyle(.bordered).lineLimit(1).fixedSize()
+        }
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+            Button("Remove from List", systemImage: "trash", role: .destructive, action: remove)
+        }
     }
 }
 
