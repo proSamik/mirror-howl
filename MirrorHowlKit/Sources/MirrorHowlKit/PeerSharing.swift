@@ -18,11 +18,15 @@ public struct PeerInfo: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var id: String
     public var name: String
     public var family: DeviceFamily
+    /// Paired, but its app is not connected to the Mac now: the Mac holds what is sent to it until the app connects
+    /// (`MirrorProtocol.featureHold`). Only listed for connections that said they understand it. Missing: connected.
+    public var away: Bool?
 
-    public init(id: String, name: String, family: DeviceFamily) {
+    public init(id: String, name: String, family: DeviceFamily, away: Bool? = nil) {
         self.id = id
         self.name = name
         self.family = family
+        self.away = away
     }
 }
 
@@ -363,20 +367,26 @@ public struct SendTarget: Sendable, Equatable, Identifiable {
 public enum SendTargets {
     public static let macId = "mac"
 
-    /// What the picker lists. With the Mac connected: the Mac, then the devices connected to it (through the Mac).
+    /// What the picker lists. With the Mac connected: the Mac, then the devices connected to it (through the Mac), then
+    /// the paired devices whose app is away (still through the Mac, which holds the file until the app opens).
     /// Without: the Mac greyed out, then each paired device, "(direct)" when it is found on the network, else greyed
     /// out with what to do.
     public static func list(macName: String, macConnected: Bool, macPeers: [PeerInfo], credentials: [PeerCredential],
                             reachable: Set<String>) -> [SendTarget] {
         func byName(_ a: SendTarget, _ b: SendTarget) -> Bool { a.title.localizedStandardCompare(b.title) == .orderedAscending }
         if macConnected {
-            let peers = macPeers.map { SendTarget(id: $0.id, title: $0.name, family: $0.family, route: .relay($0.id)) }.sorted(by: byName)
-            return [SendTarget(id: macId, title: macName, family: nil, route: .mac)] + peers
+            // Devices whose app is away come after the others: the Mac holds what goes to them until the app opens.
+            let peers = macPeers.map { p in
+                SendTarget(id: p.id, title: p.name, family: p.family, route: .relay(p.id),
+                           note: p.away == true ? HoldNotices.openToReceive(p.name) : nil)
+            }
+            let here = peers.filter { $0.note == nil }.sorted(by: byName), away = peers.filter { $0.note != nil }.sorted(by: byName)
+            return [SendTarget(id: macId, title: macName, family: nil, route: .mac)] + here + away
         }
         let mac = SendTarget(id: macId, title: macName, family: nil, route: .unavailable, note: "Not connected")
         let peers = credentials.map { c -> SendTarget in
             if reachable.contains(c.id) { return SendTarget(id: c.id, title: "\(c.name) (direct)", family: c.family, route: .direct(c.id)) }
-            let note = c.family.isApple ? "Open Mirror Howl on \(c.name) to receive" : "Open Mirror Howl on \(c.name), on the same Wi-Fi"
+            let note = c.family.isApple ? HoldNotices.openToReceive(c.name) : "Open Mirror Howl on \(c.name), on the same Wi-Fi"
             return SendTarget(id: c.id, title: c.name, family: c.family, route: .unavailable, note: note)
         }
         return [mac] + peers.filter(\.isAvailable).sorted(by: byName) + peers.filter { !$0.isAvailable }.sorted(by: byName)
