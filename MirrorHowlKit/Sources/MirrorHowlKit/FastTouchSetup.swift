@@ -88,7 +88,7 @@ public struct FastTouchSetup: Sendable, Equatable {
             Step(kind: .paired, state: paired, title: "Paired with this Mac",
                  fix: "Connect it to this Mac with a cable once and tap Trust on the \(device)."),
             Step(kind: .developerMode, state: devMode, title: "Developer Mode on",
-                 fix: "On the \(device): Settings, Privacy & Security, Developer Mode. Turn it on, restart, tap Turn On and enter the passcode. The switch appears only after the \(device) has been connected to a Mac once."),
+                 fix: "On the \(device): Settings, Privacy & Security, Developer Mode. Turn it on, restart, tap Enable and enter the passcode. The switch appears only after the \(device) has been connected to a Mac once."),
             Step(kind: .osVersion, state: osState, title: "\(os) \(Self.minimumMajorVersion) or later", fix: osFix),
             Step(kind: .ready, state: ready ? .done : .missing, title: "Fast touch ready", fix: readyFix),
         ]
@@ -128,7 +128,7 @@ public struct FastTouchSetup: Sendable, Equatable {
                     parts.append("Then turn on Developer Mode in Settings, Privacy & Security, Developer Mode, and restart the \(device).")
                 }
             case .developerMode:
-                parts.append("Developer Mode is off. Turn it on in Settings, Privacy & Security, Developer Mode, then restart the \(device) and tap Turn On.")
+                parts.append("Developer Mode is off. Turn it on in Settings, Privacy & Security, Developer Mode, then restart the \(device) and tap Enable.")
             case .osVersion:
                 parts.append("The \(device) has \(os) \(facts.osVersion ?? "older than \(Self.minimumMajorVersion)"); fast touch needs \(os) \(Self.minimumMajorVersion) or later (Settings, General, Software Update).")
             case .ready:
