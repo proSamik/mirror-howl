@@ -17,10 +17,13 @@
 
 # Mirror Howl
 
-Mirror your iPhone, iPad or Android phone or tablet to your Mac, control it with the mouse and keyboard, use its
-camera with full control (and as a Mac webcam), and let AI agents see and control it through an MCP server built into
-the Mac app. iPhone and iPad connect over a direct peer-to-peer Wi-Fi link (like AirDrop); Android connects over your
-Wi-Fi network.
+Share and control your iPhone, iPad or Android phone or tablet screen from your Mac: by hand with the mouse and
+keyboard, or through AI agents with the MCP server built into the Mac app. It works like Apple's iPhone Mirroring (a
+Mac window you click and type into), but also for iPad and Android, and agents can use it too. There is no camera
+limit: the device camera keeps working while you mirror, you control it from the Mac (lens, zoom, focus, exposure and
+more), and it can be your Mac webcam in any app. On Android you don't need Developer Mode, USB debugging or adb:
+control goes through Mirror Howl's own accessibility service. iPhone and iPad connect over a direct peer-to-peer Wi-Fi
+link (like AirDrop); Android connects over your Wi-Fi network.
 
 > **Try it on iPhone or iPad with TestFlight:** <https://testflight.apple.com/join/3zDd4t7f>
 >
@@ -37,7 +40,19 @@ Wi-Fi network.
 - iPhone (iOS 26 or later) and iPad (iPadOS 26 or later). Fast touch, typing and the agent tools need iOS/iPadOS 27
   with Developer Mode.
 - Android phones and tablets (Android 10 or later): mirroring, control through the app's accessibility service
-  (touch, gestures, Home, Back, Recents and typing), camera, files and the agent tools. See [Android](#android).
+  (touch, gestures, Home, Back, Recents and typing), camera, files and the agent tools. No Developer Mode, USB
+  debugging or adb; a sideloaded APK may need **Allow restricted settings** once before the accessibility service
+  can be turned on. See [Android](#android).
+
+### Mirror Howl vs iPhone Mirroring
+
+| | Apple iPhone Mirroring | Mirror Howl |
+| --- | --- | --- |
+| Mirror and control from a Mac window | iPhone | iPhone, iPad and Android |
+| Device camera while mirrored | No ("Access to the iPhone camera and mic is not available in iPhone Mirroring", [Apple](https://support.apple.com/en-us/120421)) | Yes: controlled from the Mac, and usable as a Mac webcam (Mirror Howl Camera) |
+| AI agents | No | Yes, a built-in MCP server |
+| Android Developer Mode needed | Not supported | No (accessibility service) |
+| iOS/iPadOS Developer Mode needed | No | For fast touch and the agent tools, yes (iOS/iPadOS 27); mirroring alone works without it |
 
 This is an open-source project. Every [release](https://github.com/proSamik/mirror-howl/releases/latest) has ready
 files: the Mac app (a notarized DMG), the Android app (APK) and an iPhone and iPad app to sideload (IPA). On iPhone and
