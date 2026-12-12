@@ -45,6 +45,7 @@ struct ReceivedFilesPanel: View {
                 } header: {
                     ReceivedHeader(title: "Received")
                 }
+                ReceivedItemsSection(showsDevice: true, now: context.date)
                 if !model.recordings.isEmpty {
                     Section {
                         ForEach(model.recordings) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true) }
@@ -73,6 +74,7 @@ struct ReceivedFilesPanel: View {
                 } header: {
                     ReceivedHeader(title: "Received")
                 }
+                ReceivedItemsSection(deviceId: device.id, now: context.date)
                 if !panel.earlier.isEmpty {
                     Section("Earlier") {
                         ForEach(panel.earlier) { ReceivedFileRow(file: $0, now: context.date) }
