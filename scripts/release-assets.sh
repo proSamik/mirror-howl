@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
     --no-upload) UPLOAD=0 ;;
     --testflight) TESTFLIGHT=1 ;;
     --only) ONLY="${2:?--only needs a list}"; shift ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
   shift
