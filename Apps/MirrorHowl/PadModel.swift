@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 import Network
 import Observation
@@ -118,10 +119,34 @@ final class PadModel {
 
     /// Not in the background, as last told to the Mac.
     @ObservationIgnored private var inFront = false
+    @ObservationIgnored private var volumeObservation: NSKeyValueObservation?
 
     /// The app went to the background or came back. The broadcast extension is a separate process and keeps sharing the
     /// screen either way; only the camera depends on the app (iPhone pauses it in the background). The Mac is told
     /// whether the app is in front, so it knows whether to go back to another app after it brought this one forward.
+    /// What the Mac is told about the app: in front, sharing, and while in front the system volume (the Mac keeps the
+    /// device silent while it plays its sound and puts this level back; the broadcast extension cannot read it).
+    private func appState() -> AppState {
+        if inFront { watchVolume() }
+        return AppState(inFront: inFront, sharing: settings.isBroadcasting,
+                        volume: inFront ? Double(AVAudioSession.sharedInstance().outputVolume) : nil)
+    }
+
+    /// The volume reads right, and changes are seen, with an active session: an ambient one, mixed with others,
+    /// plays nothing and stops no other app.
+    private func watchVolume() {
+        guard volumeObservation == nil else { return }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.ambient, options: [.mixWithOthers])
+        try? session.setActive(true)
+        volumeObservation = session.observe(\.outputVolume) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, self.inFront else { return }
+                self.control?.send(.json(.appState, self.appState()))
+            }
+        }
+    }
+
     func scenePhaseChanged(active: Bool, inFront: Bool) {
         if active != isActive { isActive = active; updateDirectSharing() }
         if active { cameBack() } else if !inFront { leftForBackground() }
@@ -135,7 +160,7 @@ final class PadModel {
         }
         if inFront != self.inFront {
             self.inFront = inFront
-            control?.send(.json(.appState, AppState(inFront: inFront, sharing: settings.isBroadcasting)))
+            control?.send(.json(.appState, appState()))
         }
         guard cameraOn else { return }
         if active {
@@ -566,7 +591,7 @@ final class PadModel {
             sendDeviceInfo()
             // The scene phase is only reported on changes; read it now for this connection.
             inFront = UIApplication.shared.applicationState != .background
-            client.send(.json(.appState, AppState(inFront: inFront, sharing: settings.isBroadcasting)))
+            client.send(.json(.appState, appState()))
             if cameraOn { Task { await startCamera() } }
         case .connecting:
             connectionStatus = "Connecting"
