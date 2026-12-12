@@ -738,6 +738,24 @@ object MirrorEngine {
 
     fun chooseTarget(id: String) = _state.update { it.copy(sendTargetId = id) }
 
+    /** For tests from adb (see MainActivity): looks for the target up to 30 s (direct ones too), then sends to it. */
+    fun testSend(id: String, uris: List<Uri>, texts: List<String>) {
+        post { if (settings.peerCredentials.isNotEmpty()) peerFinder.start() }
+        Thread {
+            repeat(30) {
+                post { refreshTargets() }
+                Thread.sleep(1_000)
+                if (_state.value.sendTargets.any { it.id == id && it.available }) {
+                    Log.i(TAG, "send test: to $id")
+                    chooseTarget(id)
+                    sendFiles(uris, texts)
+                    return@Thread
+                }
+            }
+            Log.i(TAG, "send test: $id not reachable")
+        }.start()
+    }
+
     /** Shared from another app: straight to the Mac when it is the only place to go (as before), else ask first. */
     fun share(uris: List<Uri>, texts: List<String> = emptyList()) = post {
         refreshTargets()
@@ -799,6 +817,7 @@ object MirrorEngine {
             return result?.ok == true
         } catch (e: Exception) {
             val early = acks.peek()?.takeIf { !it.ok }?.error
+            Log.w(TAG, "send to ${target.title} failed: ${early ?: e.message}")
             _state.update { it.copy(transfer = early ?: "Could not send: ${e.message}") }
             return false
         } finally {
@@ -840,6 +859,7 @@ object MirrorEngine {
             }
             sendItems(texts, credential.name, null, true, session::send) { id, q -> acks[id] = q }
         } catch (e: Exception) {
+            Log.w(TAG, "direct send to ${credential.name} failed: ${e.message}")
             _state.update { it.copy(transfer = "Could not send to ${credential.name}: ${e.message}") }
         } finally {
             session.close()
