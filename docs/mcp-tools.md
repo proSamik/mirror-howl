@@ -88,6 +88,8 @@ Everything goes through iOS 27's CoreDevice developer services over the tunnel m
 | `set_clipboard` | `text` | Puts text on the device clipboard | pasteboard service |
 | `send_file_to_ipad` | `path`, or `name` + `content_base64` (up to 20 MB) | Sends a file to the device app (Files, Mirror Howl, Received) | the device app (opened with the app service if needed) |
 | `list_received_files` | none | Files the devices sent to the Mac, newest first, with the sender (`from`, `deviceId`) when known | the Mac |
+| `start_recording` | `mode` (`clean` or `demo`), `sound` (boolean); both default to the Mac app's Recording settings | JSON: `recording`, `mode`, `sound`, `microphone`, the folder or file in `path`, `note` | the Mac |
+| `stop_recording` | none | JSON: `path` (the first file), `paths` (all of them when Clean split the recording), `durationSeconds`, `note` | the Mac |
 | `wait` | `ms` (max 10000) | Text | the Mac |
 
 Notes:
