@@ -72,8 +72,14 @@ public struct DeviceControl: Sendable {
         return touch
     }
 
-    func service() async throws -> any DeviceServices {
-        guard let services, await touch?.isReady() ?? true else { throw HubError(await notReady()) }
+    /// The CoreDevice services (iPhone and iPad). A device whose control works but has no such services (Android)
+    /// says so, rather than that its control is off.
+    func service(_ what: String = "This") async throws -> any DeviceServices {
+        guard let services else {
+            if let touch, await touch.isReady() { throw HubError("\(what) isn't available on this device.") }
+            throw HubError(await notReady())
+        }
+        guard await touch?.isReady() ?? true else { throw HubError(await notReady()) }
         return services
     }
 
@@ -180,15 +186,23 @@ public struct DeviceControl: Sendable {
 
     // MARK: Services
 
-    public func launchApp(bundleId: String) async throws { try await service().launchApp(bundleId: bundleId) }
-    public func installedApps() async throws -> [InstalledApp] { try await service().installedApps() }
-    public func clipboardText() async throws -> String? { try await service().clipboardText() }
-    public func setClipboardText(_ text: String) async throws { try await service().setClipboardText(text) }
-    public func screenshotPNG() async throws -> Data { try await service().screenshotPNG() }
-    public func isLocked() async throws -> Bool { try await service().isLocked() }
-    public func orientation() async throws -> InterfaceOrientation { try await service().interfaceOrientation() }
+    /// Opens an app: CoreDevice on iPhone and iPad; on Android the phone opens it itself (a global action through its
+    /// accessibility service, the same path as taps), by package name.
+    public func launchApp(bundleId: String) async throws {
+        if services == nil, let touch {
+            guard await touch.isReady() else { throw HubError(await notReady()) }
+            if try await touch.globalAction(AndroidInjector.openAppAction(bundleId)) { return }
+        }
+        try await service("Opening apps").launchApp(bundleId: bundleId)
+    }
+    public func installedApps() async throws -> [InstalledApp] { try await service("Listing apps").installedApps() }
+    public func clipboardText() async throws -> String? { try await service("The clipboard").clipboardText() }
+    public func setClipboardText(_ text: String) async throws { try await service("The clipboard").setClipboardText(text) }
+    public func screenshotPNG() async throws -> Data { try await service("A screenshot from the device").screenshotPNG() }
+    public func isLocked() async throws -> Bool { try await service("The lock state").isLocked() }
+    public func orientation() async throws -> InterfaceOrientation { try await service("The orientation").interfaceOrientation() }
 
     public func rotate(to target: InterfaceOrientation?) async throws -> Rotation.Outcome {
-        try await Rotation.rotate(to: target, services: service())
+        try await Rotation.rotate(to: target, services: service("Rotating"))
     }
 }
