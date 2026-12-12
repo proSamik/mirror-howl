@@ -125,27 +125,85 @@ struct AgentClientsTests {
 
     @Test func aFileWithCommentsIsNeverWritten() throws {
         let home = try TempHome()
-        let jsonc = "{\n  // my servers\n  \"servers\": {}\n}\n"
-        try home.write("Library/Application Support/Code/User/mcp.json", jsonc)
+        let jsonc = "{\n  // my servers\n  \"mcpServers\": {}\n}\n"
+        try home.write(".cursor/mcp.json", jsonc)
         let c = connector(home)
-        #expect(c.status(.vscode).error != nil)
-        #expect(throws: HubError.self) { try c.connect(.vscode) }
-        #expect(home.read("Library/Application Support/Code/User/mcp.json") == jsonc)
-        #expect(!home.exists("Library/Application Support/Code/User/mcp.json.mirror-howl-backup"))
+        #expect(c.status(.cursor).error != nil)
+        #expect(throws: HubError.self) { try c.connect(.cursor) }
+        #expect(home.read(".cursor/mcp.json") == jsonc)
+        #expect(!home.exists(".cursor/mcp.json.mirror-howl-backup"))
     }
 
-    @Test func vsCodeUsesServersWithTypeHTTP() throws {
+    static let vsCodeProfile = "Library/Application Support/Code/User/mcp.json"
+    static let copilotGlobal = ".copilot/mcp-config.json"
+
+    /// VS Code's MCP configuration reference: new configurations go to Copilot Global (`~/.copilot/mcp-config.json`,
+    /// `mcpServers`); the profile `mcp.json` is deprecated.
+    @Test func vsCodeGoesToCopilotGlobal() throws {
         let home = try TempHome()
         try FileManager.default.createDirectory(at: home.url.appendingPathComponent("Library/Application Support/Code"), withIntermediateDirectories: true)
         let c = connector(home)
         #expect(c.status(.vscode).installed && !c.status(.vscode).connected)
+        #expect(c.status(.vscode).configPath.hasSuffix(Self.copilotGlobal))
         try c.connect(.vscode)
-        let json = try ConfigJSON.parse(try #require(home.read("Library/Application Support/Code/User/mcp.json")))
-        #expect(json["servers"]?["mirror-howl"]?["type"]?.stringValue == "http")
-        #expect(json["servers"]?["mirror-howl"]?["url"]?.stringValue == url)
+        let json = try ConfigJSON.parse(try #require(home.read(Self.copilotGlobal)))
+        let e = try #require(json["mcpServers"]?["mirror-howl"])
+        #expect(e["type"]?.stringValue == "http")
+        #expect(e["url"]?.stringValue == url)
+        #expect(e["headers"]?["Authorization"]?.stringValue == "Bearer \(token)")
+        #expect(e["tools"]?.arrayValue?.compactMap(\.stringValue) == ["*"])
+        #expect(!home.exists(Self.vsCodeProfile)) // nothing new in the deprecated place
         // A new file holds a token: readable by its owner only.
-        let perms = try FileManager.default.attributesOfItem(atPath: home.url.appendingPathComponent("Library/Application Support/Code/User/mcp.json").path)[.posixPermissions] as? Int
+        let perms = try FileManager.default.attributesOfItem(atPath: home.url.appendingPathComponent(Self.copilotGlobal).path)[.posixPermissions] as? Int
         #expect(perms == 0o600)
+        #expect(c.status(.vscode).current)
+        try c.remove(.vscode)
+        #expect(!c.status(.vscode).connected)
+    }
+
+    @Test func copilotHomeIsHonoured() throws {
+        let home = try TempHome()
+        let env = AgentClientEnvironment(home: home.url, variables: ["COPILOT_HOME": home.url.appendingPathComponent("cop").path], findTool: { _ in nil })
+        let c = AgentConnector(environment: env, url: url, token: token)
+        try c.connect(.vscode)
+        #expect(home.exists("cop/mcp-config.json"))
+    }
+
+    /// An entry in the deprecated profile mcp.json is found (connected, not current), moved by Connect (the rest of
+    /// that file stays), and Remove cleans both places.
+    @Test func vsCodeMovesTheOldProfileEntry() throws {
+        let home = try TempHome()
+        try home.write(Self.vsCodeProfile, #"{"servers": {"other": {"type": "stdio", "command": "x"}, "mirror-howl": {"type": "http", "url": "http://127.0.0.1:48300/mcp", "headers": {"Authorization": "Bearer old"}}}, "inputs": []}"#)
+        let c = connector(home)
+        let before = c.status(.vscode)
+        #expect(before.connected && !before.current && before.entries == ["mirror-howl"])
+        #expect(c.savedConnection(.vscode)?.authorization == "Bearer old")
+        let after = try c.connect(.vscode)
+        #expect(after.connected && after.current && after.entries == ["mirror-howl"])
+        let old = try ConfigJSON.parse(try #require(home.read(Self.vsCodeProfile)))
+        #expect(old["servers"]?["mirror-howl"] == nil)
+        #expect(old["servers"]?["other"]?["command"]?.stringValue == "x")
+        #expect(old["inputs"] != nil)
+        #expect(c.savedConnection(.vscode)?.authorization == "Bearer \(token)")
+        // Back in the old place by hand, then Remove: gone from both.
+        try home.write(Self.vsCodeProfile, #"{"servers": {"mirrorhowl": {"type": "http", "url": "http://localhost:48300/mcp"}}}"#)
+        try c.remove(.vscode)
+        #expect(!c.status(.vscode).connected)
+        #expect(try ConfigJSON.parse(try #require(home.read(Self.vsCodeProfile)))["servers"]?["mirrorhowl"] == nil)
+    }
+
+    /// The old profile file with comments (allowed there) is left alone; Connect still writes the new place.
+    @Test func vsCodeOldFileWithCommentsIsLeftAlone() throws {
+        let home = try TempHome()
+        let jsonc = "{\n  // my servers\n  \"servers\": {}\n}\n"
+        try home.write(Self.vsCodeProfile, jsonc)
+        let c = connector(home)
+        #expect(c.status(.vscode).error == nil)
+        try c.connect(.vscode)
+        #expect(c.status(.vscode).current)
+        #expect(home.read(Self.vsCodeProfile) == jsonc)
+        try c.remove(.vscode)
+        #expect(home.read(Self.vsCodeProfile) == jsonc)
     }
 
     @Test func claudeDesktopGetsTheStdioBridge() throws {
