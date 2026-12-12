@@ -169,7 +169,7 @@ struct MCPServerTests {
                                      "long_press", "swipe", "type_text", "press_button", "launch_app", "list_apps", "wait",
                                      "tap_element", "start_screen_share", "stop_screen_share", "start_camera", "stop_camera",
                                      "get_clipboard", "set_clipboard", "send_file_to_ipad", "list_received_files", "system_action", "press_shortcut", "get_orientation", "set_orientation",
-                                     "get_camera_capabilities", "set_camera", "start_recording", "stop_recording"]
+                                     "get_camera_capabilities", "set_camera", "start_recording", "stop_recording", "set_device_sound"]
         #expect(names == expected)
         for t in tools {
             #expect(t["inputSchema"]?["type"] == "object")
@@ -306,7 +306,7 @@ struct MCPHTTPHarnessTests {
         let (s2, _) = try await call(["jsonrpc": "2.0", "method": "notifications/initialized"])
         #expect(s2 == 202)
         let (_, list) = try await call(["jsonrpc": "2.0", "id": 2, "method": "tools/list"])
-        #expect(list["result"]?["tools"]?.arrayValue?.count == 31)
+        #expect(list["result"]?["tools"]?.arrayValue?.count == 32)
         let (_, shot) = try await call(["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "screenshot", "arguments": [:]]])
         #expect(shot["result"]?["isError"] == true)
         #expect(shot["result"]?["content"]?.arrayValue?.first?["text"]?.stringValue?.contains("No device is connected") == true)
