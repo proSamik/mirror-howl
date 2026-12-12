@@ -61,6 +61,8 @@ final class MacModel {
     @ObservationIgnored private var server: MirrorServer?
     @ObservationIgnored private let udpVideo = UDPVideoServer()
     @ObservationIgnored private var peers: [UUID: PeerConnection] = [:]
+    /// Files passed from one device to another (docs/file-sharing.md).
+    @ObservationIgnored let fileRelay = FileRelay()
 
     init() {
         let saved = UserDefaults.standard.data(forKey: "pairedDevices").flatMap { try? JSONDecoder().decode([PairedDevice].self, from: $0) } ?? []
@@ -355,6 +357,7 @@ final class MacModel {
             }
         case .fileBegin, .fileChunk, .fileEnd, .fileCancel:
             guard peer.role == .app || peer.role == .share, let id = peer.deviceId else { return }
+            if fileRelay.handle(frame, from: peer) { return }
             if peer.fileReceiver == nil, let folder = try? MacFolders.received() {
                 peer.setFileReceiver(FileReceiver(directory: folder))
             }
@@ -366,6 +369,7 @@ final class MacModel {
             }
             Task { @MainActor in self.fileEvent(event, deviceId: id) }
         case .fileAck:
+            if fileRelay.handle(frame, from: peer) { return }
             if let ack = try? frame.decodeJSON(FileAck.self), let id = peer.deviceId {
                 Task { @MainActor in self.device(id)?.fileAckReceived(ack) }
             }
@@ -392,8 +396,10 @@ final class MacModel {
             peer.sendAndClose(.json(.authResult, AuthResult(ok: false, error: "This Mac does not know this device any more. Forget the Mac in Mirror Howl on the device and pair again.")))
             return
         }
+        peer.features = Set(hello.features ?? [])
         attach(peer, deviceId: paired.deviceId, name: hello.deviceName, role: hello.role)
         peer.send(.json(.authResult, AuthResult(ok: true, macName: Self.macName, connection: connectionMode, features: MirrorProtocol.features)))
+        broadcastPeerState()
         // The share extension only sends files: no video, so no UDP.
         if hello.role != .share { offerUDP(peer, token: paired.token, deviceId: paired.deviceId, role: hello.role) }
     }
@@ -417,6 +423,7 @@ final class MacModel {
         attach(peer, deviceId: device.deviceId, name: device.name, role: .app)
         peer.send(.json(.pairResult, PairResult(ok: true, token: device.token, macName: Self.macName, features: MirrorProtocol.features)))
         offerUDP(peer, token: device.token, deviceId: device.deviceId, role: .app)
+        broadcastPeerState()
     }
 
     private func attach(_ peer: PeerConnection, deviceId: String, name: String, role: PeerRole) {
@@ -435,8 +442,43 @@ final class MacModel {
         controller.reofferUDP = { [weak self] peer in self?.reofferUDP(peer) }
         controller.onSharingStarted = { [weak self] in self?.sharingStarted(deviceId) }
         controller.onIdentityChange = { [weak self] in self?.refreshNames() }
+        if role == .app { fileRelay.register(peer, deviceId: deviceId) }
         refreshNames()
         controller.attach(peer, role: role)
+    }
+
+    // MARK: Device-to-device sharing
+
+    /// The Mac's own key; every pair's secret for direct sharing comes from it and both pairing tokens.
+    private static var peerMasterKey: Data {
+        if let saved = UserDefaults.standard.string(forKey: "peerMasterKey").flatMap({ Data(base64Encoded: $0) }), saved.count == 32 { return saved }
+        let key = PeerSecrets.makeMasterKey()
+        UserDefaults.standard.set(key, forKey: "peerMasterKey")
+        return Data(base64Encoded: key)!
+    }
+
+    /// Tells every device app that reads them which other devices are connected now (`peerList`), and gives it the
+    /// secrets for each other paired device (`peerCredentials`, app connections only). Each is sent only when it
+    /// changed for that connection. Called when devices connect, leave, pair, are forgotten or renamed.
+    func broadcastPeerState() {
+        fileRelay.setNames(displayNames)
+        let receivers = fileRelay.receivers()
+        for peer in peers.values {
+            guard let id = peer.deviceId, peer.role == .app || peer.role == .share, peer.features.contains(MirrorProtocol.featurePeers) else { continue }
+            let list = PeerList(peers: receivers.filter { $0 != id }.map { PeerInfo(id: $0, name: displayName($0), family: family(of: $0) ?? .ipad) }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+            sendIfChanged(.json(.peerList, list), to: peer)
+            guard peer.role == .app, let me = pairing.devices.first(where: { $0.deviceId == id }) else { continue }
+            let credentials = PeerSecrets.credentials(for: me, among: pairing.devices, master: Self.peerMasterKey,
+                                                      name: { self.displayName($0.deviceId) }, family: { self.family(of: $0.deviceId) ?? .ipad })
+            sendIfChanged(.json(.peerCredentials, credentials), to: peer)
+        }
+    }
+
+    private func sendIfChanged(_ frame: Frame, to peer: PeerConnection) {
+        guard peer.lastPeerMessages[frame.type] != frame.payload else { return }
+        peer.lastPeerMessages[frame.type] = frame.payload
+        peer.send(frame)
     }
 
     /// After the device is trusted: offer the UDP video path (it keeps TCP if UDP does not get through).
@@ -454,8 +496,10 @@ final class MacModel {
 
     private func peerClosed(_ peer: PeerConnection) {
         udpVideo.remove(peer: peer)
+        fileRelay.connectionClosed(peer)
         if incomingApproval?.peer === peer { incomingApproval = nil } // the device gave up waiting
         peers.removeValue(forKey: peer.id)
+        if peer.role == .app { broadcastPeerState() }
         guard let id = peer.deviceId, let controller = device(id) else { return }
         controller.detach(peer)
     }
@@ -492,6 +536,7 @@ final class MacModel {
     func refreshNames() {
         displayNames = DeviceNames.display(pairing.devices.map { nameEntry(id: $0.deviceId, name: $0.name) })
         for d in devices { d.name = displayNames[d.id] ?? d.reportedName }
+        broadcastPeerState()
     }
 
     /// Rename on the Mac (empty: the device's own name again). Used everywhere, MCP included.
