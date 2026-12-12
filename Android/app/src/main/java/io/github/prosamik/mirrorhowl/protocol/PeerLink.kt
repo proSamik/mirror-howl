@@ -133,3 +133,43 @@ object SendTargets {
         return available.isNotEmpty() && !(available.size == 1 && available[0].route == "mac")
     }
 }
+
+/** Links and text, as in MirrorHowlKit's ShareItems. */
+object ShareItems {
+    const val MAX_TEXT_BYTES = 100 * 1024
+
+    /** One http(s) URL alone is a link; anything else is text. */
+    fun make(itemId: Long, raw: String, title: String? = null): ShareItem {
+        val t = raw.trim()
+        val link = t.none { it.isWhitespace() } && webUrl(t) != null
+        return ShareItem(itemId = itemId, kind = if (link) "link" else "text", text = if (link) t else raw, title = title)
+    }
+
+    fun problem(item: ShareItem): String? = when {
+        item.text.isBlank() -> "Nothing to share."
+        item.text.encodeToByteArray().size > MAX_TEXT_BYTES -> "The text is larger than 100 KB."
+        (item.title?.length ?: 0) > 2048 -> "The title is too long."
+        item.kind != "link" && item.kind != "text" -> "Unknown item."
+        else -> null
+    }
+
+    /** Only http and https open by themselves; anything else is shown. */
+    fun webUrl(text: String): java.net.URI? {
+        val u = runCatching { java.net.URI(text.trim()) }.getOrNull() ?: return null
+        val scheme = u.scheme?.lowercase() ?: return null
+        return if ((scheme == "http" || scheme == "https") && !u.host.isNullOrEmpty()) u else null
+    }
+
+    fun headline(kind: String, text: String, title: String?): String = if (kind == "link") {
+        title?.takeIf { it.isNotEmpty() } ?: webUrl(text)?.host ?: text
+    } else {
+        val line = text.lineSequence().firstOrNull() ?: text
+        if (line.length > 80) line.take(80) + "…" else line
+    }
+}
+
+/** A link or text this phone received, for the Received list. */
+@kotlinx.serialization.Serializable
+data class ReceivedShare(val from: String, val kind: String, val receivedAt: Long, val text: String, val title: String? = null) {
+    val headline: String get() = ShareItems.headline(kind, text, title)
+}
