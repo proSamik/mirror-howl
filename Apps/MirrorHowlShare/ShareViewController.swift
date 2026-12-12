@@ -10,6 +10,7 @@ import MirrorHowlKit
 /// whether the app is open, in the background or not running. The Mac saves the files in ~/Downloads/Mirror Howl.
 final class ShareViewController: UIViewController {
     private let state = ShareState()
+    private var work: Task<Void, Never>?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -20,10 +21,18 @@ final class ShareViewController: UIViewController {
         view.addSubview(host.view)
         host.didMove(toParent: self)
         let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
-        Task { await state.send(providers) }
+        work = Task { await state.send(providers) }
+    }
+
+    /// Gone without Done or Cancel (the sheet was swiped away): nothing more is sent from this share.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        work?.cancel()
+        state.cancel()
     }
 
     private func finish() {
+        work?.cancel()
         state.cancel()
         extensionContext?.completeRequest(returningItems: nil)
     }
@@ -37,15 +46,15 @@ final class ShareState {
     var progress: Double = 0
     var finished = false
     var failed = false
-    /// "Send to": shown only when there is somewhere else than the Mac to send to.
+    /// "Send to": shown only when there is somewhere else than the Mac to send to. A new one for every share, so it
+    /// starts on the Mac (never on an earlier share's device), and it sends only on Send, to the row shown checked.
     var choosing = false
-    var targets: [SendTarget] = []
-    var selectedId = SendTargets.macId
-    private var userPicked = false
+    private(set) var choice = SendChoice()
+    /// Cancel, Done or the sheet went away: nothing more goes out.
+    private var cancelled = false
 
     func pick(_ id: String) {
-        selectedId = id
-        userPicked = true
+        choice.pick(id)
     }
 
     private let settings = SharedSettings()
@@ -55,7 +64,7 @@ final class ShareState {
     private var macPeers: [PeerInfo] = []
     private var direct: [String: NWEndpoint] = [:]
     private let browser = PeerBrowser()
-    private var choice: CheckedContinuation<SendTarget?, Never>?
+    private var waiting: CheckedContinuation<SendTarget?, Never>?
 
     func send(_ providers: [NSItemProvider]) async {
         guard let token = settings.token, settings.isPaired else {
@@ -101,18 +110,20 @@ final class ShareState {
         if macConnected { try? await Task.sleep(for: .milliseconds(300)) } // the peer list follows the hello's answer
         refreshTargets()
 
-        var target = SendTargets.defaultTarget(targets)
-        if SendTargets.needsChoice(targets) {
+        // With only the Mac to send to, it goes there at once (no sheet); otherwise only on Send.
+        var target = choice.selected
+        if SendTargets.needsChoice(choice.targets) {
             choosing = true
             title = "Send to"
             detail = summary(urls)
-            target = await withCheckedContinuation { choice = $0 }
+            target = await withCheckedContinuation { waiting = $0 }
             choosing = false
-            guard target != nil else { return }
+            guard target != nil, !cancelled else { return }
         } else if !macConnected {
             return fail(FriendlyError.message(problem ?? .macNotFound, mac: settings.macName).text)
         }
         guard let target else { return fail(FriendlyError.message(.macNotFound, mac: settings.macName).text) }
+        guard !cancelled else { return }
 
         switch target.route {
         case .direct(let id):
@@ -138,6 +149,7 @@ final class ShareState {
     private func sendItems(to relay: String?, from me: (id: String, name: String)?, name: String,
                            via: @escaping (Frame) async throws -> Void) async -> String? {
         for var item in items {
+            guard !cancelled else { return "Sending was cancelled." }
             item.to = relay
             item.from = me?.id
             item.fromName = me?.name
@@ -153,25 +165,23 @@ final class ShareState {
     }
 
     private func refreshTargets() {
-        targets = SendTargets.list(macName: settings.macName ?? "Mac", macConnected: macConnected, macPeers: macPeers,
-                                   credentials: settings.peerCredentials, reachable: Set(direct.keys))
-        // The Mac stays the default until the person picks another (it may connect after a direct device was found).
-        if !userPicked || !targets.contains(where: { $0.id == selectedId && $0.isAvailable }) {
-            selectedId = SendTargets.defaultTarget(targets)?.id ?? SendTargets.macId
-        }
+        // A device the person picked stays picked; otherwise the default (the Mac once it is connected).
+        choice.update(SendTargets.list(macName: settings.macName ?? "Mac", macConnected: macConnected, macPeers: macPeers,
+                                       credentials: settings.peerCredentials, reachable: Set(direct.keys)))
     }
 
-    /// The Send button of the picker.
-    func choose() {
-        let target = targets.first { $0.id == selectedId && $0.isAvailable }
-        guard let target else { return }
-        choice?.resume(returning: target)
-        choice = nil
+    /// The Send button of the picker, drawn while `shownId` was checked: sends there, once, and only if that row is
+    /// still the one checked.
+    func choose(shownId: String) {
+        guard let waiting, !cancelled, let target = choice.confirm(shownId: shownId) else { return }
+        self.waiting = nil
+        waiting.resume(returning: target)
     }
 
     private func sendThroughMac(_ urls: [URL], client: MirrorClient, to relay: String?, name: String) async {
         title = "Sending to \(name)"
         for (i, url) in urls.enumerated() {
+            guard !cancelled else { return }
             detail = urls.count == 1 ? url.lastPathComponent : "\(i + 1) of \(urls.count): \(url.lastPathComponent)"
             do {
                 let ack = try await uploader.send(url, over: client, to: relay) { percent in
@@ -187,7 +197,8 @@ final class ShareState {
             if let problem = await sendItems(to: relay, from: nil, name: name, via: { try await client.sendAsync($0) }) { return fail(problem) }
         }
         client.close(reason: "Sent.")
-        done(to: name, detail: relay == nil ? (urls.isEmpty ? "On the Mac." : "In Downloads, Mirror Howl.") : "Delivered.")
+        done(to: name, detail: relay == nil ? (urls.isEmpty ? "\(summary(urls)), on the Mac." : "\(summary(urls)), in Downloads, Mirror Howl.")
+                                            : "\(summary(urls)), delivered to \(name).")
     }
 
     private func sendDirect(_ urls: [URL], to id: String) async {
@@ -207,6 +218,7 @@ final class ShareState {
         }
         defer { session.close() }
         for (i, url) in urls.enumerated() {
+            guard !cancelled else { return }
             detail = urls.count == 1 ? url.lastPathComponent : "\(i + 1) of \(urls.count): \(url.lastPathComponent)"
             do {
                 let ack = try await uploader.send(url, over: session, from: me) { percent in
@@ -218,7 +230,7 @@ final class ShareState {
             }
         }
         if let problem = await sendItems(to: nil, from: me, name: credential.name, via: { try await session.sendAsync($0) }) { return fail(problem) }
-        done(to: credential.name, detail: "Delivered.")
+        done(to: credential.name, detail: "\(summary(urls)), delivered to \(credential.name).")
     }
 
     private func done(to name: String, detail: String) {
@@ -256,8 +268,9 @@ final class ShareState {
     }
 
     func cancel() {
-        choice?.resume(returning: nil)
-        choice = nil
+        cancelled = true
+        waiting?.resume(returning: nil)
+        waiting = nil
         if !finished { client?.close(reason: "Sending was cancelled.") }
     }
 }
@@ -286,7 +299,8 @@ struct ShareView: View {
         // Close by itself shortly after a successful send.
         .task(id: state.finished) {
             guard state.finished, !state.failed else { return }
-            try? await Task.sleep(for: .seconds(1.2))
+            // Long enough to read where it went ("Sent to realme").
+            try? await Task.sleep(for: .seconds(2))
             done()
         }
     }
@@ -296,7 +310,7 @@ struct ShareView: View {
         VStack(spacing: 12) {
             Text(state.title).font(.title3.weight(.semibold))
             Text(state.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-            List(state.targets) { target in
+            List(state.choice.targets) { target in
                 Button {
                     state.pick(target.id)
                 } label: {
@@ -307,7 +321,7 @@ struct ShareView: View {
                             if let note = target.note { Text(note).font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
-                        if target.id == state.selectedId && target.isAvailable { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        if target.id == state.choice.selected?.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
                     }
                     .contentShape(Rectangle())
                 }
@@ -316,10 +330,15 @@ struct ShareView: View {
                 .opacity(target.isAvailable ? 1 : 0.5)
             }
             .listStyle(.insetGrouped)
-            Button(action: state.choose) {
-                Text("Send").lineLimit(1).frame(maxWidth: .infinity, minHeight: 32)
+            // Names the device it sends to, and sends only there: the row checked when this was drawn.
+            let shown = state.choice.selected
+            Button {
+                if let shown { state.choose(shownId: shown.id) }
+            } label: {
+                Text(shown.map { "Send to \($0.title)" } ?? "Send").lineLimit(1).frame(maxWidth: .infinity, minHeight: 32)
             }
             .buttonStyle(.borderedProminent)
+            .disabled(shown == nil)
         }
     }
 
