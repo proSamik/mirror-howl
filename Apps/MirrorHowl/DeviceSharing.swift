@@ -73,9 +73,11 @@ extension PadModel {
         if let problem = ShareItems.problem(item) { return problem }
         let from = item.fromName ?? fallbackFrom
         var store = ReceivedShareItems.decode(UserDefaults.standard.data(forKey: "receivedShareItems"))
-        store.add(ReceivedShareItem(kind: item.kind, text: item.text, title: item.title, from: from, deviceId: item.from))
+        let received = ReceivedShareItem(kind: item.kind, text: item.text, title: item.title, from: from, deviceId: item.from)
+        store.add(received)
         UserDefaults.standard.set(store.encoded(), forKey: "receivedShareItems")
         receivedItems = store.items
+        notifyReceived(from: from, kind: .of(item.kind), name: received.headline, userInfo: [ItemNotifications.itemKey: received.id.uuidString])
         if item.kind == .link, isActive, let url = ShareItems.webURL(item.text) {
             UIApplication.shared.open(url)
             transferStatus = "Opened a link from \(from)"
