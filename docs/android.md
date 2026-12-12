@@ -123,6 +123,10 @@ corners). The broadcast connection sends `deviceInfo` again when the screen rota
   Without control the person taps Start.
 - Sharing has started when the `broadcast` connection says `hello`. `controlState` also reports it.
 - `stopBroadcast` (`0x41`) on the broadcast connection stops sharing, as on iOS. Stopping on the phone sends `goodbye`.
+- When the broadcast connection drops without either (the Mac app quits or restarts, Wi-Fi blips), sharing keeps the
+  MediaProjection and connects again with a new `hello` every 2 seconds, for 30 seconds (15 before it first reached the
+  Mac), as the iOS broadcast extension does; then it ends. On a new connection the phone sends `deviceInfo`, a config
+  and a keyframe. The Mac counts the broadcast that comes back as sharing that kept running, not a new start.
 
 ## Camera
 
