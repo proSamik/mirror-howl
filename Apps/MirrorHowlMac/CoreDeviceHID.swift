@@ -5,7 +5,8 @@ import MirrorHowlKit
 let hidLog = Logger(subsystem: "MirrorHowl", category: "input")
 
 /// Finds a device's hardware UDID (what CoreDevice uses) with `xcrun devicectl list devices`.
-/// Our protocol has its own device id; we match by model ("iPad16,3"), and by name when two have the same model.
+/// Our protocol has its own device id; we match by model ("iPad16,3"), and by exact name when two have the same model
+/// (CoreDeviceMatch). No unique match: nil, and fast touch stays off rather than drive another device.
 enum DeviceDirectory {
     struct Entry: Sendable { var udid: String; var model: String; var name: String }
 
@@ -29,10 +30,9 @@ enum DeviceDirectory {
         }
     }
 
-    static func udid(model: String, name: String) async -> String? {
-        let matches = await list().filter { $0.model == model }
-        if matches.count == 1 { return matches[0].udid }
-        return matches.first { $0.name == name }?.udid ?? matches.first?.udid
+    static func match(model: String, name: String) async -> CoreDeviceMatch.Outcome {
+        let all = await list().map { CoreDeviceMatch.Candidate(udid: $0.udid, model: $0.model, name: $0.name) }
+        return CoreDeviceMatch.match(model: model, name: name, in: all)
     }
 }
 
@@ -66,8 +66,15 @@ private final class HIDLink: Sendable {
         let t0 = clock.now
         let tunnel = try await CoreDeviceTunnel.open(udid: udid)
         do {
-            let (rsd, ports) = try await connectRSD(tunnel)
+            let (rsd, ports, peerUDID) = try await connectRSD(tunnel)
             let t1 = clock.now
+            // The device on the far end of the tunnel must be the one asked for, or no input goes through it.
+            if let peerUDID, peerUDID != udid {
+                rsd.close()
+                hidLog.error("fast touch asked for \(udid, privacy: .public) but the tunnel leads to \(peerUDID, privacy: .public): refused")
+                throw HubError("Fast touch reached another device (\(peerUDID)) instead of \(udid); it stays off.")
+            }
+            if peerUDID == nil { hidLog.info("fast touch for \(udid, privacy: .public): the device did not say its UDID in the handshake") }
             guard let port = ports[CoreDeviceProtocol.indigoService] else {
                 rsd.close()
                 throw HubError("The device does not offer its HID service. Turn on Developer Mode, and open Xcode's Devices window once so the developer disk image is mounted.")
@@ -100,7 +107,7 @@ private final class HIDLink: Sendable {
 
     /// The RSD handshake on remoted's port. Right after the tunnel comes up the device may reset that connection and
     /// remoted redials on a new port, so the port is looked up again on every attempt.
-    private static func connectRSD(_ tunnel: CoreDeviceTunnel) async throws -> (RemoteXPCConnection, [String: Int]) {
+    private static func connectRSD(_ tunnel: CoreDeviceTunnel) async throws -> (RemoteXPCConnection, [String: Int], String?) {
         guard let uuid = await CoreDeviceTunnel.remotedUUID() else { throw HubError("Could not read remoted's identity (remotectl dumpstate).") }
         var lastError: Error?
         for attempt in 0..<5 {
@@ -111,7 +118,7 @@ private final class HIDLink: Sendable {
                     try await c.open()
                     try await c.send(CoreDeviceProtocol.rsdHandshake(uuid: uuid))
                     let peer = try await c.nextMessage(timeout: 10)
-                    return (c, CoreDeviceProtocol.servicePorts(peerInfo: peer))
+                    return (c, CoreDeviceProtocol.servicePorts(peerInfo: peer), CoreDeviceProtocol.peerUDID(peerInfo: peer))
                 } catch {
                     lastError = error
                     c.close()
@@ -241,7 +248,7 @@ final class CoreDeviceHID: TouchInjector, @unchecked Sendable {
                 do {
                     let l = try await openLink()
                     failures = 0
-                    hidLog.info("fast touch ready for \(self.deviceName, privacy: .public): tunnel \(l.tunnelMs) ms, service \(l.serviceMs) ms")
+                    hidLog.info("fast touch ready for \(self.deviceName, privacy: .public) (\(self.udid, privacy: .public), tunnel [\(l.tunnel.address, privacy: .public)]): tunnel \(l.tunnelMs) ms, service \(l.serviceMs) ms")
                     setStatus("Fast touch ready", ready: true)
                 } catch {
                     failures += 1
@@ -407,7 +414,7 @@ final class CoreDeviceHID: TouchInjector, @unchecked Sendable {
         let reply = Once<Double>()
         enqueue(Job(op: op, reply: reply))
         let ms = try await reply.wait(timeout: timeout, timeoutError: HubError("Fast touch did not answer."))
-        hidLog.info("input \(op.name, privacy: .public) via coredevice in \((ContinuousClock.now - started).milliseconds) ms (sending \(ms, format: .fixed(precision: 1)) ms)")
+        hidLog.info("input \(op.name, privacy: .public) to \(self.deviceName, privacy: .public) (\(self.udid, privacy: .public)) via coredevice in \((ContinuousClock.now - started).milliseconds) ms (sending \(ms, format: .fixed(precision: 1)) ms)")
     }
 
     /// One live touch event, fire and forget: no answer, in order, never blocks the caller. The body is
