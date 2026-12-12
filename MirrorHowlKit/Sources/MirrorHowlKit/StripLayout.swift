@@ -3,7 +3,7 @@ import Foundation
 /// Which toolbar buttons fit in the window's strip; the rest go into the "…" menu (always shown at the far right).
 public enum StripLayout {
     public enum Item: String, CaseIterable, Sendable {
-        case home, back, appSwitcher, spotlight, screenCamera, screenshot, record, rotate
+        case home, back, appSwitcher, spotlight, screenCamera, screenshot, record, sound, rotate
 
         /// Width in points (icons 28, the Screen/Camera capsule 50, Record with its timer 72 while recording).
         public func width(recording: Bool = false) -> Double {
@@ -17,12 +17,12 @@ public enum StripLayout {
     }
 
     /// Priority order: the first ones stay longest.
-    public static let priority: [Item] = [.home, .appSwitcher, .spotlight, .screenCamera, .screenshot, .record, .rotate]
+    public static let priority: [Item] = [.home, .appSwitcher, .spotlight, .screenCamera, .screenshot, .record, .sound, .rotate]
     /// Order on screen when they fit.
-    public static let displayOrder: [Item] = [.home, .appSwitcher, .spotlight, .rotate, .screenshot, .record, .screenCamera]
+    public static let displayOrder: [Item] = [.home, .appSwitcher, .spotlight, .rotate, .screenshot, .record, .sound, .screenCamera]
     /// Android: Back instead of Spotlight, no Rotate (the phone turns itself).
-    public static let androidPriority: [Item] = [.home, .back, .appSwitcher, .screenCamera, .screenshot, .record]
-    public static let androidOrder: [Item] = [.back, .home, .appSwitcher, .screenshot, .record, .screenCamera]
+    public static let androidPriority: [Item] = [.home, .back, .appSwitcher, .screenCamera, .screenshot, .record, .sound]
+    public static let androidOrder: [Item] = [.back, .home, .appSwitcher, .screenshot, .record, .sound, .screenCamera]
 
     public static let spacing = 6.0
     /// Window buttons on the left (about 70 pt) plus a little margin.
