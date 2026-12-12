@@ -373,12 +373,17 @@ public struct ExtensionStatus: Codable, Sendable, Equatable {
     /// For the log: tells "nothing plays" apart from "sound is not sent". Nil from older apps.
     public var soundIn: Int?
     public var soundOut: Int?
-    public init(paused: Bool? = nil, memoryMB: Int? = nil, peakMB: Int? = nil, soundIn: Int? = nil, soundOut: Int? = nil) {
+    /// How old the system's sound runs were when the extension got them (their capture time against the clock), the
+    /// highest since the last report, ms.
+    public var soundAgeMs: Int?
+    public init(paused: Bool? = nil, memoryMB: Int? = nil, peakMB: Int? = nil, soundIn: Int? = nil, soundOut: Int? = nil,
+                soundAgeMs: Int? = nil) {
         self.paused = paused
         self.memoryMB = memoryMB
         self.peakMB = peakMB
         self.soundIn = soundIn
         self.soundOut = soundOut
+        self.soundAgeMs = soundAgeMs
     }
 }
 
