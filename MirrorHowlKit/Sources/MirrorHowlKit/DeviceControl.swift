@@ -48,6 +48,14 @@ public struct DeviceControl: Sendable {
     public let geometry: @Sendable () async -> (size: CGSizeValue, orientation: InterfaceOrientation)
     /// Why input does not work yet (fast touch connecting, not set up...), said when an action needs it.
     public let notReady: @Sendable () async -> String
+    /// Told about each tap and swipe (device points) as it is sent: a Demo recording shows agents' touches too.
+    public var onGesture: (@Sendable (AgentGesture) -> Void)?
+
+    /// A touch an agent made, for touch marks.
+    public enum AgentGesture: Sendable, Equatable {
+        case tap(x: Double, y: Double, seconds: Double)
+        case swipe(fromX: Double, fromY: Double, toX: Double, toY: Double, seconds: Double)
+    }
 
     public init(touch: (any TouchInjector)?, services: (any DeviceServices)?,
                 geometry: @escaping @Sendable () async -> (size: CGSizeValue, orientation: InterfaceOrientation),
@@ -90,25 +98,30 @@ public struct DeviceControl: Sendable {
     public func tap(x: Double, y: Double) async throws {
         let f = try await injector()
         let n = await native(x, y)
+        onGesture?(.tap(x: x, y: y, seconds: 0.03))
         try await f.tap(nx: n.x, ny: n.y, hold: 0.03)
     }
 
     public func doubleTap(x: Double, y: Double) async throws {
         let f = try await injector()
         let n = await native(x, y)
+        onGesture?(.tap(x: x, y: y, seconds: 0.03))
         try await f.tap(nx: n.x, ny: n.y, hold: 0.03)
         try await Task.sleep(for: .milliseconds(60))
+        onGesture?(.tap(x: x, y: y, seconds: 0.03))
         try await f.tap(nx: n.x, ny: n.y, hold: 0.03)
     }
 
     public func longPress(x: Double, y: Double, seconds: Double) async throws {
         let f = try await injector()
         let n = await native(x, y)
+        onGesture?(.tap(x: x, y: y, seconds: seconds))
         try await f.tap(nx: n.x, ny: n.y, hold: seconds)
     }
 
     public func swipe(fromX: Double, fromY: Double, toX: Double, toY: Double, seconds: Double) async throws {
         let ms = Int(max(0.05, seconds) * 1000)
+        onGesture?(.swipe(fromX: fromX, fromY: fromY, toX: toX, toY: toY, seconds: Double(ms) / 1000))
         try await performTouch([.move(x: fromX, y: fromY, ms: 0), .down, .move(x: toX, y: toY, ms: ms), .up])
     }
 
