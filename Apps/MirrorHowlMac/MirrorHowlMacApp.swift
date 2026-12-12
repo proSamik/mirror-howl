@@ -346,7 +346,7 @@ struct DeviceBezel: View {
                             .zIndex(10)
                     }
                 }
-                if let device, let model = device.info?.model, let cut = DeviceFrame.cutoutRect(model: model, interface: interface(device)) {
+                if let device, let model = device.info?.model, let cut = DeviceFrame.cutoutRect(model: model, interface: device.shownInterface) {
                     // iPhone: Dynamic Island or notch drawn over the screen, with the camera-on dot beside it.
                     let r = CGRect(x: screen.minX + cut.minX * screen.width, y: screen.minY + cut.minY * screen.height,
                                    width: cut.width * screen.width, height: cut.height * screen.height)
@@ -367,15 +367,8 @@ struct DeviceBezel: View {
     }
 
     /// Camera dot position (normalized in the screen) and how far to push it out into the bezel.
-    /// The real interface orientation (SpringBoard), else a guess from the screen's shape.
-    private func interface(_ device: DeviceController) -> MirrorHowlKit.InterfaceOrientation {
-        if let o = device.interfaceOrientation { return o }
-        let s = device.hasScreenPicture ? device.screenSize : device.displayPointSize
-        return s.width > s.height ? .landscapeRight : .portrait
-    }
-
     private func cameraDot(_ device: DeviceController) -> (point: CGPoint, push: CGSize, alongX: Bool)? {
-        guard let model = device.info?.model, let p = DeviceFrame.cameraDot(model: model, interface: interface(device)) else { return nil }
+        guard let model = device.info?.model, let p = DeviceFrame.cameraDot(model: model, interface: device.shownInterface) else { return nil }
         // A thick rim holds the whole lens (centred in it); a hairline rim leaves it half over the picture.
         let half = bezel > 3 ? bezel / 2 : 0
         let push = CGSize(width: p.x <= 0 ? -half : (p.x >= 1 ? half : 0), height: p.y <= 0 ? -half : (p.y >= 1 ? half : 0))
