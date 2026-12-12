@@ -200,8 +200,8 @@ Excalidraw extension) or at [excalidraw.com](https://excalidraw.com).</sub>
 8. **Android (Mirror Howl for Android)**: the same protocol and the same Mac app. The phone shares its screen with
    MediaProjection over the Wi-Fi router (Android has no AWDL), streams its camera with CameraX and sends and receives
    files. With no CoreDevice on Android, control goes over the app's own connection: the Mac sends touches, gestures,
-   Home, Back, Recents and text (messages `0x60` to `0x67`, [docs/android.md](docs/android.md)), and the app's
-   accessibility service, turned on once on the phone, carries them out.
+   Home, Back, Recents, text and opening apps (messages `0x60` to `0x67`, [docs/android.md](docs/android.md)), and
+   the app's accessibility service, turned on once on the phone, carries them out.
 
 ### Direct link vs router
 
@@ -248,7 +248,8 @@ Clicks and keys in a device window, and the tools an agent calls, go to one plac
 typing go through fast touch; apps, screenshots, the clipboard, the lock state and rotation through the other CoreDevice
 services on the same tunnel. Agents read the screen with text recognition (Vision) on the newest picture (a CoreDevice
 screenshot when the stream is paused); if Vision's text reader breaks in a long-running app, a read is tried again
-on the CPU and then in a fresh helper process, so it recovers without a restart. To start sharing, the device app opens its sharing sheet (asked by the Mac, or
+on the CPU and then in a fresh helper process, and while that helper still prepares Vision's model (which can take
+minutes the first time) Vision's fast reader answers, so it recovers without a restart. To start sharing, the device app opens its sharing sheet (asked by the Mac, or
 when you tap Start Sharing in it) and tells the Mac where the sheet is; the Mac taps its Start Sharing with fast touch,
 where text recognition found it the first time on that model.
 
@@ -442,7 +443,10 @@ Not connected or Not installed. Click **Connect** and the tool is set up:
 - **Codex**: a `[mcp_servers.mirror-howl]` table in `~/.codex/config.toml`.
 - **Claude Desktop**: an entry in `claude_desktop_config.json` that starts the `mcp-remote` bridge with `npx` (Claude
   Desktop only starts local servers as commands; it needs Node.js). Quit and reopen Claude Desktop afterwards.
-- **Cursor** (`~/.cursor/mcp.json`) and **VS Code** (`mcp.json` in its user folder): an HTTP entry with the token.
+- **Cursor** (`~/.cursor/mcp.json`): an HTTP entry with the token.
+- **VS Code**: an HTTP entry with the token in `~/.copilot/mcp-config.json` (Copilot Global, which VS Code's MCP
+  documentation names for new configurations; or `$COPILOT_HOME` when set). An entry in the older user profile
+  `mcp.json`, which VS Code deprecated, is moved there by Connect and taken out by Remove.
 
 Connect keeps every other server and setting in the file, saves a backup next to it (`.mirror-howl-backup`) and
 replaces it in one step; a file it cannot read (for example JSON with comments) is never written. An entry you made by
