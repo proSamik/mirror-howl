@@ -51,7 +51,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    // BuildConfig.DEBUG keeps the adb test hooks (MainActivity) out of release builds.
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     testOptions { unitTests.isReturnDefaultValues = true }
 }
