@@ -36,6 +36,9 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     /// The Mac asked for the device's sound (it is recording with sound), on the current connection. Under `stateLock`.
     private var soundOn = false
     private var loggedSoundFormat = false
+    /// Sound runs ReplayKit handed over, and runs sent to the Mac (reported with the memory, for the Mac's log).
+    private var soundIn = 0
+    private var soundOut = 0
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         guard let token = settings.token, settings.isPaired else {
@@ -74,7 +77,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
                 self.stateLock.withLock {
                     self.lastOrientation = nil; self.lastPixelSize = nil; self.configSent = false; self.lostSince = nil
                     self.everConnected = true
-                    self.soundOn = false // a new connection: the Mac asks again if it records with sound
+                    self.soundOn = false // a new connection: the Mac asks again if it wants sound
                 }
                 self.encoder.resendConfig()
             case .failed(let kind) where Self.endsAtOnce(kind, everConnected: self.stateLock.withLock { self.everConnected }):
@@ -132,8 +135,8 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         }
     }
 
-    /// The Mac started or stopped recording with sound. ReplayKit always hands the extension the apps' sound; it is only
-    /// sent while asked for.
+    /// The Mac asked for the device's sound (to play it live while sharing, or for a recording) or stopped asking.
+    /// ReplayKit always hands the extension the apps' sound; it is only sent while asked for.
     private func setSound(_ on: Bool) {
         stateLock.withLock { soundOn = on }
         networkLog.info("device sound \(on ? "on" : "off", privacy: .public)")
@@ -172,12 +175,15 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         let age = CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), CMSampleBufferGetPresentationTimeStamp(sampleBuffer)))
         let now = MonoClock.nowMicros()
         let pts = age.isFinite && age > 0 && age < 5 ? now - UInt64(age * 1_000_000) : now
-        client.sendAudio(AudioFrame(ptsMicroseconds: pts, sampleRate: Int(asbd.mSampleRate), channels: min(2, layout.channels), samples: pcm).frame())
+        if client.sendAudio(AudioFrame(ptsMicroseconds: pts, sampleRate: Int(asbd.mSampleRate), channels: min(2, layout.channels), samples: pcm).frame()) {
+            stateLock.withLock { soundOut += 1 }
+        }
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
         if sampleBufferType == .audioApp {
-            if let client, client.isReady, stateLock.withLock({ soundOn }) { sendSound(sampleBuffer, client: client) }
+            let on = stateLock.withLock { soundIn += 1; return soundOn }
+            if let client, client.isReady, on { sendSound(sampleBuffer, client: client) }
             return
         }
         guard sampleBufferType == .video, let client, client.isReady,
@@ -210,15 +216,16 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
         guard kr == KERN_SUCCESS else { return }
-        let (now, peak, due) = stateLock.withLock { () -> (UInt64, UInt64, Bool) in
+        let (now, peak, due, soundIn, soundOut) = stateLock.withLock { () -> (UInt64, UInt64, Bool, Int, Int) in
             peakMemory = max(peakMemory, info.phys_footprint)
             let due = Date().timeIntervalSince(lastMemoryLog) > 5
             if due { lastMemoryLog = Date() }
-            return (info.phys_footprint, peakMemory, due)
+            return (info.phys_footprint, peakMemory, due, self.soundIn, self.soundOut)
         }
         guard due else { return }
-        networkLog.info("broadcast memory now \(now / 1_048_576) MB, peak \(peak / 1_048_576) MB")
-        client?.send(.json(.extensionStatus, ExtensionStatus(memoryMB: Int(now / 1_048_576), peakMB: Int(peak / 1_048_576))))
+        networkLog.info("broadcast memory now \(now / 1_048_576) MB, peak \(peak / 1_048_576) MB, sound runs in \(soundIn) out \(soundOut)")
+        client?.send(.json(.extensionStatus, ExtensionStatus(memoryMB: Int(now / 1_048_576), peakMB: Int(peak / 1_048_576),
+                                                             soundIn: soundIn, soundOut: soundOut)))
     }
 
     /// ReplayKit pauses when the device locks: tell the Mac (it shows "iPhone Is Locked" instead of a frozen picture).
