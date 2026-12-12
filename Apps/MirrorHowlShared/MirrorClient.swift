@@ -383,6 +383,15 @@ final class MirrorClient: @unchecked Sendable {
         return ok
     }
 
+    /// Sends a run of sound (`audioFrame`) over TCP, which is small and must arrive in order. Dropped (false) when the
+    /// network is behind, like a video frame: a gap of silence is better than sound that lags.
+    @discardableResult
+    func sendAudio(_ frame: Frame) -> Bool {
+        let ok = lock.withLock { _state == .ready && _pendingBytes <= maxPendingBytes }
+        if ok { send(frame) }
+        return ok
+    }
+
     /// Sends a video config: always over TCP (reliable), and over UDP too when video goes there, so it arrives in order
     /// with the keyframe after it.
     func sendConfig(_ frame: Frame) {
