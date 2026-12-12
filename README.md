@@ -40,9 +40,10 @@ Wi-Fi network.
 - Android phones and tablets (Android 10 or later): mirroring, control through the app's accessibility service
   (touch, gestures, Home, Back, Recents and typing), camera, files and the agent tools. See [Android](#android).
 
-This is an open-source, self-install project. It is not on the App Store: you build the apps with Xcode and install
-them yourself. Every iOS build must be signed with your own team. A free Personal Team works, but apps it signs stop
-working after 7 days; rebuild to renew them. A separate App Store version without agent control may come later.
+This is an open-source project. Every [release](https://github.com/proSamik/mirror-howl/releases/latest) has ready
+files: the Mac app (a notarized DMG), the Android app (APK) and an iPhone and iPad app to sideload (IPA). On iPhone and
+iPad you can also join the [TestFlight public beta](https://testflight.apple.com/join/3zDd4t7f). See [Install](#install).
+Or build everything from source with Xcode: see [Run it yourself](#run-it-yourself).
 
 ## Screenshots
 
