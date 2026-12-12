@@ -38,6 +38,8 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     private var loggedSoundFormat = false
     /// Sound runs ReplayKit handed over, and runs sent to the Mac (reported with the memory, for the Mac's log).
     private var soundIn = 0
+    /// The oldest run ReplayKit handed over since the last report, ms.
+    private var soundAgeMax = 0.0
     private var soundOut = 0
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
@@ -180,6 +182,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         // The sample's time is on the host clock; send it on the monotonic clock the video uses.
         let age = CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), CMSampleBufferGetPresentationTimeStamp(sampleBuffer)))
         let now = MonoClock.nowMicros()
+        if age.isFinite { stateLock.withLock { soundAgeMax = max(soundAgeMax, age * 1000) } }
         let pts = age.isFinite && age > 0 && age < 5 ? now - UInt64(age * 1_000_000) : now
         if client.sendAudio(AudioFrame(ptsMicroseconds: pts, sampleRate: Int(asbd.mSampleRate), channels: min(2, layout.channels), samples: pcm).frame()) {
             stateLock.withLock { soundOut += 1 }
@@ -222,16 +225,18 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
         guard kr == KERN_SUCCESS else { return }
-        let (now, peak, due, soundIn, soundOut) = stateLock.withLock { () -> (UInt64, UInt64, Bool, Int, Int) in
+        let (now, peak, due, soundIn, soundOut, soundAge) = stateLock.withLock { () -> (UInt64, UInt64, Bool, Int, Int, Int) in
             peakMemory = max(peakMemory, info.phys_footprint)
             let due = Date().timeIntervalSince(lastMemoryLog) > 5
             if due { lastMemoryLog = Date() }
-            return (info.phys_footprint, peakMemory, due, self.soundIn, self.soundOut)
+            let age = Int(soundAgeMax)
+            if due { soundAgeMax = 0 }
+            return (info.phys_footprint, peakMemory, due, self.soundIn, self.soundOut, age)
         }
         guard due else { return }
-        networkLog.info("broadcast memory now \(now / 1_048_576) MB, peak \(peak / 1_048_576) MB, sound runs in \(soundIn) out \(soundOut)")
+        networkLog.info("broadcast memory now \(now / 1_048_576) MB, peak \(peak / 1_048_576) MB, sound runs in \(soundIn) out \(soundOut), oldest \(soundAge) ms")
         client?.send(.json(.extensionStatus, ExtensionStatus(memoryMB: Int(now / 1_048_576), peakMB: Int(peak / 1_048_576),
-                                                             soundIn: soundIn, soundOut: soundOut)))
+                                                             soundIn: soundIn, soundOut: soundOut, soundAgeMs: soundAge)))
     }
 
     /// ReplayKit pauses when the device locks: tell the Mac (it shows "iPhone Is Locked" instead of a frozen picture).
