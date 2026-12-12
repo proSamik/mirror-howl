@@ -132,6 +132,12 @@ final class DeviceController: Identifiable {
     /// The front interface's orientation, from SpringBoard. The broadcast buffer's own orientation is not reliable for
     /// this (iPadOS 27 sends it already rotated, marked "up").
     var interfaceOrientation: MirrorHowlKit.InterfaceOrientation?
+    /// The interface orientation to draw the frame for: SpringBoard's, else a guess from the screen's shape.
+    var shownInterface: MirrorHowlKit.InterfaceOrientation {
+        if let o = interfaceOrientation { return o }
+        let s = hasScreenPicture ? screenSize : displayPointSize
+        return s.width > s.height ? .landscapeRight : .portrait
+    }
     /// The device app is in front (it says so when that changes).
     var appInFront = false
     /// Inputs queued or running (Debug overlay; stale-picture checks wait for 0).
