@@ -81,6 +81,22 @@ Or build everything from source with Xcode: see [Run it yourself](#run-it-yourse
   ways. The Mac opens web links in the browser and puts text on the clipboard; iPhone and iPad open links while the
   app is in front; Android shows a notification while the app is in the background. Each keeps a Received list with
   Open or Copy.
+- **When the iPhone or iPad app is closed.** A paired iPhone or iPad whose app is not open still shows in **Send to**,
+  with "Open Mirror Howl on iPhone to receive". The Mac holds what you send it for up to 10 minutes (files stream from
+  the sender once the app opens, so the sender waits; nothing is saved on the Mac) and delivers it as soon as Mirror
+  Howl opens there. After 10 minutes the sender sees "iPhone isn't open. Ask them to open Mirror Howl, then send again."
+- **Notifications on iPhone and iPad.** There is no server and no push, so iPhone and iPad notify only where iOS lets
+  Mirror Howl run:
+  - **App just left (about 30 seconds), or a file still arriving:** a notification, "realme sent you a photo", with
+    **Open** (files and links) or **Copy** (text); a tap opens the app on that item in Received.
+  - **App suspended while the screen is shared:** the broadcast extension shows "realme sent you a photo. Open Mirror
+    Howl to receive it."; it arrives when you open the app.
+  - **App suspended and not sharing:** no notification is possible. The item waits on the Mac (up to 10 minutes) and
+    arrives when you open Mirror Howl.
+  - **App in front:** no notification; the item shows in Files, Received.
+
+  Allow notifications when the app asks (or with Allow Notifications in Files); without them everything still
+  arrives.
 - **Where files land.** Mac: `~/Downloads/Mirror Howl` (the app's Received list shows them, with Show in Finder).
   iPhone and iPad: the Files app, On My iPhone/iPad, Mirror Howl, Received. Android: Downloads, Mirror Howl (the app's
   Received list).
