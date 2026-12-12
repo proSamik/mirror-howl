@@ -68,7 +68,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     /// A new connection to the Mac (at the start, and again after it was lost).
     private func connect(token: String) {
         let hello = Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .broadcast,
-                          features: [MirrorProtocol.featureDeviceAudio])
+                          features: [MirrorProtocol.featureDeviceAudio, MirrorProtocol.featureItemWaiting])
         let client = MirrorClient(opening: .hello(hello))
         client.onStateChange = { [weak self, weak client] state in
             guard let self, let client, self.client === client else { return }
@@ -94,6 +94,12 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         client.onFrame = { [weak self] frame in
             if frame.type == .requestKeyframe { self?.encoder.resendConfig(); return }
             if frame.type == .audioCommand, let cmd = try? frame.decodeJSON(AudioCommand.self) { self?.setSound(cmd.on); return }
+            // The Mac holds a file, link or text for the app, which is closed: say so, so the person opens it.
+            if frame.type == .itemWaiting, let notice = try? frame.decodeJSON(ItemWaiting.self) {
+                networkLog.info("the Mac holds a \(notice.kind.rawValue, privacy: .public) for the app: notifying")
+                Task { await ItemNotifications.waiting(notice) }
+                return
+            }
             if frame.type == .videoFeedback, let fb = try? frame.decodeJSON(VideoFeedback.self), fb.channel == Channel.screen.rawValue {
                 self?.encoder.reportLoss(percent: fb.lossPercent); return
             }
