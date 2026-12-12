@@ -791,13 +791,14 @@ final class DeviceController: Identifiable {
         return String(mine.dropLast(".MirrorHowlMac".count)) + ".MirrorHowl"
     }
 
-    /// Control of the device: fast touch and its CoreDevice services. Throws when fast touch is not set up at all.
+    /// Control of the device: fast touch and its CoreDevice services. On iPhone and iPad it is returned even before
+    /// fast touch is set up: input then fails with the Set Up Fast Touch step that is missing, and reading the screen
+    /// (screenshots and text recognition) still works.
     func control() throws -> DeviceControl {
         if !family.isApple {
             guard android.controlOn else { throw HubError("Control is off on \(name). \(Self.androidControlOff)") }
             return deviceControl
         }
-        guard hid != nil else { throw HubError("Fast touch isn't set up for \(name): \(fastTouchStatus)") }
         return deviceControl
     }
 
@@ -817,11 +818,9 @@ final class DeviceController: Identifiable {
                 return (CGSizeValue(width: s.width, height: s.height), o)
             }
         }, notReady: { [weak self] in
-            await MainActor.run {
-                guard let self else { return "The device is gone." }
-                return self.family.isApple ? "Fast touch isn't ready for \(self.name): \(self.fastTouchStatus)"
-                    : "Control is off on \(self.name). \(Self.androidControlOff)"
-            }
+            guard let self else { return "The device is gone." }
+            if await self.family.isApple { return await FastTouchSetupStore.shared.agentMessage(for: self) }
+            return await "Control is off on \(self.name). \(Self.androidControlOff)"
         })
     }
 
