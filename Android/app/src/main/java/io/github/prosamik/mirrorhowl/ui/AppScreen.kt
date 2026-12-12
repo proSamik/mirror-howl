@@ -48,6 +48,10 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import io.github.prosamik.mirrorhowl.protocol.SendTargets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -170,6 +174,21 @@ fun AppScreen(actions: AppActions) {
             text = { Text(if (state.paired) "This replaces the Mac this phone is paired with now." else "This phone and the Mac connect when both are open on the same Wi-Fi.") },
             confirmButton = { TextButton(onClick = { MirrorEngine.dismissLink(); startPairing(PairTarget(MirrorEngine.macFor(link), true, link.code)) }) { OneLine("Pair") } },
             dismissButton = { TextButton(onClick = MirrorEngine::dismissLink) { OneLine("Cancel") } },
+        )
+    }
+    state.pendingShare?.let { uris ->
+        AlertDialog(
+            onDismissRequest = MirrorEngine::cancelShare,
+            title = { Text("Send to") },
+            text = {
+                Column {
+                    Text(if (uris.size == 1) "1 item" else "${uris.size} items", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.size(8.dp))
+                    SendToList(state)
+                }
+            },
+            confirmButton = { TextButton(enabled = state.sendTarget != null, onClick = MirrorEngine::confirmShare) { OneLine("Send") } },
+            dismissButton = { TextButton(onClick = MirrorEngine::cancelShare) { OneLine("Cancel") } },
         )
     }
     state.invite?.let { invite ->
@@ -604,14 +623,16 @@ private fun FilesCard(state: EngineState, actions: AppActions) {
             }
             AnimatedVisibility(expanded) {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Send to Mac", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val choosing = SendTargets.needsChoice(state.sendTargets)
+                    Text(if (choosing) "Send to" else "Send to Mac", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (choosing) SendToList(state)
                     // Narrow padding keeps the pair side by side at larger font sizes.
                     val padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                     EqualButtons {
-                        FilledTonalButton(enabled = state.connected, contentPadding = padding, onClick = { documents.launch(arrayOf("*/*")) }) {
+                        FilledTonalButton(enabled = state.sendTarget != null, contentPadding = padding, onClick = { documents.launch(arrayOf("*/*")) }) {
                             IconLabel(Icons.AutoMirrored.Outlined.InsertDriveFile, "Files")
                         }
-                        FilledTonalButton(enabled = state.connected, contentPadding = padding, onClick = {
+                        FilledTonalButton(enabled = state.sendTarget != null, contentPadding = padding, onClick = {
                             photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                         }) { IconLabel(Icons.Outlined.Image, "Photos") }
                     }
@@ -625,6 +646,30 @@ private fun FilesCard(state: EngineState, actions: AppActions) {
                             ReceivedRow(item, actions)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** "Send to": the Mac and the other paired devices; ones that can't be reached now are greyed out with what to do. */
+@Composable
+private fun SendToList(state: EngineState) {
+    val selected = state.sendTarget?.id
+    Column {
+        state.sendTargets.forEach { t ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .selectable(selected = t.id == selected, enabled = t.available, role = Role.RadioButton) { MirrorEngine.chooseTarget(t.id) }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = t.id == selected, onClick = null, enabled = t.available)
+                Spacer(Modifier.size(8.dp))
+                Column(Modifier.weight(1f)) {
+                    val color = if (t.available) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    Text(t.title, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    t.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
         }
