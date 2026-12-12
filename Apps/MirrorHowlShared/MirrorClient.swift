@@ -127,6 +127,9 @@ final class MirrorClient: @unchecked Sendable {
     }
 
     var state: State { lock.withLock { _state } }
+    /// What the Mac listed in `authResult.features` (links and text need `MirrorProtocol.featureItems`).
+    var macFeatures: [String] { lock.withLock { _macFeatures } }
+    private var _macFeatures: [String] = []
     var isReady: Bool { state == .ready }
     /// "Direct (peer-to-peer)" or "Wi-Fi router".
     var pathLabel: String { lock.withLock { _pathLabel } }
@@ -315,6 +318,7 @@ final class MirrorClient: @unchecked Sendable {
             timeout?.cancel()
             let result = try? frame.decodeJSON(AuthResult.self)
             if result?.ok == true {
+                lock.withLock { _macFeatures = result?.features ?? [] }
                 authenticated = true
                 connected(c)
                 setState(.ready)
