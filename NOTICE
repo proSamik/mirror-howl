@@ -16,3 +16,14 @@ Protocol knowledge used in this repository:
   (MirrorHowlKit/Sources/MirrorHowlKit/XPCWire.swift, RemoteXPCStream.swift, CoreDeviceProtocol.swift, CoreDeviceRequests.swift,
   HIDKeyboard.swift; Apps/MirrorHowlMac/CoreDeviceTunnel.swift, RemoteXPCConnection.swift, CoreDeviceHID.swift,
   CoreDeviceServices.swift). The unit tests compare its bytes with what pymobiledevice3 produces.
+
+Trademarks:
+
+  Settings, Agent, in the Mac app shows each tool's logo next to its name: the Claude symbol for Claude Code and
+  Claude Desktop, the OpenAI Blossom for Codex, the Cursor cube for Cursor and the Visual Studio Code icon for VS Code
+  (Apps/MirrorHowlMac/Assets.xcassets/ClaudeSymbol, OpenAIBlossom, CursorCube and VSCodeIcon). Claude and the Claude
+  symbol are trademarks of Anthropic, PBC. OpenAI, Codex and the OpenAI logo are trademarks of OpenAI. Cursor and
+  the Cursor logo are trademarks of Anysphere, Inc. Visual Studio Code, VS Code and the Visual Studio Code icon are
+  trademarks of Microsoft Corporation. The logos are used unmodified, as their owners publish them, only to identify
+  the tools Mirror Howl can connect to. Mirror Howl is not affiliated with, endorsed or sponsored by any of them,
+  and the logos are not covered by this repository's license.
