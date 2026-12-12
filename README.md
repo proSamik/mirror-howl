@@ -126,9 +126,12 @@ MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone 
 - **Mac webcam.** "Mirror Howl Camera" in FaceTime, Zoom, OBS, browsers and other apps (720p or 1080p).
 - **Files, screenshots and clipboard.** Drop files on a device window to send them. Send files and photos from the
   device app, drop them on it (iPad), or use Share, Mirror Howl in Photos, Files and any app. Screenshots go to your Mac's screenshot folder. Send the Mac clipboard to the device and back.
+- **Recording.** Record a device's screen from its window (Record, or ⇧⌘R) to `~/Movies/Mirror Howl`: **Clean** keeps
+  the device's own video without re-encoding, **Demo** shows it in the device frame with your taps and an optional
+  voice-over. The device's sound can be included. See [Recording](#recording).
 - **AI agents.** A built-in MCP server lets agents take screenshots, read the text on the screen, tap (by position
   or text), swipe, type, open apps, use the clipboard and system navigation, rotate, control the camera when asked,
-  and send files.
+  record the screen and send files.
 
 ## Set up fast touch (iPhone and iPad)
 
@@ -492,6 +495,30 @@ If you have it, add `ENABLE_MULTITASKING_CAMERA = YES` to your `Config/Signing.l
   folder (the one ⌘⇧3 uses, else the Desktop), named like macOS does. Option-drag the picture out of the window to drop
   a PNG anywhere.
 - The device app must be open to receive. Files up to 2 GB.
+
+## Recording
+
+Click **Record** in a device window's toolbar (next to Screenshot), choose Device, Start Recording, or press ⇧⌘R. A
+red timer runs while it records; click it again to stop. Right-click Record (or Device, Record) to pick a mode for
+this recording; Settings, Recording sets the default mode and sound.
+
+- **Clean** saves the screen exactly as the device sends it: its own H.264 or HEVC, written into a `.mov` without
+  re-encoding, so the Mac uses almost no CPU. The size is what the device streams (iOS picks the broadcast size;
+  Android sends up to 1920 on the long edge). A movie track has one size and one rotation, so when the device turns
+  or changes resolution the recording continues in a new file, `... part 2.mov`.
+- **Demo** draws the screen inside the device frame (the same corners, Dynamic Island, notch or camera as the
+  window), shows a soft circle where you click and where an agent taps or swipes, and can add your voice from the
+  Mac's microphone (off by default; it uses the Mac's current input and changes no settings). It is encoded on the
+  Mac's hardware video encoder (HEVC, else H.264) into an `.mp4`.
+- **Device sound** (optional, off by default). iPhone and iPad: the apps' sound from the broadcast (not the
+  microphone). Android 10 and later: only apps that allow audio capture are heard (calls and some apps never are), and
+  Android asks for the microphone permission once (Screen, Allow Sound for Recordings in the app). Devices need this
+  version of the app; older ones record without sound.
+- Files are named `<device> <date> at <time>.mov` (or `.mp4`) and listed under Recordings in the device's files panel
+  and in the device list; click one to show it in Finder.
+- A short reconnect does not stop the recording: the last picture holds until the stream is back. Removing the
+  device, sharing gone for a minute or quitting the app stops it and finishes the file.
+- Agents use `start_recording` and `stop_recording` (see [docs/mcp-tools.md](docs/mcp-tools.md)).
 
 ## Privacy
 
