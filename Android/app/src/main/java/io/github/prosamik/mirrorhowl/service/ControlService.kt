@@ -2,6 +2,8 @@ package io.github.prosamik.mirrorhowl.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
@@ -128,6 +130,10 @@ class ControlService : AccessibilityService() {
     }
 
     fun globalAction(name: String): String? {
+        if (name.startsWith(GlobalActions.OPEN_APP_PREFIX)) {
+            val pkg = GlobalActions.openAppPackage(name) ?: return "\"${name.removePrefix(GlobalActions.OPEN_APP_PREFIX)}\" is not an Android package name (for example com.android.settings)."
+            return openApp(pkg)
+        }
         val action = when (name) {
             GlobalActions.HOME -> GLOBAL_ACTION_HOME
             GlobalActions.BACK -> GLOBAL_ACTION_BACK
@@ -140,6 +146,24 @@ class ControlService : AccessibilityService() {
             else -> return "Unknown action \"$name\". Use one of: ${GlobalActions.all.joinToString(", ")}."
         }
         return if (performGlobalAction(action)) null else "Android did not run $name."
+    }
+
+    /**
+     * Opens an app by package name, or brings it to the front. An enabled accessibility service may start activities
+     * from the background; starting one needs no package visibility (only looking it up does, hence the fallback).
+     */
+    private fun openApp(pkg: String): String? {
+        val intent = packageManager.getLaunchIntentForPackage(pkg)
+            ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        return try {
+            startActivity(intent)
+            null
+        } catch (e: ActivityNotFoundException) {
+            "No app with the package name $pkg is installed (or it has no launcher entry)."
+        } catch (e: SecurityException) {
+            "Android did not let Mirror Howl open $pkg."
+        }
     }
 
     // MARK: Text
