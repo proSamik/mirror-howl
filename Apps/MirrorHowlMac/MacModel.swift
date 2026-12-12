@@ -29,8 +29,10 @@ final class MacModel {
     let mcp = MCPHost()
     let appLock = AppLock()
     let macCamera = MacCamera()
-    /// Files received from iPads, newest first.
+    /// Files received from devices, newest first (with the sender, when it was recorded).
     var received: [ReceivedFileInfo] = []
+    /// Which device sent each received file, saved with the settings (the device panels list their own files).
+    @ObservationIgnored private var receivedOrigins = ReceivedOrigins.decode(UserDefaults.standard.data(forKey: MacModel.receivedOriginsKey))
     var autoStartSharing: Bool = UserDefaults.standard.object(forKey: "autoStartSharing") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(autoStartSharing, forKey: "autoStartSharing")
@@ -193,11 +195,19 @@ final class MacModel {
               let urls = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
                                                                        options: [.skipsHiddenFiles]) else { return }
         let hidden = Set(UserDefaults.standard.stringArray(forKey: Self.hiddenRecentKey) ?? [])
-        received = urls.filter { !hidden.contains($0.path) }.compactMap { url in
+        receivedOrigins.prune(keeping: Set(urls.map(\.lastPathComponent)))
+        saveReceivedOrigins()
+        received = receivedOrigins.apply(to: urls.filter { !hidden.contains($0.path) }.compactMap { url in
             let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             return ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: Int64(v?.fileSize ?? 0),
                                     receivedAt: v?.contentModificationDate ?? .distantPast, from: "")
-        }.sorted { $0.receivedAt > $1.receivedAt }
+        }).sorted { $0.receivedAt > $1.receivedAt }
+    }
+
+    private static let receivedOriginsKey = "receivedOrigins"
+
+    private func saveReceivedOrigins() {
+        UserDefaults.standard.set(receivedOrigins.encoded(), forKey: Self.receivedOriginsKey)
     }
 
     /// Paths taken off the Recent list (the files stay in the folder).
@@ -231,7 +241,12 @@ final class MacModel {
             device.updateTransfer("in-\(id)", progress: total > 0 ? Double(got) / Double(total) : 1)
         case .finished(let begin, let url, _):
             device.finishTransfer("in-\(begin.transferId)", status: "Saved in Downloads")
-            received.insert(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: begin.size, receivedAt: Date(), from: device.name), at: 0)
+            receivedOrigins.record(name: url.lastPathComponent, deviceId: device.id, deviceName: device.name)
+            saveReceivedOrigins()
+            received.removeAll { $0.path == url.path }
+            received.insert(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: begin.size, receivedAt: Date(), from: device.name,
+                                             deviceId: device.id), at: 0)
+            device.showToast("Received \(url.lastPathComponent)", seconds: 6, action: .reveal(url))
         case .failed(let id, _, let error, _):
             device.finishTransfer("in-\(id)", status: "Failed: \(error)")
         }
