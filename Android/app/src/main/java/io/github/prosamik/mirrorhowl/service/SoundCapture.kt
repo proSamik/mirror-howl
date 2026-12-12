@@ -14,7 +14,8 @@ import io.github.prosamik.mirrorhowl.protocol.AudioFrame
 import io.github.prosamik.mirrorhowl.protocol.MonoClock
 
 /**
- * The phone's sound for recordings on the Mac: Android's audio playback capture on the screen-sharing projection
+ * The phone's sound for the Mac (played live there, and in its recordings): Android's audio playback capture on the
+ * screen-sharing projection
  * (Android 10+). Only apps that allow capture are heard (media, games and unknown usages; most music and video apps
  * allow it, some apps and calls never). Needs the microphone permission, which Android requires for any audio capture.
  * 48 kHz stereo 16-bit, sent in runs of 20 ms.
@@ -82,6 +83,6 @@ class SoundCapture(private val context: Context, private val projection: MediaPr
         /** 20 ms of 48 kHz stereo 16-bit. */
         const val CHUNK_BYTES = 960 * 4
         const val PERMISSION_NEEDED =
-            "To record the phone's sound, open Mirror Howl on the phone and allow Microphone (Android needs it for any sound capture)."
+            "To hear the phone's sound on the Mac, open Mirror Howl on the phone and tap Allow Sound (Android needs the microphone permission for any sound capture)."
     }
 }
