@@ -42,6 +42,12 @@ public struct ScreenShareAutomation: Sendable {
     public var quickWait: Duration = .seconds(5)
     /// Told where the slow path's tap started sharing, so the next start can use the fast path.
     public var onStartedByTap: (@Sendable (_ x: Double, _ y: Double) async -> Void)?
+    /// Return as soon as the picture arrives and close the leftover sharing panel (and go back to the previous app)
+    /// afterwards, instead of waiting for that (about 1 to 2 s more).
+    public var finishInBackground = false
+    /// How often the picture is checked once the sheet shows Stop Sharing (the tap took; iOS counts down and the
+    /// broadcast connects): the screen is not read any more then, a read takes a second and would delay the reply.
+    public var streamPoll: Duration = .milliseconds(50)
 
     public init(control: DeviceControl, openPicker: @escaping @Sendable () async throws -> Void,
                 readScreen: @escaping @Sendable () async throws -> [ScreenTextItem],
@@ -81,12 +87,13 @@ public struct ScreenShareAutomation: Sendable {
         try await openPicker()
         let clock = ContinuousClock()
         if let quickStart, let point = await quickStart() {
-            await confirmQuickTap(at: point)
-            // iOS counts down about 3 s after Start before the broadcast connects.
-            let until = clock.now + quickWait
+            let confirmed = await confirmQuick(at: point)
+            // iOS counts down about 3 s after Start before the broadcast connects. When the sheet already showed Stop
+            // Sharing the tap took: wait for the picture alone, for the whole timeout.
+            let until = clock.now + (confirmed.took ? timeout : quickWait)
             while clock.now < until {
                 if await isStreaming() { return await finish(wasInFront: wasInFront) }
-                try? await Task.sleep(for: .milliseconds(50))
+                try? await Task.sleep(for: streamPoll)
             }
         }
 
@@ -100,11 +107,15 @@ public struct ScreenShareAutomation: Sendable {
         var streaming = false
         // The last read's error while reads fail: then the sheet may well be up, the Mac just could not read it.
         var readFailure: Error?
+        // The sheet showed Stop Sharing: sharing is starting, only the picture is awaited.
+        var starting = false
         while clock.now < deadline {
             if await isStreaming() { streaming = true; break }
+            if starting { try? await Task.sleep(for: streamPoll); continue }
             let items: [ScreenTextItem]
             do { items = try await readScreen(); readFailure = nil } catch { items = []; readFailure = error }
             if await isStreaming() { streaming = true; break }
+            if Self.sheetButton(Self.stopLabels, in: items) != nil { starting = true; continue }
             if Self.isStoppedAlert(items) {
                 // Tap OK; when it is not read or the alert stays (seen on iPhone: it can ignore touches), Home
                 // closes it. Either way the picker is opened again.
@@ -125,10 +136,10 @@ public struct ScreenShareAutomation: Sendable {
             }
         }
         guard streaming else {
-            if lastTap == nil, let readFailure {
+            if lastTap == nil, !starting, let readFailure {
                 throw HubError("The Mac could not read the device's screen to find Start Sharing (\(readFailure.localizedDescription)). Tap Start Sharing on the device.")
             }
-            throw HubError(lastTap == nil
+            throw HubError(lastTap == nil && !starting
                 ? "The Start Sharing sheet did not appear on the device. Take a screenshot to see what is on screen."
                 : "Start Sharing was tapped, but no screen picture arrived. Check that the device app is paired and the Mac is on the same Wi-Fi.")
         }
@@ -141,28 +152,44 @@ public struct ScreenShareAutomation: Sendable {
     /// took) or the picture arrives.
     @discardableResult
     func confirmQuickTap(at point: (x: Double, y: Double)) async -> Int {
+        await confirmQuick(at: point).retaps
+    }
+
+    /// `confirmQuickTap`, also saying whether the tap took (the sheet showed Stop Sharing, or the picture arrived).
+    func confirmQuick(at point: (x: Double, y: Double)) async -> (retaps: Int, took: Bool) {
         let clock = ContinuousClock()
         let until = clock.now + quickRetryWindow
         var lastTap = clock.now
         var retaps = 0
         while clock.now < until {
             try? await Task.sleep(for: quickRetryInterval)
-            if await isStreaming() { break }
+            if await isStreaming() { return (retaps, true) }
             guard clock.now - lastTap >= quickTapSettle else { continue }
             // A read takes about 1 s on an iPhone before the broadcast runs (a CoreDevice screenshot and text
             // recognition): one that started inside the window still counts.
             let items = (try? await readScreen()) ?? []
-            if Self.sheetButton(Self.stopLabels, in: items) != nil { break }
+            if Self.sheetButton(Self.stopLabels, in: items) != nil { return (retaps, true) }
             guard Self.sheetButton(Self.startLabels, in: items) != nil, !(await isStreaming()) else { continue }
             try? await control.tap(x: point.x, y: point.y)
             lastTap = clock.now
             retaps += 1
         }
-        return retaps
+        return (retaps, false)
     }
 
-    /// Sharing runs: close the leftover panel and go back to the app that was in front.
+    /// Sharing runs: close the leftover panel and go back to the app that was in front (afterwards, with
+    /// `finishInBackground`).
     private func finish(wasInFront: Bool) async -> String {
+        if finishInBackground {
+            let flow = self
+            Task { _ = await flow.cleanUp(wasInFront: wasInFront) }
+            return wasInFront ? "Screen sharing started. The sharing panel closes in about a second."
+                : "Screen sharing started. The sharing panel closes and the previous app comes back in about a second."
+        }
+        return await cleanUp(wasInFront: wasInFront)
+    }
+
+    private func cleanUp(wasInFront: Bool) async -> String {
         await dismissSharingPanel()
         if !wasInFront {
             try? await control.performTouch(SystemGestures.previousApp(await control.screenSize()))
