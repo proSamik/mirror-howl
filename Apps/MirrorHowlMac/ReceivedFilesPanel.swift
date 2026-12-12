@@ -5,7 +5,7 @@ import MirrorHowlKit
 
 /// Files: what a device sent to this Mac, like the Received list in the phone apps. Files coming in now show their
 /// progress; then the device's files, newest first; files received before senders were recorded are under Earlier.
-/// Click a file to show it in Finder. Opened from the strip's "…" menu or Device ▸ Received Files, or with
+/// Double-click a file to show it in Finder; right-click or Delete to take rows off the list. Opened from the strip's "…" menu or Device ▸ Received Files, or with
 /// `allDevices` from the device list's Show All (every device's files, each with its sender).
 struct ReceivedFilesPanel: View {
     static let windowID = "received-files"
@@ -13,6 +13,7 @@ struct ReceivedFilesPanel: View {
     static let allDevices = "*"
     @Environment(MacModel.self) private var model
     let deviceId: String?
+    @State private var selection: Set<ReceivedEntry> = []
 
     var body: some View {
         let all = deviceId == Self.allDevices
@@ -35,15 +36,15 @@ struct ReceivedFilesPanel: View {
         let incoming = model.devices.flatMap(\.transfers).filter { $0.direction == .fromIPad && !$0.done }
         let files = model.received.sorted { $0.receivedAt > $1.receivedAt }
         return TimelineView(.periodic(from: .now, by: 30)) { context in
-            List {
+            List(selection: $selection) {
                 Section {
                     ForEach(incoming) { IncomingRow(item: $0) }
                     if files.isEmpty && incoming.isEmpty {
                         Text("Nothing yet. In \(AppName.inline()) on a device, use Send to Mac.").font(.callout).foregroundStyle(.secondary)
                     }
-                    ForEach(files) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true) }
+                    ForEach(files) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true, selectable: true).tag(ReceivedEntry.file($0.path)) }
                 } header: {
-                    ReceivedHeader(title: "Received")
+                    ReceivedHeader(title: "Received", files: files, items: model.receivedItems)
                 }
                 ReceivedItemsSection(showsDevice: true, now: context.date)
                 if !model.recordings.isEmpty {
@@ -55,6 +56,7 @@ struct ReceivedFilesPanel: View {
                 }
             }
             .listStyle(.inset)
+            .receivedListEditing(selection: $selection)
         }
     }
 
@@ -63,21 +65,23 @@ struct ReceivedFilesPanel: View {
         let incoming = device.transfers.filter { $0.direction == .fromIPad && !$0.done }
         // Redraws every 30 seconds so "1 minute ago" stays true.
         TimelineView(.periodic(from: .now, by: 30)) { context in
-            List {
+            List(selection: $selection) {
                 Section {
                     ForEach(incoming) { IncomingRow(item: $0) }
                     if panel.own.isEmpty && incoming.isEmpty {
                         Text("Nothing yet. In \(AppName.inline()) on the \(device.family.name), use Send to Mac.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    ForEach(panel.own) { ReceivedFileRow(file: $0, now: context.date) }
+                    ForEach(panel.own) { ReceivedFileRow(file: $0, now: context.date, selectable: true).tag(ReceivedEntry.file($0.path)) }
                 } header: {
-                    ReceivedHeader(title: "Received")
+                    // Clear takes everything this window lists off it, except recordings.
+                    ReceivedHeader(title: "Received", files: panel.own + panel.earlier,
+                                   items: model.receivedItems.filter { $0.deviceId == device.id })
                 }
                 ReceivedItemsSection(deviceId: device.id, now: context.date)
                 if !panel.earlier.isEmpty {
                     Section("Earlier") {
-                        ForEach(panel.earlier) { ReceivedFileRow(file: $0, now: context.date) }
+                        ForEach(panel.earlier) { ReceivedFileRow(file: $0, now: context.date, selectable: true).tag(ReceivedEntry.file($0.path)) }
                     }
                 }
                 let recordings = model.recordings.filter { $0.deviceId == device.id }
@@ -91,18 +95,22 @@ struct ReceivedFilesPanel: View {
                 }
             }
             .listStyle(.inset)
+            .receivedListEditing(selection: $selection)
         }
     }
 }
 
-/// A section title with a Show in Finder button for the received folder.
+/// A section title with Clear (for the files and links or texts it lists) and Show in Finder for the received folder.
 struct ReceivedHeader: View {
     let title: String
+    let files: [ReceivedFileInfo]
+    let items: [ReceivedShareItem]
 
     var body: some View {
         HStack {
             Text(title)
             Spacer()
+            ClearReceivedButton(files: files, items: items)
             ShowReceivedFolderButton()
         }
         .padding(.bottom, 2)
@@ -167,34 +175,45 @@ struct ReceivedFileRow: View {
     var now: Date = .now
     /// Also says which device sent it (lists with every device's files).
     var showsDevice = false
+    /// In a list with selection (`receivedListEditing`): a click selects, the list gives the menu and double-click.
+    /// Otherwise (recordings) a click shows the file in Finder.
+    var selectable = false
     @State private var thumbnail: NSImage?
 
     private var url: URL { URL(fileURLWithPath: file.path) }
 
     var body: some View {
-        Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
-            HStack(spacing: 10) {
-                Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: file.path))
-                    .resizable()
-                    .aspectRatio(contentMode: thumbnail == nil ? .fit : .fill)
-                    .frame(width: 32, height: 32)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(file.name).lineLimit(1).truncationMode(.middle)
-                    Text(Self.detail(file, now: now, showsDevice: showsDevice)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
+        Group {
+            if selectable {
+                label.help("Double-click to show in Finder")
+            } else {
+                Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { label }
+                    .buttonStyle(.plain)
+                    .help("Show in Finder")
+                    .contextMenu {
+                        Button("Open") { NSWorkspace.shared.open(url) }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    }
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .padding(.vertical, 2)
-        .help("Show in Finder")
-        .contextMenu {
-            Button("Open") { NSWorkspace.shared.open(url) }
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-        }
         .task(id: file.path) { thumbnail = await Self.thumbnail(for: url) }
+    }
+
+    private var label: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: thumbnail ?? NSWorkspace.shared.icon(forFile: file.path))
+                .resizable()
+                .aspectRatio(contentMode: thumbnail == nil ? .fit : .fill)
+                .frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.name).lineLimit(1).truncationMode(.middle)
+                Text(Self.detail(file, now: now, showsDevice: showsDevice)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
     }
 
     /// "1.2 MB, 1 minute ago", with "from iPad" first when asked and known.
@@ -227,11 +246,16 @@ struct OpenReceivedFilesButton: View {
     }
 }
 
-/// The device list's Received files: the latest few from every device, Show All for the rest.
+/// The device list's Received files: the latest few from every device, Show All for the rest. Rows select like the
+/// Received Files window (right-click, Delete, double-click); Clear takes every received file, link and text off
+/// the list.
 struct RecentReceivedFiles: View {
     @Environment(MacModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @State private var selection: Set<ReceivedEntry> = []
     static let shown = 5
+    /// One row's height in the list (a 32 point icon, two lines).
+    static let rowHeight: CGFloat = 44
 
     var body: some View {
         let files = model.received.sorted { $0.receivedAt > $1.receivedAt }
@@ -247,6 +271,7 @@ struct RecentReceivedFiles: View {
                         .lineLimit(1)
                         .fixedSize()
                 }
+                ClearReceivedButton(files: files, items: model.receivedItems)
                 ShowReceivedFolderButton()
             }
             TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -255,7 +280,20 @@ struct RecentReceivedFiles: View {
                     if files.isEmpty && incoming.isEmpty {
                         Text("Files and photos you send to this Mac from a device show here.").font(.callout).foregroundStyle(.secondary)
                     }
-                    ForEach(files.prefix(Self.shown)) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true) }
+                    if !files.isEmpty {
+                        let shown = Array(files.prefix(Self.shown))
+                        // A list (not a stack) so rows can be selected and deleted with the Delete key; it is as tall
+                        // as its rows and the window scrolls.
+                        List(selection: $selection) {
+                            ForEach(shown) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true, selectable: true).tag(ReceivedEntry.file($0.path)) }
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .scrollDisabled(true)
+                        .environment(\.defaultMinListRowHeight, Self.rowHeight)
+                        .frame(height: CGFloat(shown.count) * Self.rowHeight)
+                        .receivedListEditing(selection: $selection)
+                    }
                     if !model.recordings.isEmpty {
                         Text("Recordings").font(.subheadline.weight(.semibold)).padding(.top, 6)
                         ForEach(model.recordings.prefix(3)) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true) }
