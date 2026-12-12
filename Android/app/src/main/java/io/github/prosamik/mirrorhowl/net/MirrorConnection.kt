@@ -320,7 +320,8 @@ class MirrorConnection(
 
     /** A run of sound: over TCP (small, in order), dropped when the network is behind (silence beats lagging sound). */
     fun sendAudio(frame: Frame): Boolean {
-        if (!isReady || pendingBytes.get() > MAX_PENDING) return false
+        // At most about a third of a second waiting: more would play late on the Mac.
+        if (!isReady || pendingBytes.get() > MAX_PENDING_AUDIO) return false
         sendNow(frame)
         return true
     }
@@ -465,5 +466,7 @@ class MirrorConnection(
 
     companion object {
         const val MAX_PENDING = 3L * 1024 * 1024
+        /** Most bytes waiting before a run of sound is dropped (about a third of a second of 48 kHz stereo). */
+        const val MAX_PENDING_AUDIO = 64L * 1024
     }
 }
