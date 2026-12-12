@@ -12,7 +12,13 @@ import Foundation
 public enum MirrorProtocol {
     public static let version = 1
     /// Optional features this build understands, sent in `AuthResult.features`: Android control (0x60 to 0x67).
-    public static let features: [String] = ["androidControl"]
+    public static let features: [String] = ["androidControl", featureFileRelay]
+    /// `AuthResult` feature: the Mac sends `peerList` and `peerCredentials`, and relays files tagged with `FileBegin.to`.
+    public static let featureFileRelay = "fileRelay"
+    /// `Hello` feature: this device app reads `peerList` and `peerCredentials` (older Android apps close on unknown types).
+    public static let featurePeers = "peers"
+    /// Bonjour service type a paired device advertises while it can take files directly from another device.
+    public static let peerBonjourType = "_mirrorhowl-peer._tcp"
     /// Bonjour service type the Mac advertises and the iPad browses.
     public static let bonjourType = "_devmirror._tcp"
     /// Largest frame we accept (a 1080p keyframe is far smaller).
@@ -58,6 +64,13 @@ public enum MessageType: UInt8, Sendable, CaseIterable {
     case videoConfig = 0x10
     /// iPad → Mac, binary `VideoFrame` (AVCC NAL units).
     case videoFrame = 0x11
+    /// Device → Mac, binary `AudioFrame` on the screen channel: the device's sound, only while the Mac asked for it.
+    case audioFrame = 0x12
+    /// Mac → device, JSON `AudioCommand`: start or stop sending the device's sound. Only to a connection whose `Hello`
+    /// lists `MirrorProtocol.featureDeviceAudio`.
+    case audioCommand = 0x13
+    /// Device → Mac, JSON `AudioStatus`: sound on or off, with the reason when it could not start.
+    case audioStatus = 0x14
     /// iPad → Mac, JSON `DeviceInfo`.
     case deviceInfo = 0x20
     /// Either way, 8-byte payload (sender's clock in microseconds, u64 BE).
@@ -128,6 +141,19 @@ public enum MessageType: UInt8, Sendable, CaseIterable {
     case fileAck = 0x53
     /// Sender → receiver, JSON `FileEnd`: the sender gave up, delete the partial file.
     case fileCancel = 0x54
+    /// Mac → device app or share extension, JSON `PeerList`: the other devices connected to the Mac now (file relay).
+    case peerList = 0x55
+    /// Mac → device app, JSON `PeerCredentials`: every other paired device with a per-pair secret, for direct sharing.
+    /// The whole list each time: a device that is missing was forgotten on the Mac.
+    case peerCredentials = 0x56
+    /// Direct link, initiator → responder, JSON `PeerHello`. See docs/file-sharing.md.
+    case peerHello = 0x57
+    /// Direct link, responder → initiator, JSON `PeerHelloReply`: its nonce and proof that it holds the pair's secret.
+    case peerHelloReply = 0x58
+    /// Direct link, initiator → responder, JSON `PeerAuth`: the initiator's proof. Every later frame is `sealed`.
+    case peerAuth = 0x59
+    /// Direct link, both ways after `peerAuth`: one whole frame encrypted with AES-256-GCM (`FrameSealer`).
+    case sealed = 0x5A
 }
 
 /// One decoded frame.
@@ -239,13 +265,17 @@ public struct Hello: Codable, Sendable, Equatable {
     public var deviceName: String
     public var token: String
     public var role: PeerRole
+    /// What this device app understands beyond protocol version 1 (`MirrorProtocol.featurePeers`). Missing: none.
+    public var features: [String]?
 
-    public init(protocolVersion: Int = MirrorProtocol.version, deviceId: String, deviceName: String, token: String, role: PeerRole) {
+    public init(protocolVersion: Int = MirrorProtocol.version, deviceId: String, deviceName: String, token: String, role: PeerRole,
+                features: [String]? = nil) {
         self.protocolVersion = protocolVersion
         self.deviceId = deviceId
         self.deviceName = deviceName
         self.token = token
         self.role = role
+        self.features = features
     }
 }
 
