@@ -1141,9 +1141,9 @@ final class DeviceController: Identifiable {
               let data = UserDefaults.standard.data(forKey: sheetTapKey), let tap = try? JSONDecoder().decode(SheetTap.self, from: data),
               let control = try? control() else { return nil }
         let p = tap.point(in: sheet.frame)
-        // The app reports the sheet once it takes touches (measured on iPhone 16, iOS 27: a tap 7 to 14 ms later took).
-        // A delay is only for tuning on other models.
-        let delay = Self.sheetTapDelay()
+        // The app reports the sheet when it appears. On iPhone 16 (iOS 27) it takes touches at once (a tap 7 to 14 ms
+        // later took); on iPad Pro (iPadOS 27) it is still sliding in: a tap 300 ms later was ignored, 450 ms took.
+        let delay = Self.sheetTapDelay(family: family)
         let wait = delay - Date().timeIntervalSince(sheet.at)
         if wait > 0 { try? await Task.sleep(for: .milliseconds(Int(wait * 1000))) }
         let waited = Int(Date().timeIntervalSince(sheet.at) * 1000)
@@ -1152,9 +1152,13 @@ final class DeviceController: Identifiable {
         return p
     }
 
-    /// Seconds from the sheet's report to the tap, 0 unless set (`defaults write <bundle id> DMSheetTapDelayMs 100`).
-    nonisolated static func sheetTapDelay() -> Double {
-        Double(UserDefaults.standard.integer(forKey: "DMSheetTapDelayMs")) / 1000
+    /// Seconds from the sheet's report to the tap: 0.5 on iPad, 0 on iPhone, unless set for tuning
+    /// (`defaults write <bundle id> DMSheetTapDelayMs 100`).
+    nonisolated static func sheetTapDelay(family: DeviceFamily) -> Double {
+        if UserDefaults.standard.object(forKey: "DMSheetTapDelayMs") != nil {
+            return Double(UserDefaults.standard.integer(forKey: "DMSheetTapDelayMs")) / 1000
+        }
+        return family == .ipad ? 0.5 : 0
     }
 
     private func learnSheetTap(x: Double, y: Double, since start: Date) {
@@ -1195,6 +1199,8 @@ final class DeviceController: Identifiable {
         automation.quickStart = { [weak self] in await self?.quickStartTap(since: startedAt) }
         automation.knownUnlocked = sheetOpenedByApp
         automation.onStartedByTap = { [weak self] x, y in await self?.learnSheetTap(x: x, y: y, since: startedAt) }
+        // Answer as soon as the picture arrives; the leftover panel is closed right after.
+        automation.finishInBackground = true
         let flow = automation
         do {
             // Never leave "Starting" up: give the whole flow 45 s. Not a task group: it would wait for a step that hangs
