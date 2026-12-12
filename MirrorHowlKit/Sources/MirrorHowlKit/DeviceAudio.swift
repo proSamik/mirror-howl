@@ -1,9 +1,9 @@
 import Foundation
 
-// Device sound for recordings (docs/protocol.md, Device sound). Optional on both sides:
+// Device sound, played live on the Mac and in recordings (docs/protocol.md, Device sound). Optional on both sides:
 // - a device app that can send its sound lists `MirrorProtocol.featureDeviceAudio` in `Hello.features`;
-// - the Mac sends `audioCommand` only to such a connection (older apps close the connection on unknown types), and
-//   only while it records with sound;
+// - the Mac sends `audioCommand` only to such a connection (older apps close the connection on unknown types),
+//   while the screen is shared and sound is on for the device (or a recording wants it);
 // - the device answers with `audioStatus` and, while on, sends `audioFrame` on the screen channel.
 // Older Macs never send `audioCommand`, so a newer device never sends sound to them.
 
@@ -23,7 +23,12 @@ public struct AudioStatus: Codable, Sendable, Equatable {
     public var on: Bool
     /// Why sound is off although it was asked for, in plain words for the Mac to show.
     public var error: String?
-    public init(on: Bool, error: String? = nil) { self.on = on; self.error = error }
+    /// The reason as a code, for the Mac to act on: `reasonPermission` (Android: the app may not capture sound until
+    /// the person allows it on the phone). Nil from older devices and for other problems.
+    public var reason: String?
+    public init(on: Bool, error: String? = nil, reason: String? = nil) { self.on = on; self.error = error; self.reason = reason }
+
+    public static let reasonPermission = "permission"
 }
 
 /// Sample layout of an `AudioFrame`.
