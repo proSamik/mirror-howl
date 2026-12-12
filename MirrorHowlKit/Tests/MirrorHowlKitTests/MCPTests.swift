@@ -169,7 +169,7 @@ struct MCPServerTests {
                                      "long_press", "swipe", "type_text", "press_button", "launch_app", "list_apps", "wait",
                                      "tap_element", "start_screen_share", "stop_screen_share", "start_camera", "stop_camera",
                                      "get_clipboard", "set_clipboard", "send_file_to_ipad", "list_received_files", "system_action", "press_shortcut", "get_orientation", "set_orientation",
-                                     "get_camera_capabilities", "set_camera"]
+                                     "get_camera_capabilities", "set_camera", "start_recording", "stop_recording"]
         #expect(names == expected)
         for t in tools {
             #expect(t["inputSchema"]?["type"] == "object")
