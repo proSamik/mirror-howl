@@ -132,7 +132,8 @@ extension PadModel {
         }
     }
 
-    /// For tests on real devices (no effect otherwise): launched with `-sendTestFile <file in Documents>
+    #if DEBUG
+    /// For tests on real devices, Debug builds only (no effect otherwise): launched with `-sendTestFile <file in Documents>
     /// -sendTestTo <device id, or mac>` (xcrun devicectl device process launch ... -- -sendTestFile ...), the app sends
     /// that file as soon as the target is in Send to (up to 60 s).
     /// `-cleanTestFiles YES` deletes test files (names starting "mh-test-" or "mh-agent-test-", and partial files) from
@@ -168,4 +169,5 @@ extension PadModel {
             transferStatus = "Send test: \(to) was not reachable."
         }
     }
+    #endif
 }
