@@ -72,6 +72,17 @@ final class MacModel {
         let saved = UserDefaults.standard.data(forKey: "pairedDevices").flatMap { try? JSONDecoder().decode([PairedDevice].self, from: $0) } ?? []
         pairing = PairingBook(devices: saved)
         refreshNames()
+        // Something is held for a device whose app is closed: its broadcast extension (if it is sharing) shows a
+        // notification, so the person knows to open Mirror Howl.
+        fileRelay.onHeld = { [weak self] recipient, notice in
+            Task { @MainActor in
+                guard let self else { return }
+                for peer in self.peers.values where peer.deviceId == recipient && peer.role == .broadcast
+                    && peer.features.contains(MirrorProtocol.featureItemWaiting) {
+                    peer.send(.json(.itemWaiting, notice))
+                }
+            }
+        }
     }
 
     // MARK: Pairing by approval (ApprovalPairingHost.swift)
@@ -539,6 +550,8 @@ final class MacModel {
         attach(peer, deviceId: paired.deviceId, name: hello.deviceName, role: hello.role)
         peer.send(.json(.authResult, AuthResult(ok: true, macName: Self.macName, connection: connectionMode, features: MirrorProtocol.features)))
         broadcastPeerState()
+        // Files, links and texts held while its app was away go out now.
+        if hello.role == .app { fileRelay.releaseHeld(for: paired.deviceId) }
         // The share extension only sends files: no video, so no UDP.
         if hello.role != .share { offerUDP(peer, token: paired.token, deviceId: paired.deviceId, role: hello.role) }
     }
@@ -665,7 +678,11 @@ final class MacModel {
         let receivers = fileRelay.receivers()
         for peer in peers.values {
             guard let id = peer.deviceId, peer.role == .app || peer.role == .share, peer.features.contains(MirrorProtocol.featurePeers) else { continue }
-            let list = PeerList(peers: receivers.filter { $0 != id }.map { PeerInfo(id: $0, name: displayName($0), family: family(of: $0) ?? .ipad) }
+            // A connection that can wait also gets the paired devices whose app is away (the Mac holds what goes there).
+            let away = peer.features.contains(MirrorProtocol.featureHold)
+                ? pairing.devices.map(\.deviceId).filter { $0 != id && !receivers.contains($0) } : []
+            let list = PeerList(peers: (receivers.filter { $0 != id }.map { PeerInfo(id: $0, name: displayName($0), family: family(of: $0) ?? .ipad) }
+                + away.map { PeerInfo(id: $0, name: displayName($0), family: family(of: $0) ?? .ipad, away: true) })
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
             sendIfChanged(.json(.peerList, list), to: peer)
             guard peer.role == .app, let me = pairing.devices.first(where: { $0.deviceId == id }) else { continue }
