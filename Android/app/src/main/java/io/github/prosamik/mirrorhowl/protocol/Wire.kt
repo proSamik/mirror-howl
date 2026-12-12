@@ -18,6 +18,8 @@ object MirrorProtocol {
     const val FEATURE_ANDROID_CONTROL = "androidControl"
     /** `hello` feature: this app reads `peerList` and `peerCredentials` (docs/file-sharing.md). */
     const val FEATURE_PEERS = "peers"
+    /** `hello` and `authResult` feature: links and text (`shareItem`), like AirDrop. */
+    const val FEATURE_ITEMS = "items"
     /** NSD service type a paired device advertises while it takes files directly from other paired devices. */
     const val PEER_SERVICE_TYPE = "_mirrorhowl-peer._tcp"
 }
@@ -45,7 +47,7 @@ enum class MessageType(val code: Int) {
     VIDEO_FEEDBACK(0x4A), EXTENSION_STATUS(0x4B), OPEN_BROADCAST_PICKER(0x4C), APP_STATE(0x4D),
     FILE_BEGIN(0x50), FILE_CHUNK(0x51), FILE_END(0x52), FILE_ACK(0x53), FILE_CANCEL(0x54),
     // Device-to-device files (docs/file-sharing.md): the Mac's peer list and credentials, then the direct link.
-    PEER_LIST(0x55), PEER_CREDENTIALS(0x56), PEER_HELLO(0x57), PEER_HELLO_REPLY(0x58), PEER_AUTH(0x59), SEALED(0x5A),
+    PEER_LIST(0x55), PEER_CREDENTIALS(0x56), PEER_HELLO(0x57), PEER_HELLO_REPLY(0x58), PEER_AUTH(0x59), SEALED(0x5A), SHARE_ITEM(0x5B),
     // Android control (Mac to device unless noted).
     TOUCH(0x60), GESTURE(0x61), GLOBAL_ACTION(0x62), INPUT_TEXT(0x63), GET_UI_TREE(0x64),
     CONTROL_RESULT(0x65), UI_TREE(0x66), CONTROL_STATE(0x67);
