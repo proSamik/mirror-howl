@@ -68,8 +68,10 @@ Or build everything from source with Xcode: see [Run it yourself](#run-it-yourse
 
 - **Mac to and from iPhone, iPad and Android.** Drop files on a device's window on the Mac; on a device, use Files or
   Photos in the app, or **Share, Mirror Howl** from any app.
-- **To another device.** When other devices are around, a **Send to** list opens: the Mac is picked by default, and
-  the other devices connected to the Mac are listed too. With only the Mac around, files go straight to the Mac.
+- **To another device.** When other devices are around, a **Send to** list opens with the Mac checked, every time
+  (never the device you sent to last), and the other devices connected to the Mac listed too. The button names where
+  it goes ("Send to realme") and nothing is sent until you tap it; then you see "Sent to realme". With only the Mac
+  around, files go straight to the Mac.
 - **Through the Mac, or directly.** While the Mac app runs, files go to the other device through the Mac (it keeps no
   copy). When the Mac is off or away, paired devices send to each other directly on the local network, shown as
   "realme (direct)"; iPhone and iPad can reach each other over peer-to-peer Wi-Fi without a router. An iPhone or iPad
@@ -587,8 +589,9 @@ AirPods: whatever macOS uses now; switching outputs while it plays is followed).
   volume 15/16, about 11/16, 3/16 and 0, so you can turn the iPad all the way down and still hear it at full level on the
   Mac. (Not measured on Android.)
 - **iPhone and iPad** send the apps' sound from the screen broadcast (ReplayKit app audio, never the microphone).
-  In our tests on iPadOS 27.2, sound from Safari web pages (an HTML audio element and Web Audio) arrived silent while
-  the YouTube app's sound came through; protected content may be silent too.
+  Sound from Safari web pages may be silent on some devices: on an iPad Pro with iPadOS 27.2 it arrived silent (an
+  HTML audio element and Web Audio) while the YouTube app's sound came through, but on an iPhone 16 with iOS 27.2.1 a
+  tone played in Safari came through. Protected content may be silent too.
 - **Android 10 and later** capture the sound of apps that allow it (media, games). Apps that forbid capture, and
   calls, stay silent: this is Android's rule, not a setting. Android needs the microphone permission for any sound
   capture: until you allow it, the window says "Allow sound in Mirror Howl on the phone". Open Mirror Howl on the
@@ -597,9 +600,9 @@ AirPods: whatever macOS uses now; switching outputs while it plays is followed).
 - **Latency.** A small buffer that follows the network's jitter keeps sound close to the picture; when sound piles
   up (after a stall, or clock drift) the oldest part is dropped rather than letting it drift behind. Measured from the
   device's capture time to the Mac's speaker: about 75 to 105 ms on the iPad over the direct link (ReplayKit hands the
-  sound over in runs of 23 ms, up to about 45 ms apart), about 80 to 100 ms on Android over the router; the picture
-  is about 15 ms. Sound is therefore up to about a tenth of a second behind the picture. After a reconnect or a
-  sample rate change it starts again by itself.
+  sound over in runs of 23 ms, up to about 45 ms apart), about 110 to 130 ms on Android over the router (109 to 131 ms
+  measured on a realme narzo N53); the picture is about 15 ms. Sound is therefore about a tenth of a second behind the
+  picture, a little more on Android. After a reconnect or a sample rate change it starts again by itself.
 - Agents: `get_device_info` reports `sound` (`on`, `live`, `volume`, `state`, `latencyMs`), and `set_device_sound`
   turns it on or off and sets the volume (see [docs/mcp-tools.md](docs/mcp-tools.md)).
 
