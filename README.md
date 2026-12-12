@@ -51,6 +51,7 @@ link (like AirDrop); Android connects over your Wi-Fi network.
 | | Apple iPhone Mirroring | Mirror Howl |
 | --- | --- | --- |
 | Mirror and control from a Mac window | iPhone | iPhone, iPad and Android |
+| Device sound on the Mac | iPhone | iPhone, iPad and Android (apps that allow capture) |
 | Device camera while mirrored | No ("Access to the iPhone camera and mic is not available in iPhone Mirroring", [Apple](https://support.apple.com/en-us/120421)) | Yes: controlled from the Mac, and usable as a Mac webcam (Mirror Howl Camera) |
 | AI agents | No | Yes, a built-in MCP server |
 | Android Developer Mode needed | Not supported | No (accessibility service) |
@@ -125,9 +126,11 @@ MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone 
 - **Live mirror.** Each device gets its own window, shaped like the device: its real screen corners, a rim (a slim
   black bezel on iPad), the camera dot or Dynamic Island, at real size (1 Mac point per device point, or the largest
   that fits). Several devices can be connected at once. Move the pointer to the top of a window for Home Screen
-  (⌃⌘H), App Switcher (⌃⌘A), Spotlight (⌃⌘K), Rotate (⌃⌘R), Screenshot (⌃⌘S), the Screen/Camera switch (⌃⌘C) and a
-  "…" menu; each button shows its name and shortcut on hover. Control-Command keeps clear of the Mac's own shortcuts
+  (⌃⌘H), App Switcher (⌃⌘A), Spotlight (⌃⌘K), Rotate (⌃⌘R), Screenshot (⌃⌘S), Record, Sound, the Screen/Camera
+  switch (⌃⌘C) and a "…" menu; each button shows its name and shortcut on hover. Control-Command keeps clear of the Mac's own shortcuts
   (⌘S, ⌘R, ⌘H, ⌘1 and ⌃⌘F, ⌃⌘Q, ⌃⌘D, ⌃⌘Space stay with macOS and your apps).
+- **Device sound.** While a device shares its screen, what plays on it (videos, music, games) plays on the Mac, like
+  iPhone Mirroring. The speaker button in each window turns it on or off. See [Sound](#sound).
 - **Device list.** With no device open, the main window lists every paired device (state, Webcam, Forget, and Start
   Sharing, which opens the device's window once its first picture arrives; while it shares, Stop Sharing and Open;
   Open also shows while only the camera streams) and, under Available, the devices nearby with the app open, each with Pair. The menu bar icon
@@ -553,14 +556,50 @@ this recording; Settings, Recording sets the default mode and sound.
   Mac's hardware video encoder (HEVC, else H.264) into an `.mp4`.
 - **Device sound** (optional, off by default). iPhone and iPad: the apps' sound from the broadcast (not the
   microphone). Android 10 and later: only apps that allow audio capture are heard (calls and some apps never are), and
-  Android asks for the microphone permission once (Screen, Allow Sound for Recordings in the app). Devices need this
-  version of the app; older ones record without sound.
+  Android asks for the microphone permission once (Screen, Allow Sound in the app). Devices need this version of the
+  app; older ones record without sound. The recording uses the same sound stream the Mac plays live (see
+  [Sound](#sound)), and still gets it while the window's sound is muted.
 - Files are named `<device> <date> at <time>.mov` (or `.mp4`) and listed under Recordings in the device's files panel
   and in the device list; click one to show it in Finder, double-click to play it. Right-click for Remove from List
   or Move to Trash, press Delete to take it off the list, or use Clear.
 - A short reconnect does not stop the recording: the last picture holds until the stream is back. Removing the
   device, sharing gone for a minute or quitting the app stops it and finishes the file.
 - Agents use `start_recording` and `stop_recording` (see [docs/mcp-tools.md](docs/mcp-tools.md)).
+
+## Sound
+
+While a device shares its screen, the Mac plays the device's sound live on its current output (speakers, headphones,
+AirPods: whatever macOS uses now; switching outputs while it plays is followed). It is on by default.
+
+- **Speaker button** in the window's toolbar (move the pointer to the top): click to mute or unmute this device;
+  right-click, Volume… for a slider. The volume is this device's level on the Mac only: Mirror Howl never changes your
+  Mac's audio devices or system volume. Both are remembered per device. The Device menu has Play Sound on Mac / Mute
+  Sound on Mac and Sound Volume on Mac, and the "…" menu has them when the button does not fit.
+- **Settings, Devices, Play device sound on Mac** turns it on or off for every device (each window's button then
+  overrides it for that device).
+- **Mute stops the sound at the source**: the Mac asks the device to stop capturing and sending it, which saves the
+  device's battery and Wi-Fi. A recording with sound still gets it.
+- **The device keeps playing its own sound too.** Neither iOS nor Android lets a capture mute the device. Turn the
+  device's volume down: on iPhone and iPad this does not change what the Mac hears. Measured on an iPad Pro (iPadOS
+  27.2) with a 440 Hz test tone in YouTube: the sound arriving on the Mac had the same level (peak 0.22) at device
+  volume 15/16, about 11/16, 3/16 and 0, so you can turn the iPad all the way down and still hear it at full level on the
+  Mac. (Not measured on Android.)
+- **iPhone and iPad** send the apps' sound from the screen broadcast (ReplayKit app audio, never the microphone).
+  In our tests on iPadOS 27.2, sound from Safari web pages (an HTML audio element and Web Audio) arrived silent while
+  the YouTube app's sound came through; protected content may be silent too.
+- **Android 10 and later** capture the sound of apps that allow it (media, games). Apps that forbid capture, and
+  calls, stay silent: this is Android's rule, not a setting. Android needs the microphone permission for any sound
+  capture: until you allow it, the window says "Allow sound in Mirror Howl on the phone". Open Mirror Howl on the
+  phone, tap Allow Sound under Screen, and the sound starts by itself (the Mac asks again every few seconds). Nothing
+  is recorded from the microphone.
+- **Latency.** A small buffer that follows the network's jitter keeps sound close to the picture; when sound piles
+  up (after a stall, or clock drift) the oldest part is dropped rather than letting it drift behind. Measured from the
+  device's capture time to the Mac's speaker: about 75 to 105 ms on the iPad over the direct link (ReplayKit hands the
+  sound over in runs of 23 ms, up to about 45 ms apart), about 80 to 100 ms on Android over the router; the picture
+  is about 15 ms. Sound is therefore up to about a tenth of a second behind the picture. After a reconnect or a
+  sample rate change it starts again by itself.
+- Agents: `get_device_info` reports `sound` (`on`, `live`, `volume`, `state`, `latencyMs`), and `set_device_sound`
+  turns it on or off and sets the volume (see [docs/mcp-tools.md](docs/mcp-tools.md)).
 
 ## Privacy
 
@@ -591,13 +630,19 @@ Everything stays on your local network. There is no cloud service, no account an
   frames only when the screen changes.
 - Sharing stops when the device locks. On iPhone the camera pauses when the app is in the background.
 - Protected content (some video apps) shows as black.
+- Device sound also keeps playing on the device, and is up to about 0.1 s behind the picture (see [Sound](#sound)).
+  Android apps that forbid capture are silent on the Mac.
 - Scroll wheel and trackpad gestures in the mirror window are not mapped yet. Use drag to scroll.
 
 ## Debugging
 
 Debug builds have an overlay (⌥⌘D) with codec, size, frame rate, bit rate, decode time, glass-to-glass latency (p50
-and p95), the network path (peer-to-peer or router) and the transport (UDP or TCP), the input queue and the last input time. Logs are in Console
-under the subsystem `MirrorHowl` (categories input, network, encoder, camera, errors).
+and p95), the network path (peer-to-peer or router) and the transport (UDP or TCP), the input queue and the last input time, and
+a sound line (state, latency next to the video's, buffer and target, underruns, dropped sound, arrival gaps, level in
+and out). Logs are in Console under the subsystem `MirrorHowl` (categories input, network, encoder, camera, sound,
+errors); the sound line is also logged every 5 s while sound plays, and the broadcast's memory line every minute
+counts the sound runs ReplayKit handed over and sent. Debug builds also log a flash test: a white flash in the middle
+of the picture and a click after quiet each log their Mac time, to compare sound with picture.
 
 ## Build and test from the command line
 
