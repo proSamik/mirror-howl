@@ -52,6 +52,15 @@ public final class H264Decoder: @unchecked Sendable {
 
     public init() {}
 
+    // Guarded by `lock`.
+    private var _onAccepted: (@Sendable (VideoFrame, CMVideoFormatDescription) -> Void)?
+    /// Called on the caller's thread for every frame accepted for decoding (after its config, from a keyframe on), with
+    /// the stream's format: a recording writes these encoded frames as they are. Can be set or cleared at any time.
+    public var onAccepted: (@Sendable (VideoFrame, CMVideoFormatDescription) -> Void)? {
+        get { lock.withLock { _onAccepted } }
+        set { lock.withLock { _onAccepted = newValue } }
+    }
+
     public var latestFrame: DecodedFrame? { lock.withLock { latest } }
 
     /// Forgets the stream. Returns at once; the old session is torn down on the decoder queue.
@@ -89,14 +98,15 @@ public final class H264Decoder: @unchecked Sendable {
     /// them. The decode itself runs later on the decoder queue.
     @discardableResult
     public func decode(_ frame: VideoFrame) -> Bool {
-        let ticket: (CMVideoFormatDescription, Int)? = lock.withLock {
+        let ticket: (CMVideoFormatDescription, Int, (@Sendable (VideoFrame, CMVideoFormatDescription) -> Void)?)? = lock.withLock {
             framesIn += 1
             bytesIn += frame.data.count
             guard let format, !(waitingForKeyframe && !frame.isKeyframe) else { return nil }
             waitingForKeyframe = false
-            return (format, generation)
+            return (format, generation, _onAccepted)
         }
-        guard let (format, gen) = ticket, !frame.data.isEmpty else { return false }
+        guard let (format, gen, accepted) = ticket, !frame.data.isEmpty else { return false }
+        accepted?(frame, format)
         vtQueue.async { [weak self] in self?.decodeOnQueue(frame, format: format, generation: gen) }
         return true
     }
