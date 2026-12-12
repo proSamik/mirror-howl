@@ -37,12 +37,15 @@ public struct FileAck: Codable, Sendable, Equatable {
     /// File name as saved by the receiver (it may differ to avoid overwriting).
     public var savedName: String?
     public var error: String?
+    /// Never sent: the sender's own note that the Mac holds this link or text for an away device (`fileWait`).
+    public var held: Bool?
 
-    public init(transferId: UInt32, ok: Bool, savedName: String? = nil, error: String? = nil) {
+    public init(transferId: UInt32, ok: Bool, savedName: String? = nil, error: String? = nil, held: Bool? = nil) {
         self.transferId = transferId
         self.ok = ok
         self.savedName = savedName
         self.error = error
+        self.held = held
     }
 }
 
