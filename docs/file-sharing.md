@@ -183,7 +183,10 @@ links), and a button to remove one.
 
 ## Testing on real devices
 
-These hooks only send or clean up test data; normal use never triggers them.
+These hooks only send or clean up test data; normal use never triggers them. They exist only in Debug builds: release
+builds (the downloads, TestFlight, `scripts/install-ios.sh <UDID>` and `scripts/install-android.sh --release`) do not
+have them. Build and install a Debug build with `scripts/install-ios.sh --debug <UDID>` (iPhone, iPad) or
+`scripts/install-android.sh` (Android; debug is its default).
 
 - iPhone, iPad: `xcrun devicectl device process launch --device <UDID> --terminate-existing <bundle id> -- -sendTestFile
   <name in the app's Documents> -sendTestTo <device id or mac>` sends that file once the target is in Send to.
