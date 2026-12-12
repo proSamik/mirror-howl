@@ -110,6 +110,9 @@ public struct ReceivedShareItems: Codable, Sendable, Equatable {
 
     public mutating func remove(id: UUID) { items.removeAll { $0.id == id } }
 
+    /// Takes these links and texts off the list (Remove from List on a selection, Clear).
+    public mutating func remove(ids: Set<UUID>) { items.removeAll { ids.contains($0.id) } }
+
     public func encoded() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }
     public static func decode(_ data: Data?) -> ReceivedShareItems {
         guard let data, let v = try? JSONDecoder().decode(ReceivedShareItems.self, from: data) else { return ReceivedShareItems() }
