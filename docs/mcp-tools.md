@@ -61,7 +61,7 @@ Everything goes through iOS 27's CoreDevice developer services over the tunnel m
 | Tool | Arguments | Returns | Done with |
 |------|-----------|---------|-----------|
 | `list_devices` | none | JSON list: id, name, family, model, screen size, orientation, live streams, lock state, whether control is ready | the Mac's state |
-| `get_device_info` | `device_id` | JSON for one device | the Mac's state |
+| `get_device_info` | `device_id` | JSON for one device, with `sound`: `on`, `live` (sound arrives and plays now), `volume` (0 to 1, on the Mac), `state` in words, `latencyMs` (device to Mac speaker) while live | the Mac's state |
 | `screenshot` | `max_width` (default 1024) | PNG of the screen, plus a line saying where it came from | the live stream, else the screen capture service |
 | `camera_frame` | `max_width` (default 1024) | JPEG of the latest camera frame. Only when the user asked for the camera | the device app |
 | `get_ui_tree` | `max_elements` (default 400) | The text on the screen, line by line: text, frame, centre | text recognition (Vision) on the newest picture |
@@ -90,6 +90,7 @@ Everything goes through iOS 27's CoreDevice developer services over the tunnel m
 | `list_received_files` | none | Files the devices sent to the Mac, newest first, with the sender (`from`, `deviceId`) when known | the Mac |
 | `start_recording` | `mode` (`clean` or `demo`), `sound` (boolean); both default to the Mac app's Recording settings | JSON: `recording`, `mode`, `sound`, `microphone`, the folder or file in `path`, `note` | the Mac |
 | `stop_recording` | none | JSON: `path` (the first file), `paths` (all of them when Clean split the recording), `durationSeconds`, `note` | the Mac |
+| `set_device_sound` | `on` (boolean), `volume` (0 to 1); at least one | Plays the device's sound live on the Mac while its screen is shared, or mutes it (the device stops sending sound); sets this device's volume on the Mac. Never changes the Mac's audio devices or system volume. Returns the `sound` JSON of `get_device_info` | the Mac and the device's broadcast |
 | `wait` | `ms` (max 10000) | Text | the Mac |
 
 Notes:
