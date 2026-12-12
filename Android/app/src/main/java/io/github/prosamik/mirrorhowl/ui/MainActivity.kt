@@ -71,6 +71,9 @@ class MainActivity : ComponentActivity() {
         }
         // Links and text (Chrome's Share, notes): EXTRA_TEXT, sent like AirDrop.
         val text = if (intent?.action == Intent.ACTION_SEND && uris.isEmpty()) intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() } else null
+        // Tests: `--ez mirrorhowl.cleanTest true` removes test files and items ("mh-test", "mh-agent-test"), debugging on only.
+        if (intent?.getBooleanExtra("mirrorhowl.cleanTest", false) == true &&
+            Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1) { MirrorEngine.cleanTestData(); return }
         if (uris.isEmpty() && text == null) return
         // Tests on real devices: `adb shell am start ... --es mirrorhowl.sendTo <device id or mac>` sends without the
         // picker (also while the phone is locked). Honoured only while USB or wireless debugging is on.
