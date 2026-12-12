@@ -110,6 +110,9 @@ device id), `family` and `pv` (`1`). A sender browses for it and connects to the
 - Android advertises while its app's service runs (it already runs to keep the Mac connection, while the phone is
   paired), and browses only while the app is open. Android pairs with other devices over the same Wi-Fi network only.
 - Nothing advertises without at least one secret, so a device that never met another one through the Mac stays quiet.
+- The listener uses port 48302 when it is free (any port otherwise), so an address a device found earlier stays right
+  after the other app restarts. Android looks the device up again just before it connects, and if Android's mDNS cache
+  still gives an old port and the connection is refused, it tries port 48302 on the same address.
 
 ### Handshake
 
@@ -177,3 +180,16 @@ links), and a button to remove one.
 - Up to 2 GB per file, as for the Mac.
 - The relay needs both devices' apps connected to the Mac; the share extension connects by itself, the receiving app
   must be connected.
+
+## Testing on real devices
+
+These hooks only send or clean up test data; normal use never triggers them.
+
+- iPhone, iPad: `xcrun devicectl device process launch --device <UDID> --terminate-existing <bundle id> -- -sendTestFile
+  <name in the app's Documents> -sendTestTo <device id or mac>` sends that file once the target is in Send to.
+  `-cleanTestFiles YES` deletes files named `mh-test-…` or `mh-agent-test-…` (and partial files) and test links and
+  texts. Copy a file in with `xcrun devicectl device copy to --domain-type appDataContainer`.
+- Android, only while USB or wireless debugging is on: `adb shell am start -S -a android.intent.action.SEND ...
+  --es mirrorhowl.sendTo <device id or mac>` sends a shared file (`EXTRA_STREAM`) or text (`EXTRA_TEXT`) without the
+  picker, also while the phone is locked; `--ez mirrorhowl.cleanTest true` removes test files and items. The file
+  must be readable by the app (one it saved itself, in Downloads, Mirror Howl, works).
