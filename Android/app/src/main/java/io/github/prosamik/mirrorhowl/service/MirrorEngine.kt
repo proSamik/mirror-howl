@@ -23,6 +23,7 @@ import io.github.prosamik.mirrorhowl.protocol.PeerCredential
 import io.github.prosamik.mirrorhowl.protocol.PeerCredentials
 import io.github.prosamik.mirrorhowl.protocol.PeerInfo
 import io.github.prosamik.mirrorhowl.protocol.PeerList
+import io.github.prosamik.mirrorhowl.protocol.SendChoice
 import io.github.prosamik.mirrorhowl.protocol.SendTarget
 import io.github.prosamik.mirrorhowl.protocol.SendTargets
 import io.github.prosamik.mirrorhowl.protocol.ReceivedShare
@@ -90,7 +91,8 @@ data class EngineState(
     val pendingLink: PairLink? = null,
     /** "Send to": the Mac and the other paired devices (docs/file-sharing.md). */
     val sendTargets: List<SendTarget> = emptyList(),
-    val sendTargetId: String = SendTargets.MAC,
+    /** What "Send to" has checked: the Mac unless the person picked another device since the last send. */
+    val sendChoice: SendChoice = SendChoice(),
     /** Items shared from another app, waiting for the person to pick where they go. */
     val pendingShare: List<Uri>? = null,
     /** Links and text shared from another app with [pendingShare] (that list is then empty when there are no files). */
@@ -98,8 +100,8 @@ data class EngineState(
     /** Links and texts received, newest first. */
     val receivedItems: List<ReceivedShare> = emptyList(),
 ) {
-    /** Where files go now: the picked target while it is available, else the default. */
-    val sendTarget: SendTarget? get() = sendTargets.firstOrNull { it.id == sendTargetId && it.available } ?: SendTargets.default(sendTargets)
+    /** Where files go now: the row checked in "Send to". */
+    val sendTarget: SendTarget? get() = sendChoice.selected
 }
 
 data class InvitePrompt(val macName: String, val number: String)
@@ -706,7 +708,7 @@ object MirrorEngine {
         val s = _state.value
         val targets = SendTargets.list(settings.macName ?: "Mac", s.connected, macPeers, settings.peerCredentials,
             if (::peerFinder.isInitialized) peerFinder.peers.value.keys else emptySet())
-        _state.update { it.copy(sendTargets = targets) }
+        _state.update { it.copy(sendTargets = targets, sendChoice = it.sendChoice.update(targets)) }
     }
 
     /**
@@ -740,7 +742,7 @@ object MirrorEngine {
         session.onClose = { _, _, _ -> r.cancelAll() }
     }
 
-    fun chooseTarget(id: String) = _state.update { it.copy(sendTargetId = id) }
+    fun chooseTarget(id: String) = _state.update { it.copy(sendChoice = it.sendChoice.pick(id)) }
 
     /** For tests from adb, debug builds only (see MainActivity): deletes this app's test files in Downloads/Mirror Howl and test links and texts. */
     fun cleanTestData() {
@@ -782,23 +784,34 @@ object MirrorEngine {
         }.start()
     }
 
-    /** Shared from another app: straight to the Mac when it is the only place to go (as before), else ask first. */
+    /**
+     * Shared from another app: straight to the Mac when it is the only place to go (as before), else ask first, with
+     * the Mac checked (never the device of an earlier share).
+     */
     fun share(uris: List<Uri>, texts: List<String> = emptyList()) = post {
         refreshTargets()
+        _state.update { it.copy(sendChoice = SendChoice.fresh(it.sendTargets)) }
         if (SendTargets.needsChoice(_state.value.sendTargets)) _state.update { it.copy(pendingShare = uris, pendingTexts = texts) }
         else sendFiles(uris, texts)
     }
 
-    fun confirmShare() = post {
-        _state.value.pendingShare?.let { sendFiles(it, _state.value.pendingTexts) }
+    /** Send in the "Send to" dialog, drawn while [shownId] was checked: sends there only, and only if it still is. */
+    fun confirmShare(shownId: String) = post {
+        val s = _state.value
+        val uris = s.pendingShare ?: return@post
+        val target = s.sendChoice.confirm(shownId) ?: return@post
         _state.update { it.copy(pendingShare = null, pendingTexts = emptyList()) }
+        sendFiles(uris, s.pendingTexts, target)
     }
 
     fun cancelShare() = _state.update { it.copy(pendingShare = null, pendingTexts = emptyList()) }
 
-    /** Sends files one after another to the device picked in "Send to": the Mac, another device through it, or directly. */
-    fun sendFiles(uris: List<Uri>, texts: List<String> = emptyList()) {
-        val target = _state.value.sendTarget
+    /**
+     * Sends files one after another to [target] (the row checked in "Send to"): the Mac, another device through it, or
+     * directly. "Send to" then starts on the Mac again.
+     */
+    fun sendFiles(uris: List<Uri>, texts: List<String> = emptyList(), target: SendTarget? = _state.value.sendTarget) {
+        _state.update { it.copy(sendChoice = SendChoice.fresh(it.sendTargets)) }
         io.execute {
             when (target?.route) {
                 "direct" -> sendDirect(uris, texts, target)
