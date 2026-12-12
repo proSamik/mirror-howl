@@ -512,6 +512,7 @@ private fun ScreenCard(state: EngineState) {
                 OneLine("Start Sharing")
             }
         }
+        SoundForRecordings()
     }
 }
 
