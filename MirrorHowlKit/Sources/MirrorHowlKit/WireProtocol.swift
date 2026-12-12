@@ -357,10 +357,16 @@ public struct ExtensionStatus: Codable, Sendable, Equatable {
     public var paused: Bool?
     public var memoryMB: Int?
     public var peakMB: Int?
-    public init(paused: Bool? = nil, memoryMB: Int? = nil, peakMB: Int? = nil) {
+    /// Sound runs the system handed the extension (`audioApp`) and runs sent to the Mac, since the broadcast started.
+    /// For the log: tells "nothing plays" apart from "sound is not sent". Nil from older apps.
+    public var soundIn: Int?
+    public var soundOut: Int?
+    public init(paused: Bool? = nil, memoryMB: Int? = nil, peakMB: Int? = nil, soundIn: Int? = nil, soundOut: Int? = nil) {
         self.paused = paused
         self.memoryMB = memoryMB
         self.peakMB = peakMB
+        self.soundIn = soundIn
+        self.soundOut = soundOut
     }
 }
 
