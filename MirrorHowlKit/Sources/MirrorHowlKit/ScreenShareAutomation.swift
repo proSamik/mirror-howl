@@ -113,7 +113,11 @@ public struct ScreenShareAutomation: Sendable {
             if await isStreaming() { streaming = true; break }
             if starting { try? await Task.sleep(for: streamPoll); continue }
             let items: [ScreenTextItem]
-            do { items = try await readScreen(); readFailure = nil } catch { items = []; readFailure = error }
+            guard let read = await readUnlessStreaming() else { streaming = true; break }
+            switch read {
+            case .success(let found): items = found; readFailure = nil
+            case .failure(let error): items = []; readFailure = error
+            }
             if await isStreaming() { streaming = true; break }
             if Self.sheetButton(Self.stopLabels, in: items) != nil { starting = true; continue }
             if Self.isStoppedAlert(items) {
@@ -167,7 +171,8 @@ public struct ScreenShareAutomation: Sendable {
             guard clock.now - lastTap >= quickTapSettle else { continue }
             // A read takes about 1 s on an iPhone before the broadcast runs (a CoreDevice screenshot and text
             // recognition): one that started inside the window still counts.
-            let items = (try? await readScreen()) ?? []
+            guard let read = await readUnlessStreaming() else { return (retaps, true) }
+            let items = (try? read.get()) ?? []
             if Self.sheetButton(Self.stopLabels, in: items) != nil { return (retaps, true) }
             guard Self.sheetButton(Self.startLabels, in: items) != nil, !(await isStreaming()) else { continue }
             try? await control.tap(x: point.x, y: point.y)
@@ -175,6 +180,22 @@ public struct ScreenShareAutomation: Sendable {
             retaps += 1
         }
         return (retaps, false)
+    }
+
+    /// Reads the screen, unless the picture arrives first (nil): a read takes about a second on a device (a CoreDevice
+    /// screenshot and text recognition) and cannot be cut short, so it is left to finish on its own and its answer is
+    /// dropped. Checked every `streamPoll`.
+    func readUnlessStreaming() async -> Result<[ScreenTextItem], Error>? {
+        let box = ReadBox()
+        let read = readScreen
+        Task {
+            do { box.set(.success(try await read())) } catch { box.set(.failure(error)) }
+        }
+        while true {
+            if let done = box.value { return done }
+            if await isStreaming() { return nil }
+            try? await Task.sleep(for: streamPoll)
+        }
     }
 
     /// Sharing runs: close the leftover panel and go back to the app that was in front (afterwards, with
@@ -218,4 +239,12 @@ public struct ScreenShareAutomation: Sendable {
     public static func pointOutsidePanel(stopButton e: ScreenTextItem, screen: CGSizeValue) -> (x: Double, y: Double) {
         (screen.width / 2, e.centerY > screen.height / 2 ? screen.height * 0.12 : screen.height * 0.88)
     }
+}
+
+/// The answer of a screen read that may be dropped.
+final class ReadBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: Result<[ScreenTextItem], Error>?
+    var value: Result<[ScreenTextItem], Error>? { lock.withLock { _value } }
+    func set(_ v: Result<[ScreenTextItem], Error>) { lock.withLock { _value = v } }
 }
