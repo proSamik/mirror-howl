@@ -33,6 +33,9 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
     /// The broadcast reached the Mac once. Before that, a Mac that doesn't answer (its app closed, asleep, another
     /// network) ends the broadcast after `ReconnectNotice.quietPeriod`, not the full `reconnectWindow`.
     private var everConnected = false
+    /// The Mac asked for the device's sound (it is recording with sound), on the current connection. Under `stateLock`.
+    private var soundOn = false
+    private var loggedSoundFormat = false
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         guard let token = settings.token, settings.isPaired else {
@@ -61,7 +64,8 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
 
     /// A new connection to the Mac (at the start, and again after it was lost).
     private func connect(token: String) {
-        let hello = Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .broadcast)
+        let hello = Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .broadcast,
+                          features: [MirrorProtocol.featureDeviceAudio])
         let client = MirrorClient(opening: .hello(hello))
         client.onStateChange = { [weak self, weak client] state in
             guard let self, let client, self.client === client else { return }
@@ -70,6 +74,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
                 self.stateLock.withLock {
                     self.lastOrientation = nil; self.lastPixelSize = nil; self.configSent = false; self.lostSince = nil
                     self.everConnected = true
+                    self.soundOn = false // a new connection: the Mac asks again if it records with sound
                 }
                 self.encoder.resendConfig()
             case .failed(let kind) where Self.endsAtOnce(kind, everConnected: self.stateLock.withLock { self.everConnected }):
@@ -85,6 +90,7 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         // The Mac can ask to stop sharing (Stop Sharing button or the stop_screen_share tool).
         client.onFrame = { [weak self] frame in
             if frame.type == .requestKeyframe { self?.encoder.resendConfig(); return }
+            if frame.type == .audioCommand, let cmd = try? frame.decodeJSON(AudioCommand.self) { self?.setSound(cmd.on); return }
             if frame.type == .videoFeedback, let fb = try? frame.decodeJSON(VideoFeedback.self), fb.channel == Channel.screen.rawValue {
                 self?.encoder.reportLoss(percent: fb.lossPercent); return
             }
@@ -126,7 +132,54 @@ final class SampleHandler: RPBroadcastSampleHandler, @unchecked Sendable {
         }
     }
 
+    /// The Mac started or stopped recording with sound. ReplayKit always hands the extension the apps' sound; it is only
+    /// sent while asked for.
+    private func setSound(_ on: Bool) {
+        stateLock.withLock { soundOn = on }
+        networkLog.info("device sound \(on ? "on" : "off", privacy: .public)")
+        client?.send(.json(.audioStatus, AudioStatus(on: on), channel: .screen))
+    }
+
+    /// App sound from ReplayKit (`audioApp`, usually 44.1 or 48 kHz, 16-bit, sometimes big-endian) as s16le to the Mac.
+    private func sendSound(_ sampleBuffer: CMSampleBuffer, client: MirrorClient) {
+        guard let desc = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc)?.pointee,
+              asbd.mFormatID == kAudioFormatLinearPCM else { return }
+        let frames = CMSampleBufferGetNumSamples(sampleBuffer)
+        guard frames > 0 else { return }
+        var blockBuffer: CMBlockBuffer?
+        var sizeNeeded = 0
+        CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sampleBuffer, bufferListSizeNeededOut: &sizeNeeded, bufferListOut: nil,
+                                                                bufferListSize: 0, blockBufferAllocator: nil, blockBufferMemoryAllocator: nil,
+                                                                flags: 0, blockBufferOut: nil)
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: sizeNeeded, alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        let list = raw.bindMemory(to: AudioBufferList.self, capacity: 1)
+        guard CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sampleBuffer, bufferListSizeNeededOut: nil, bufferListOut: list,
+                                                                      bufferListSize: sizeNeeded, blockBufferAllocator: nil,
+                                                                      blockBufferMemoryAllocator: nil,
+                                                                      flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+                                                                      blockBufferOut: &blockBuffer) == noErr else { return }
+        let buffers = UnsafeMutableAudioBufferListPointer(list).compactMap { b -> Data? in
+            b.mData.map { Data(bytes: $0, count: Int(b.mDataByteSize)) }
+        }
+        let layout = PCMConvert.Layout(channels: Int(asbd.mChannelsPerFrame), bitsPerChannel: Int(asbd.mBitsPerChannel), formatFlags: asbd.mFormatFlags)
+        if !stateLock.withLock({ defer { loggedSoundFormat = true }; return loggedSoundFormat }) {
+            networkLog.info("device sound: \(Int(asbd.mSampleRate)) Hz, \(asbd.mChannelsPerFrame) ch, \(asbd.mBitsPerChannel) bit, flags \(asbd.mFormatFlags)")
+        }
+        guard let pcm = PCMConvert.s16le(buffers, layout: layout) else { return }
+        // The sample's time is on the host clock; send it on the monotonic clock the video uses.
+        let age = CMTimeGetSeconds(CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), CMSampleBufferGetPresentationTimeStamp(sampleBuffer)))
+        let now = MonoClock.nowMicros()
+        let pts = age.isFinite && age > 0 && age < 5 ? now - UInt64(age * 1_000_000) : now
+        client.sendAudio(AudioFrame(ptsMicroseconds: pts, sampleRate: Int(asbd.mSampleRate), channels: min(2, layout.channels), samples: pcm).frame())
+    }
+
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
+        if sampleBufferType == .audioApp {
+            if let client, client.isReady, stateLock.withLock({ soundOn }) { sendSound(sampleBuffer, client: client) }
+            return
+        }
         guard sampleBufferType == .video, let client, client.isReady,
               let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let raw = (CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber)?.uint32Value ?? 1
