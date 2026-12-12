@@ -87,6 +87,31 @@ final class FileRelay: @unchecked Sendable {
             target.peer.send(.json(.fileBegin, forwarded, channel: .file))
             networkLog.info("relaying \(begin.name, privacy: .public) (\(begin.size) bytes) from \(senderName, privacy: .public) to \(target.name, privacy: .public)")
             return true
+        case .shareItem:
+            guard let item = try? frame.decodeJSON(ShareItem.self), let to = item.to else { return false }
+            let target: (peer: PeerConnection, name: String)? = lock.withLock { apps[to] }
+            guard let target, to != peer.deviceId else {
+                peer.send(.json(.fileAck, FileAck(transferId: item.itemId, ok: false, error: "That device is not connected to the Mac any more."), channel: .file))
+                return true
+            }
+            guard target.peer.features.contains(MirrorProtocol.featureItems) else {
+                peer.send(.json(.fileAck, FileAck(transferId: item.itemId, ok: false,
+                                                  error: "Update Mirror Howl on \(target.name) to receive links and text."), channel: .file))
+                return true
+            }
+            let tid = lock.withLock { () -> UInt32 in
+                connections[key] = peer
+                connections[Self.key(target.peer)] = target.peer
+                return table.open(sender: key, transferId: item.itemId, target: Self.key(target.peer), name: item.kind.rawValue)
+            }
+            var forwarded = item
+            forwarded.itemId = tid
+            forwarded.to = nil
+            forwarded.from = peer.deviceId
+            forwarded.fromName = senderName
+            target.peer.send(.json(.shareItem, forwarded, channel: .file))
+            networkLog.info("relaying a \(item.kind.rawValue, privacy: .public) from \(senderName, privacy: .public) to \(target.name, privacy: .public)")
+            return true
         case .fileChunk:
             guard let (id, data) = try? FileChunk.parse(frame.payload),
                   let (route, target) = lock.withLock({ () -> (FileRelayTable.Route, PeerConnection)? in
