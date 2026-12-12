@@ -75,6 +75,67 @@ struct LiveAudioTests {
         #expect(b.targetMilliseconds == 160)
     }
 
+    /// Three minutes of simulated sound: runs of 20 ms with network jitter, a 1.5 s stall at one minute whose sound
+    /// then arrives in one burst, and the device's clock 300 ppm slow, exact or fast against the Mac's. The delay from
+    /// capture to leaving the buffer stays bounded the whole time (it used to grow to seconds).
+    @Test(arguments: [-300e-6, 0, 300e-6])
+    func latencyStaysBoundedWithBurstsStallsAndDrift(drift: Double) {
+        var b = JitterBuffer()
+        let offset: Int64 = 7_000_000 // device clock minus Mac clock
+        let run = [Float](repeating: 0.1, count: 960 * 2)
+        var produced = 0.0 // Mac time of the next capture, µs
+        var queue: [(arrive: Int64, capture: Int64)] = []
+        var seed: UInt64 = 42
+        func jitter() -> Int64 { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int64(seed >> 33) % 25_000 }
+        var worst = 0.0, sum = 0.0, n = 0.0
+        var lastBurstLatency = 0.0, overTarget = 0.0
+        var l = [Float](repeating: 0, count: 480), r = l
+        for step in 0..<18_000 { // 10 ms each: three minutes
+            let now = Int64(step) * 10_000
+            while produced <= Double(now) {
+                let capture = Int64(produced)
+                var arrive = capture + 20_000 + jitter()
+                let inMinute = capture % 120_000_000
+                if inMinute >= 60_000_000, inMinute < 61_500_000 { arrive = capture - inMinute + 61_520_000 } // stall, then burst
+                queue.append((arrive, capture))
+                produced += 20_000 / (1 + drift) // a fast device clock makes 20 ms of its time sooner
+            }
+            while let first = queue.first, first.arrive <= now {
+                queue.removeFirst()
+                b.push(run, micros: UInt64(first.capture + offset), ageMicros: now - first.capture)
+            }
+            let p = l.withUnsafeMutableBufferPointer { lp in
+                r.withUnsafeMutableBufferPointer { rp in b.pull(frames: 480, left: lp.baseAddress!, right: rp.baseAddress!) }
+            }
+            guard step > 500, let m = p.micros else { continue }
+            let latency = Double(now - (Int64(m) - offset)) / 1000
+            worst = max(worst, latency)
+            sum += latency; n += 1
+            let inMinute = now % 120_000_000
+            if inMinute >= 61_500_000, inMinute < 62_000_000 { lastBurstLatency = max(lastBurstLatency, latency) }
+            overTarget = max(overTarget, b.bufferedMilliseconds - b.targetMilliseconds)
+        }
+        #expect(overTarget <= 40 + 21) // never more than the slack and one run over the target
+        #expect(worst < 300, "worst \(worst) ms")
+        #expect(sum / n < 120, "mean \(sum / n) ms")
+        #expect(lastBurstLatency < 300) // right after a stall the old sound is dropped, not played late
+        #expect(b.lateFrames > 0) // the stalled runs were too old to play
+    }
+
+    @Test func aLastingRiseOfTheDevicesDelayIsFollowed() {
+        // Every run 2 s old from the start (the device's own delay): it plays, nothing is dropped as late.
+        var b = JitterBuffer(targetMilliseconds: 40, minMilliseconds: 40, lateGraceMilliseconds: 200)
+        for i in 0..<10 { b.push(run(0.2, ms: 10), micros: UInt64(i) * 10_000, ageMicros: 2_000_000) }
+        #expect(b.lateFrames == 0 && b.count == 4800 && b.ageFloorFrames == 96_000)
+        // The delay jumps by half a second and stays (iPadOS after another app took the audio): 200 ms of sound is
+        // dropped, then the new delay is the floor and sound plays again.
+        for i in 0..<30 { b.push(run(0.2, ms: 10), micros: 100_000 + UInt64(i) * 10_000, ageMicros: 2_500_000) }
+        #expect(b.lateFrames == 20 * 480 && b.ageFloorFrames == 120_000 && b.count > 0)
+        // One run on time again lowers the floor at once and trims what waits to fit.
+        b.push(run(0.2, ms: 10), micros: 500_000, ageMicros: 2_000_000)
+        #expect(b.ageFloorFrames == 96_000 && b.count <= b.maxLatencyFrames + 480)
+    }
+
     @Test func volumeAndMonoAndOverflow() {
         var b = JitterBuffer(targetMilliseconds: 10, minMilliseconds: 10, capacityMilliseconds: 100)
         b.gain = 0.5
