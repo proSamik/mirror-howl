@@ -31,6 +31,9 @@ final class MacModel {
     let macCamera = MacCamera()
     /// Files received from devices, newest first (with the sender, when it was recorded).
     var received: [ReceivedFileInfo] = []
+    /// Recordings in ~/Movies/Mirror Howl, newest first, with the device recorded where known.
+    var recordings: [ReceivedFileInfo] = []
+    @ObservationIgnored private var recordingOrigins = ReceivedOrigins.decode(UserDefaults.standard.data(forKey: MacModel.recordingOriginsKey))
     /// Which device sent each received file, saved with the settings (the device panels list their own files).
     @ObservationIgnored private var receivedOrigins = ReceivedOrigins.decode(UserDefaults.standard.data(forKey: MacModel.receivedOriginsKey))
     var autoStartSharing: Bool = UserDefaults.standard.object(forKey: "autoStartSharing") as? Bool ?? true {
@@ -184,6 +187,7 @@ final class MacModel {
         mcp.onToolCall = { [weak self] tool in self?.noteAgentTool(tool) }
         mcp.start(hub: MacDeviceHub(model: self))
         loadReceived()
+        loadRecordings()
         startBrowsingAvailable()
         #if DEBUG
         MainThreadWatchdog.shared.start()
@@ -207,6 +211,36 @@ final class MacModel {
     }
 
     private static let receivedOriginsKey = "receivedOrigins"
+
+    // MARK: Recordings
+
+    private static let recordingOriginsKey = "recordingOrigins"
+
+    private func loadRecordings() {
+        let folder = RecordingNames.folder()
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+                                                                 options: [.skipsHiddenFiles])) ?? []
+        let movies = urls.filter { ["mov", "mp4"].contains($0.pathExtension.lowercased()) }
+        recordingOrigins.prune(keeping: Set(movies.map(\.lastPathComponent)))
+        UserDefaults.standard.set(recordingOrigins.encoded(), forKey: Self.recordingOriginsKey)
+        recordings = recordingOrigins.apply(to: movies.map { url in
+            let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            return ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: Int64(v?.fileSize ?? 0),
+                                    receivedAt: v?.contentModificationDate ?? .distantPast, from: "")
+        }).sorted { $0.receivedAt > $1.receivedAt }
+    }
+
+    /// A recording finished: list its files under the device's Recordings.
+    func recordingSaved(_ result: RecordingResult, device: DeviceController) {
+        for url in result.files {
+            recordingOrigins.record(name: url.lastPathComponent, deviceId: device.id, deviceName: device.name)
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            recordings.removeAll { $0.path == url.path }
+            recordings.insert(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: Int64(size), receivedAt: Date(),
+                                               from: device.name, deviceId: device.id), at: 0)
+        }
+        UserDefaults.standard.set(recordingOrigins.encoded(), forKey: Self.recordingOriginsKey)
+    }
 
     private func saveReceivedOrigins() {
         UserDefaults.standard.set(receivedOrigins.encoded(), forKey: Self.receivedOriginsKey)
@@ -282,6 +316,7 @@ final class MacModel {
     }
 
     func forget(_ deviceId: String) {
+        if let d = device(deviceId), d.recording.isRecording { Task { await d.recording.stop(reason: "Recording stopped: the device was removed.") } }
         pairing.forget(deviceId: deviceId)
         UserDefaults.standard.removeObject(forKey: DeviceController.userStoppedKey(deviceId))
         savePairing()
@@ -323,6 +358,14 @@ final class MacModel {
         case .videoFrame:
             if let video = try? VideoFrame(decoding: frame.payload), let decoder = peer.decoder(for: frame.channel), !decoder.decode(video) {
                 peer.requestKeyframe(channel: frame.channel)
+            }
+        case .audioFrame:
+            if let audio = try? AudioFrame(decoding: frame.payload), let id = peer.deviceId {
+                Task { @MainActor in self.device(id)?.recording.currentSession?.deviceAudio(audio) }
+            }
+        case .audioStatus:
+            if let status = try? frame.decodeJSON(AudioStatus.self), let id = peer.deviceId {
+                Task { @MainActor in self.device(id)?.recording.audioStatus(status) }
             }
         case .deviceInfo:
             if let info = try? frame.decodeJSON(DeviceInfo.self), let id = peer.deviceId {
@@ -441,6 +484,7 @@ final class MacModel {
         peer.authenticate(deviceId: deviceId, role: role, screen: controller.screenDecoder, camera: controller.cameraDecoder)
         controller.reofferUDP = { [weak self] peer in self?.reofferUDP(peer) }
         controller.onSharingStarted = { [weak self] in self?.sharingStarted(deviceId) }
+        controller.recording.onSaved = { [weak self] result, device in self?.recordingSaved(result, device: device) }
         controller.onIdentityChange = { [weak self] in self?.refreshNames() }
         if role == .app { fileRelay.register(peer, deviceId: deviceId) }
         refreshNames()
@@ -637,6 +681,16 @@ struct MacDeviceHub: DeviceHub {
     }
 
     func gestureTuning() async -> FastGestureTuning { DeviceController.gestureTuning() }
+
+    func startRecording(deviceId: String?, mode: RecordingMode?, sound: Bool?) async throws -> RecordingInfo {
+        try await model.controller(for: deviceId).recording.start(mode: mode, sound: sound)
+    }
+
+    func stopRecording(deviceId: String?) async throws -> RecordingInfo {
+        let device = try await model.controller(for: deviceId)
+        guard let info = await device.recording.stop() else { throw HubError("\(await device.name) is not being recorded. Call start_recording first.") }
+        return info
+    }
 
     func deviceFamily(deviceId: String?) async -> DeviceFamily {
         (try? await model.controller(for: deviceId).family) ?? .ipad
