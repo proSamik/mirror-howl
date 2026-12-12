@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 import MirrorHowlKit
 
-/// The AI tools in Settings, Agent: their state and the Connect, Update, Remove and Test actions. File and CLI work
+/// The AI Tools in Settings, Agent: their state and the Connect, Update, Remove and Test actions. File and CLI work
 /// runs off the main thread.
 @MainActor
 @Observable
@@ -115,10 +115,7 @@ struct AgentClientRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Image(systemName: Self.symbol(client))
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24)
+                AgentClientIcon(client: client)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(client.name).fontWeight(.medium)
                     stateLabel
@@ -176,14 +173,30 @@ struct AgentClientRow: View {
         .disabled(disabled)
     }
 
-    static func symbol(_ client: AgentClient) -> String {
-        switch client {
-        case .claudeCode: return "terminal"
-        case .codex: return "chevron.left.forwardslash.chevron.right"
-        case .claudeDesktop: return "macwindow"
-        case .cursor: return "cursorarrow.rays"
-        case .vscode: return "curlybraces.square"
+}
+
+/// The mark before each tool's name: each owner's official logo, unmodified, only to identify the tool (see NOTICE).
+/// About 20 pt each, with room around it.
+struct AgentClientIcon: View {
+    let client: AgentClient
+
+    var body: some View {
+        Group {
+            switch client {
+            case .codex:
+                // The official SVG carries OpenAI's clear space around the Blossom (about half the canvas), so it is
+                // drawn larger than the slot; the Blossom itself comes out about 20 pt.
+                Image("OpenAIBlossom").resizable().scaledToFit().frame(width: 40, height: 40)
+            case .cursor:
+                Image("CursorCube").resizable().scaledToFit().frame(width: 20, height: 20)
+            case .claudeCode, .claudeDesktop:
+                Image("ClaudeSymbol").resizable().scaledToFit().frame(width: 20, height: 20)
+            case .vscode:
+                Image("VSCodeIcon").resizable().scaledToFit().frame(width: 20, height: 20)
+            }
         }
+        .frame(width: 24, height: 24)
+        .accessibilityHidden(true)
     }
 }
 
