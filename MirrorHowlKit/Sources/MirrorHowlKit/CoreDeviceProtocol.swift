@@ -35,6 +35,12 @@ public enum CoreDeviceProtocol {
         return ports
     }
 
+    /// The device's hardware UDID from the handshake's peer info (Properties.UniqueDeviceID); nil when not sent. Fast
+    /// touch checks it against the UDID it asked remotepairingd for, so input can only go to that device.
+    public static func peerUDID(peerInfo: XPCValue) -> String? {
+        peerInfo["Properties"]?["UniqueDeviceID"]?.stringValue
+    }
+
     // MARK: Indigo HID (com.apple.coredevice.hid.indigo)
 
     public enum TouchPhase: UInt64, Sendable { case start = 0, position = 1, end = 2 }
