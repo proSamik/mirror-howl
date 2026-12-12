@@ -69,7 +69,9 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
             else -> emptyList()
         }
-        if (uris.isNotEmpty()) MirrorEngine.share(uris)
+        // Links and text (Chrome's Share, notes): EXTRA_TEXT, sent like AirDrop.
+        val text = if (intent?.action == Intent.ACTION_SEND && uris.isEmpty()) intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() } else null
+        if (uris.isNotEmpty() || text != null) MirrorEngine.share(uris, listOfNotNull(text))
     }
 
     private val actions = object : AppActions {
@@ -87,6 +89,10 @@ class MainActivity : ComponentActivity() {
         override fun open(uri: Uri, mimeType: String?) {
             val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mimeType ?: "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             runCatching { startActivity(view) }.onFailure { share(uri, mimeType) }
+        }
+
+        override fun openLink(url: String) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
         }
 
         override fun share(uri: Uri, mimeType: String?) {
