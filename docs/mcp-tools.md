@@ -78,7 +78,7 @@ Everything goes through iOS 27's CoreDevice developer services over the tunnel m
 | `get_camera_capabilities` | none | JSON: lenses, zoom, Cinematic and blur, Center Stage, focus, exposure, light, resolutions, frame rates, HDR, stabilization, Pro fields, current values. Only when the user asked | the device app |
 | `set_camera` | any of: `lens`, `zoom`, `cinematic`, `aperture`, `center_stage`, `focus_x`/`focus_y`, `exposure_bias`, `lock_focus_exposure`, `lock_white_balance`, `torch`, `resolution`, `frame_rate`, `hdr`, `stabilization`, `show_video_effects`, `exposure_mode`, `iso`, `shutter`, `focus_mode`, `lens_position`, `white_balance`, `temperature`, `tint`, `color_space` | The new state; unsupported parts are skipped and named. Only when the user asked | the device app |
 | `press_shortcut` | `key`, `modifiers` (`command`, `shift`, `option`, `control`) | A hardware-keyboard shortcut, e.g. v with command to paste | fast touch keyboard |
-| `launch_app` | `bundle_id` | Text | app service |
+| `launch_app` | `bundle_id` (Android: the package name) | Text | app service; Android: the accessibility service |
 | `list_apps` | none | JSON of the installed apps: name, bundle id, running | app service |
 | `start_screen_share` | none | Starts sharing with no touch on the device | app service, the device app, text recognition, fast touch |
 | `stop_screen_share` | none | Stops sharing | the broadcast extension |
@@ -111,7 +111,10 @@ Notes:
   correction, so labels like "Wi-Fi" stay as they are). Matches rank the whole text first, then the words inside a
   longer line (the tap goes to that part of the line), then any part of a word; among equals, top to bottom.
   `index` picks among them. When nothing matches, nothing is tapped and the reply carries the screenshot (MCP image
-  content) and a note to tap by position.
+  content) and a note to tap by position. When Vision's accurate reader breaks in the running app (its compiled model
+  went away, for example after the app was replaced on disk), a read goes to a fresh helper process; a helper that
+  must first compile the model (20 s to minutes) keeps doing that in the background while Vision's fast reader answers,
+  and the next read uses the warm helper. No restart is needed.
 - `type_text` sends hardware key presses (the keyboard usage page through the Indigo HID service, Shift held for
   capitals and symbols), read with the device's hardware keyboard layout, so it assumes the US layout. Characters
   outside it (accents, emoji, other scripts) are refused with a message: put the text on the clipboard with
@@ -121,6 +124,10 @@ Notes:
 - `set_orientation` turns the device itself through CoreDevice's devicecontrol service (like Xcode's Rotate buttons),
   in the fewest 90 degree steps, then asks SpringBoard whether the screen followed. If it did not, the device is turned
   back and the reply says "This app doesn't rotate" or, with Rotation Lock on, "Turn off Rotation Lock".
+- On Android, `launch_app` takes the package name (`com.android.settings`, `com.android.chrome`) and the phone opens the
+  app through its accessibility service, the same path as taps; with that service off it says control is off. Tools
+  that need a CoreDevice service Android does not have (`list_apps`, the clipboard, orientation) say that they are not
+  available on the device.
 - `list_apps` lists the installed apps that are not hidden, by name, each with `running` when one of its processes
   runs now.
 - `start_screen_share`: notes whether the device app is in front, opens it (app service) and has it open its broadcast
