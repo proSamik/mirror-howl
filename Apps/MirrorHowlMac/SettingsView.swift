@@ -11,6 +11,7 @@ struct SettingsView: View {
             AgentSettings().tabItem { Label("Agent", systemImage: "sparkles") }
             MacCameraSettings().tabItem { Label("Mac Camera", systemImage: "web.camera") }
             FilesSettings().tabItem { Label("Files", systemImage: "folder") }
+            RecordingSettings.View().tabItem { Label("Recording", systemImage: "record.circle") }
         }
         .frame(width: 560, height: 520)
     }
