@@ -105,4 +105,23 @@ class PeerLinkTest {
         val hello = Hello(deviceId = "d", deviceName = "n", features = listOf("peers"), role = "app", token = "t")
         assertTrue(Frame.json(MessageType.HELLO, hello).payload.decodeToString().contains(""""features":["peers"]"""))
     }
+
+    @Test
+    fun linksAndText() {
+        assertEquals("link", ShareItems.make(1, " https://example.com/a \n").kind)
+        assertEquals("https://example.com/a", ShareItems.make(1, "https://example.com/a").text)
+        assertEquals("text", ShareItems.make(1, "see https://example.com").kind)
+        assertEquals("text", ShareItems.make(1, "ftp://example.com").kind)
+        assertEquals(null, ShareItems.webUrl("javascript:alert(1)"))
+        assertEquals(null, ShareItems.webUrl("intent://x#Intent;end"))
+        assertEquals(null, ShareItems.webUrl("file:///sdcard/a"))
+        assertTrue(ShareItems.webUrl("HTTPS://example.com") != null)
+        assertEquals(null, ShareItems.problem(ShareItem(itemId = 1, kind = "text", text = "a".repeat(ShareItems.MAX_TEXT_BYTES))))
+        assertTrue(ShareItems.problem(ShareItem(itemId = 1, kind = "text", text = "a".repeat(ShareItems.MAX_TEXT_BYTES + 1))) != null)
+        assertTrue(ShareItems.problem(ShareItem(itemId = 1, kind = "text", text = " ")) != null)
+        assertEquals("www.apple.com", ShareItems.headline("link", "https://www.apple.com/mac", null))
+        assertEquals("first", ShareItems.headline("text", "first\nsecond", null))
+        val f = Frame.json(MessageType.SHARE_ITEM, ShareItem(itemId = 2, kind = "link", text = "https://x.com", to = "P"), Channel.FILE)
+        assertEquals("""{"itemId":2,"kind":"link","text":"https://x.com","to":"P"}""", f.payload.decodeToString())
+    }
 }
