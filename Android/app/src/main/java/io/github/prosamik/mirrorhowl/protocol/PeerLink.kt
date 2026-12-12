@@ -102,6 +102,17 @@ class PeerRateLimiter(private val maxAttempts: Int = 10, private val maxFailures
     fun failed(host: String, now: Long) { failures.getOrPut(host) { ArrayList() } += now }
 }
 
+/** Waiting for an away device: the same words as MirrorHowlKit's HoldNotices. */
+object HoldNotices {
+    /** How long the Mac holds something for an away device, in seconds. */
+    const val HOLD_LIMIT_SECONDS = 10 * 60L
+
+    fun openToReceive(device: String) = "Open Mirror Howl on $device to receive"
+    fun waiting(device: String) = "Waiting for $device: open Mirror Howl on $device to receive."
+    fun heldItem(device: String) = "$device gets it when Mirror Howl opens there (within 10 minutes)."
+    fun notOpen(device: String) = "$device isn't open. Ask them to open Mirror Howl, then send again."
+}
+
 /** One entry of "Send to". `route`: "mac", "relay", "direct" or null when it can't be reached now (`note` says why). */
 data class SendTarget(val id: String, val title: String, val family: String?, val route: String?, val note: String? = null) {
     val available: Boolean get() = route != null
@@ -114,12 +125,15 @@ object SendTargets {
     fun list(macName: String, macConnected: Boolean, macPeers: List<PeerInfo>, credentials: List<PeerCredential>, reachable: Set<String>): List<SendTarget> {
         val byName = compareBy<SendTarget, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
         if (macConnected) {
-            return listOf(SendTarget(MAC, macName, null, "mac")) + macPeers.map { SendTarget(it.id, it.name, it.family, "relay") }.sortedWith(byName)
+            // Away devices last: the Mac holds what goes to them until Mirror Howl opens there.
+            val peers = macPeers.map { SendTarget(it.id, it.name, it.family, "relay", if (it.away == true) HoldNotices.openToReceive(it.name) else null) }
+            return listOf(SendTarget(MAC, macName, null, "mac")) + peers.filter { it.note == null }.sortedWith(byName) +
+                peers.filter { it.note != null }.sortedWith(byName)
         }
         val peers = credentials.map { c ->
             if (c.id in reachable) SendTarget(c.id, "${c.name} (direct)", c.family, "direct")
             else SendTarget(c.id, c.name, c.family, null,
-                if (c.family == "android") "Open Mirror Howl on ${c.name}, on the same Wi-Fi" else "Open Mirror Howl on ${c.name} to receive")
+                if (c.family == "android") "Open Mirror Howl on ${c.name}, on the same Wi-Fi" else HoldNotices.openToReceive(c.name))
         }
         return listOf(SendTarget(MAC, macName, null, null, "Not connected")) +
             peers.filter { it.available }.sortedWith(byName) + peers.filter { !it.available }.sortedWith(byName)
