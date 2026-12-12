@@ -27,7 +27,7 @@ struct FastTouchSetupTests {
         #expect(states(s) == [.done, .missing, .done, .missing])
         #expect(s.missing.map(\.kind) == [.developerMode]) // the ready step is explained by Developer Mode
         #expect(s.bannerText == "To control this iPad, turn on Developer Mode on it.")
-        #expect(s.agentMessage == "Control needs fast touch on iPad: Developer Mode is off. Turn it on in Settings, Privacy & Security, Developer Mode, then restart the iPad and tap Turn On. Screenshots and get_ui_tree still work.")
+        #expect(s.agentMessage == "Control needs fast touch on iPad: Developer Mode is off. Turn it on in Settings, Privacy & Security, Developer Mode, then restart the iPad and tap Enable. Screenshots and get_ui_tree still work.")
         #expect(s.steps[1].fix.contains("Settings, Privacy & Security, Developer Mode"))
         #expect(s.steps[1].fix.contains("connected to a Mac once"))
     }
