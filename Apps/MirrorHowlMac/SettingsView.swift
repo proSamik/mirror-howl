@@ -135,8 +135,7 @@ struct AgentSettings: View {
 
 struct FilesSettings: View {
     @Environment(MacModel.self) private var model
-    /// The file waiting for "Move to Trash" to be confirmed.
-    @State private var trashing: ReceivedFileInfo?
+    @State private var selection: Set<ReceivedEntry> = []
 
     var body: some View {
         Form {
@@ -151,49 +150,34 @@ struct FilesSettings: View {
                 Text("Files and photos sent from your iPhone or iPad, and screenshots you save, go here. To send files to a device, drop them on its mirrored screen.")
             }
             Section {
-                if model.received.isEmpty { Text("Nothing yet").foregroundStyle(.secondary) }
-                ForEach(model.received.prefix(12)) { file in
-                    HStack {
-                        Text(file.name).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file.path)]) }
-                            .buttonStyle(.borderless)
-                        Menu {
-                            recentActions(file)
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
+                if model.received.isEmpty && model.receivedItems.isEmpty {
+                    Text("Nothing yet").foregroundStyle(.secondary)
+                } else {
+                    // The same list as Received Files: right-click a row, Delete takes the selection off the list,
+                    // double-click shows a file in Finder.
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        List(selection: $selection) {
+                            ForEach(model.received) {
+                                ReceivedFileRow(file: $0, now: context.date, showsDevice: true, selectable: true).tag(ReceivedEntry.file($0.path))
+                            }
+                            ReceivedItemsSection(showsDevice: true, now: context.date)
                         }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .help("More")
+                        .listStyle(.inset)
+                        .frame(minHeight: 220, idealHeight: 300)
+                        .receivedListEditing(selection: $selection)
                     }
-                    .contextMenu { recentActions(file) }
                 }
             } header: {
                 HStack {
                     Text("Recent")
                     Spacer()
-                    Button("Clear") { model.removeFromRecent(model.received) }
-                        .buttonStyle(.borderless)
-                        .disabled(model.received.isEmpty)
-                        .help("Clears the list. The files stay in the folder.")
+                    ClearReceivedButton(files: model.received, items: model.receivedItems)
                 }
+            } footer: {
+                Text("Right-click a row to remove it from the list or move it to the Trash. Delete removes the selected rows from the list.")
             }
         }
         .formStyle(.grouped)
-        .confirmationDialog("Move \(trashing?.name ?? "this file") to the Trash?", isPresented: Binding(get: { trashing != nil }, set: { if !$0 { trashing = nil } }),
-                            titleVisibility: .visible) {
-            Button("Move to Trash", role: .destructive) { if let file = trashing { model.trash(file) }; trashing = nil }
-        }
-    }
-
-    @ViewBuilder private func recentActions(_ file: ReceivedFileInfo) -> some View {
-        Button("Open") { NSWorkspace.shared.open(URL(fileURLWithPath: file.path)) }
-        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file.path)]) }
-        Divider()
-        Button("Remove from List") { model.removeFromRecent([file]) }
-        Button("Move to Trash…", role: .destructive) { trashing = file }
     }
 }
 
