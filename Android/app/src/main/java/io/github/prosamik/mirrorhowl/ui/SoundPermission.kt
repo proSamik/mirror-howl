@@ -20,8 +20,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 
 /**
- * Sound in Mac recordings: Android captures other apps' sound only with the microphone permission (nothing is recorded
- * from the microphone itself). Shown until it is allowed; the person decides, nothing asks on its own.
+ * The phone's sound on the Mac (played live while sharing, and in recordings): Android captures other apps' sound only
+ * with the microphone permission (nothing is recorded from the microphone itself). Shown until it is allowed; the
+ * person decides, nothing asks on its own. The Mac asks for sound again by itself once it is allowed.
  */
 @Composable
 fun SoundForRecordings() {
@@ -31,13 +32,13 @@ fun SoundForRecordings() {
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
     if (allowed) {
-        Text("Mac recordings can include this phone's sound, from apps that allow it.",
+        Text("While you share the screen, the Mac plays this phone's sound and can record it, from apps that allow it.",
              style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else {
-        Text("To include this phone's sound in Mac recordings, allow Microphone. Android needs it to capture other apps' sound; only apps that allow capture are heard.",
+        Text("To hear this phone's sound on the Mac, allow sound. Android asks for the microphone to capture other apps' sound; nothing is recorded from the microphone, and only apps that allow capture are heard.",
              style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(onClick = { ask.launch(Manifest.permission.RECORD_AUDIO) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            OneLine("Allow Sound for Recordings")
+            OneLine("Allow Sound")
         }
     }
 }
