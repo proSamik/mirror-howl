@@ -71,13 +71,16 @@ public struct DeviceSoundInfo: Codable, Sendable, Equatable {
     public var state: String
     /// Sound arrives this late after the device played it (device to Mac speaker), when measured.
     public var latencyMs: Int?
+    /// iPhone and iPad: the device is held silent while the Mac plays its sound (its volume put back afterwards).
+    public var deviceSilent: Bool?
 
-    public init(on: Bool, volume: Double, live: Bool, state: String, latencyMs: Int? = nil) {
+    public init(on: Bool, volume: Double, live: Bool, state: String, latencyMs: Int? = nil, deviceSilent: Bool? = nil) {
         self.on = on
         self.volume = volume
         self.live = live
         self.state = state
         self.latencyMs = latencyMs
+        self.deviceSilent = deviceSilent
     }
 }
 
