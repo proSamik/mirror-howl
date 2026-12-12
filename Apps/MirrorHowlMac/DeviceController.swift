@@ -89,6 +89,8 @@ final class DeviceController: Identifiable {
     @ObservationIgnored let screenTap = FrameTap()
     /// Recording this device's screen (Record button, ⇧⌘R, start_recording).
     let recording = DeviceRecording()
+    /// The device's sound played live on the Mac (the speaker button, set_device_sound).
+    let sound: DeviceSound
     @ObservationIgnored let cameraDecoder = H264Decoder()
     /// One display layer per window showing this device (a CALayer can only be in one view), fed the same frames.
     @ObservationIgnored private let screenLayers = NSHashTable<AVSampleBufferDisplayLayer>.weakObjects()
@@ -336,10 +338,12 @@ final class DeviceController: Identifiable {
         self.id = id
         self.name = name
         self.reportedName = name
+        sound = DeviceSound(deviceId: id)
         // Show only the newest frame: if the main thread is behind, older waiting frames are dropped.
         let screenSlot = screenSlot, cameraSlot = cameraSlot
         let screenTap = screenTap
         recording.device = self
+        sound.device = self
         screenDecoder.onDecoded = { [weak self] frame in
             screenTap.handler?(frame) // a Demo recording, on the decoding thread
             guard screenSlot.put(frame) else { return } // a present is already scheduled; it will take this one
@@ -388,6 +392,7 @@ final class DeviceController: Identifiable {
             peer.requestKeyframe(channel: .screen)
             if !switching { watchStaleStream(); lastScreenFrameAt = Date(); stallStage = 0 }
             if !switching { recording.broadcastAttached() }
+            sound.broadcastAttached() // every new connection starts with sound off, even a path switch
             updateAutoShare { $0.sharingConnected() }
             shareMessage = nil
             startStallDetector()
@@ -432,7 +437,8 @@ final class DeviceController: Identifiable {
         // Once a minute in the log: the extension is killed near 50 MB.
         if status.memoryMB != nil, Date().timeIntervalSince(lastMemoryLog) > 60 {
             lastMemoryLog = Date()
-            networkLog.info("\(self.name, privacy: .public): broadcast extension memory \(self.extensionMemoryMB ?? 0) MB, peak \(self.extensionPeakMB ?? 0) MB")
+            let sound = status.soundIn.map { ", sound runs in \($0) out \(status.soundOut ?? 0)" } ?? ""
+            networkLog.info("\(self.name, privacy: .public): broadcast extension memory \(self.extensionMemoryMB ?? 0) MB, peak \(self.extensionPeakMB ?? 0) MB\(sound, privacy: .public)")
         }
         guard let paused = status.paused, paused != screenPaused else { return }
         screenPaused = paused
@@ -499,6 +505,7 @@ final class DeviceController: Identifiable {
         guard let role = peers.removeValue(forKey: peer.id) else { return }
         if role == .broadcast, broadcastPeer === peer {
             broadcastPeer = nil
+            sound.broadcastDetached()
             let wasPaused = screenPaused
             screenPaused = false
             updateAutoShare { $0.sharingEnded(saidGoodbye: peer.saidGoodbye, paused: wasPaused, locked: isLocked) }
@@ -630,6 +637,9 @@ final class DeviceController: Identifiable {
             }
             if taggedOrientation != frame.orientation { taggedOrientation = frame.orientation }
             recording.presented()
+            #if DEBUG
+            FlashProbe.check(frame, device: self)
+            #endif
         }
     }
 
@@ -643,6 +653,11 @@ final class DeviceController: Identifiable {
 
     /// The broadcast can send the device's sound (newer apps say so in their hello).
     var broadcastSendsSound: Bool { broadcastPeer?.features.contains(MirrorProtocol.featureDeviceAudio) ?? false }
+
+    /// How late a moment on the device's clock is at a time on the Mac's (ms), through the broadcast's clock sync.
+    func deviceToMacMilliseconds(deviceMicros: UInt64, macMicros: UInt64) -> Double? {
+        broadcastPeer?.clockSync.latencyMilliseconds(deviceCapture: deviceMicros, macShown: macMicros)
+    }
 
     // MARK: Geometry
 
@@ -692,7 +707,7 @@ final class DeviceController: Identifiable {
     func summary() -> DeviceSummary {
         let pts = deviceSizePoints
         let px = screenSize
-        return DeviceSummary(id: id, name: name, model: info?.model ?? family.name, systemVersion: info?.systemVersion ?? "",
+        var summary = DeviceSummary(id: id, name: name, model: info?.model ?? family.name, systemVersion: info?.systemVersion ?? "",
                              screenStreaming: hasScreen, cameraStreaming: hasCamera && Date().timeIntervalSince(lastCameraFrame) < 5,
                              screenWidthPoints: pts.width, screenHeightPoints: pts.height,
                              screenWidthPixels: Int(px.width), screenHeightPixels: Int(px.height),
@@ -701,6 +716,8 @@ final class DeviceController: Identifiable {
                                  : fastTouchReady ? "fast touch (CoreDevice)" : "not set up",
                              isLocked: isLocked, iPadAppConnected: isAppConnected, family: family.rawValue,
                              streamCodec: hasScreenPicture ? (screenDecoder.stats.codec == .hevc ? "hevc" : "h264") : nil)
+        summary.sound = sound.info
+        return summary
     }
 
     // MARK: Images
