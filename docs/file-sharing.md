@@ -1,0 +1,179 @@
+# File sharing between devices
+
+Files go between the Mac and every paired iPhone, iPad and Android device (docs/protocol.md, Files), and from one
+device to another:
+
+- **Through the Mac** while the Mac app runs: the Mac passes the file on over the other device's own connection.
+- **Directly** when the Mac is off or out of reach: the two devices connect to each other on the local network, using
+  a secret the Mac gave them earlier.
+
+The code is in `MirrorHowlKit/Sources/MirrorHowlKit/PeerSharing.swift` (messages, credentials, handshake, encryption,
+rate limit, relay table, the "Send to" list), `Apps/MirrorHowlMac/FileRelay.swift` (the Mac's relay),
+`Apps/MirrorHowlShared/PeerLink.swift` (iOS links) and `Android/.../net/PeerNet.kt` with `protocol/PeerLink.kt`
+(Android). Tests: `PeerSharingTests.swift` and `PeerLinkTest.kt`, with the same crypto vectors on both sides.
+
+## What people see
+
+Share, Mirror Howl in any app (iOS share extension, Android share sheet), or Files and Photos in the app, opens **Send
+to** when there is somewhere else to send than the Mac:
+
+- The Mac, selected by default, then the other devices connected to the Mac now.
+- With the Mac not connected: the Mac greyed out, each paired device found on the network as "realme (direct)", and
+  the others greyed out with what to do ("Open Mirror Howl on iPad to receive").
+- With only the Mac to send to, nothing changes: the file goes to the Mac at once, as before.
+
+The sender sees the progress and the result: "Sent photo.png to realme", or why not ("realme went away before
+photo.png arrived."). The receiver saves the file where files from the Mac go, with the same progress, and says who it
+is from ("Received photo.png from iPad"):
+
+| Device | Where files land |
+|--------|------------------|
+| Mac | `~/Downloads/Mirror Howl` (Received list in the app, Show in Finder) |
+| iPhone, iPad | Files app: On My iPhone/iPad, Mirror Howl, Received (and the app's Files list) |
+| Android | Downloads, Mirror Howl (the app's Received list) |
+
+## Through the Mac
+
+1. A device app says it reads the new messages with `"features": ["peers"]` in its `hello` (older Android apps close
+   the connection on message types they do not know, so the Mac sends them only to apps that ask). The Mac lists
+   `"fileRelay"` in `authResult.features`.
+2. The Mac sends `peerList` (`0x55`) to each such app and share-extension connection right after `authResult`, and
+   again whenever a device app connects, leaves or is renamed:
+
+   ```json
+   {"peers": [{"id": "6F1C...", "name": "realme", "family": "android"}]}
+   ```
+
+   It lists the devices whose app connection is up, without the receiver itself.
+3. The sender sends the file to the Mac as usual (docs/protocol.md, Files) with `to` in `fileBegin`:
+
+   ```json
+   {"transferId": 7, "name": "photo.png", "size": 700000, "to": "6F1C..."}
+   ```
+
+4. The Mac does not save it. It sends `fileBegin` to the target on the target's app connection with a transfer id of
+   its own (from `0x80000000` up, so it never clashes with the Mac's own sends) and `from`/`fromName` (the sender's id
+   and name), then each `fileChunk`, `fileEnd` or `fileCancel` as it arrives. The target's `fileAck` goes back to the
+   sender under the sender's transfer id. Nothing touches the Mac's disk, so relayed files are not in its Received
+   list.
+5. Memory stays flat: when more than 8 MB wait to go out to the target, the Mac stops reading the sender's connection
+   until less than 2 MB wait. The sender already waits for the network before reading the next chunk.
+6. If the target is not connected when the file starts, or its connection ends mid-transfer, the sender gets
+   `fileAck` `{"ok": false, "error": "realme went away before photo.png arrived."}` and stops sending at once. If
+   the sender's connection ends, the Mac sends `fileCancel` to the target, which deletes the partial file.
+
+The Mac links are plain TCP on the local network, authenticated with the pairing token, as in docs/protocol.md.
+
+## Directly
+
+### Trust
+
+The Mac keeps a random 32-byte master key (in its settings, next to the paired devices). For each pair of paired
+devices A and B it derives their secret:
+
+```
+secret = HKDF-SHA256(ikm: master key,
+                     salt: SHA-256(token of the device with the smaller id) || SHA-256(token of the other),
+                     info: "mirrorhowl-peer-v1|<smaller id>|<larger id>", 32 bytes)
+```
+
+Only the Mac can make it, it is the same for A and B, and pairing either device again (a new token) changes it. The
+Mac sends each app connection that asked (`peers`) `peerCredentials` (`0x56`) after `authResult` and whenever paired
+devices change:
+
+```json
+{"peers": [{"id": "6F1C...", "name": "realme", "family": "android", "secret": "base64 of 32 bytes"}]}
+```
+
+It is the whole list each time: the device replaces what it had. iOS keeps it in the App Group (for the share
+extension), Android in the app's private settings, like the pairing token.
+
+### Revocation
+
+Forget on the Mac removes the device from the paired list, so every other device connected then gets a list without
+it at once, and any other device gets it the next time it connects to the Mac. The forgotten device itself drops all
+its secrets when the Mac refuses its token (or when Forget Mac is used on the device). Pairing a device again issues
+new secrets for all of its pairs.
+
+The limit: a device that stays away from the Mac keeps its old list. Until it next connects to the Mac, it can still
+make direct links with the forgotten device, if that device also kept its secrets (it was offline when the Mac forgot
+it and has not connected to the Mac since).
+
+### Finding each other
+
+A device that can take files advertises `_mirrorhowl-peer._tcp` (service name: the device's name) with TXT `id` (its
+device id), `family` and `pv` (`1`). A sender browses for it and connects to the advert whose `id` matches.
+
+- iPhone and iPad advertise and browse with Network.framework with peer-to-peer allowed, so two Apple devices also find
+  each other over peer-to-peer Wi-Fi (AWDL) without a router. They advertise only while Mirror Howl is open and in
+  front: iOS gives apps no background listening. "Send to" then says "Open Mirror Howl on iPad to receive".
+- Android advertises while its app's service runs (it already runs to keep the Mac connection, while the phone is
+  paired), and browses only while the app is open. Android pairs with other devices over the same Wi-Fi network only.
+- Nothing advertises without at least one secret, so a device that never met another one through the Mac stays quiet.
+
+### Handshake
+
+On a TCP connection from the sender (initiator I) to the receiver (responder R):
+
+1. I to R, `peerHello` (`0x57`): `{"protocolVersion": 1, "deviceId": "<I>", "deviceName": "iPad", "nonce": "<16 bytes, base64>"}`.
+2. R looks up the secret for I. None: `peerHelloReply` (`0x58`) `{"ok": false, "error": "..."}` and close. Otherwise
+   `{"ok": true, "deviceId": "<R>", "deviceName": "realme", "nonce": "<R's 16 bytes>", "proof": "<base64>"}` with
+   `proof = HMAC-SHA256(secret, "mirrorhowl-peer-reply-v1|<I>|<R>|" || nonce I || nonce R)`.
+3. I checks that R is the device it meant and the proof, then sends `peerAuth` (`0x59`) `{"proof": "<base64>"}` with
+   label `mirrorhowl-peer-auth-v1` instead. R checks it.
+4. Both derive one key per direction:
+   `HKDF-SHA256(ikm: secret, salt: nonce I || nonce R, info: "mirrorhowl-peer-session-v1|<from id>><to id>", 32 bytes)`.
+
+Every frame after that, both ways, is a `sealed` frame (`0x5A`, channel 0) whose payload is AES-256-GCM of the whole
+inner frame (length, type, channel, payload), ciphertext then the 16-byte tag. The 12-byte nonce is 4 zero bytes and a
+64-bit big-endian counter, from 0 per direction and one up per frame; it is not sent, so a replayed, dropped or
+reordered frame fails to open and the link closes. Inside, files go exactly as to the Mac (`fileBegin` with `from` and
+`fromName`, chunks, `fileEnd`, `fileAck`), then `goodbye`. Proofs are compared in constant time.
+
+### Limits on the listener
+
+- Never an unknown device: no secret for the id in `peerHello`, no link.
+- The handshake must finish in 5 seconds; a link silent for 60 seconds is closed.
+- At most 10 connections a minute from one address; 3 failed handshakes from an address block it for 5 minutes; at
+  most 4 links at once.
+
+## Links and text
+
+Links and plain text go the same ways as files, like AirDrop: Share, Mirror Howl in Safari, Chrome or a notes app
+(iOS share extension, Android share sheet with `EXTRA_TEXT`), then the same **Send to** list. The code is
+`MirrorHowlKit/Sources/MirrorHowlKit/ShareItems.swift` and `ShareItems` in `Android/.../protocol/PeerLink.kt`.
+
+- One `shareItem` frame (`0x5B`, channel 3) carries each one: `{"itemId": 9, "kind": "link", "text":
+  "https://example.com/a", "title": "Example"}`. `kind` is `link` when the shared text is a single http or https URL
+  and nothing else, `text` otherwise. `to`, `from` and `fromName` work as in `fileBegin`. The receiver answers with
+  `fileAck` whose `transferId` is the `itemId` (the same id space as the sender's file transfers).
+- A side that understands it lists `"items"` in `hello.features` (device apps) and in `authResult.features` (the Mac).
+  The Mac sends and relays `shareItem` only to connections that listed it; otherwise the sender gets `fileAck`
+  `{"ok": false, "error": "Update Mirror Howl on realme to receive links and text."}`. Through the Mac, the Mac gives
+  the item a relay id as for files and passes the target's `fileAck` back. Directly, it is one more sealed frame on
+  the link.
+- Limits: the text is at most 100 KB (UTF-8), the title at most 2048 characters, and blank text is refused. The
+  sender checks the same limits before sending.
+- Only http and https links are ever opened, and only by the receiver's own code: anything else (`javascript:`,
+  `file:`, `intent:`, custom schemes) is shown and can be copied, never opened.
+
+What the receiver does:
+
+| Device | Link | Text |
+|--------|------|------|
+| Mac | Opens in the default browser (the Open Links switch in Received Files turns this off) and is listed | Goes to the clipboard and is listed |
+| iPhone, iPad | Opens in the browser while the app is in front, and is listed | Listed |
+| Android | Listed; a notification while the app is in the background | Listed; a notification while the app is in the background |
+
+Each keeps the newest 100 in a Received list with **Open** (web links) or **Copy** (text, and links that are not web
+links), and a button to remove one.
+
+## Limits
+
+- iPhone and iPad take files directly only while Mirror Howl is open on them. Through the Mac they take files whenever
+  their app is connected (as for files from the Mac).
+- A device learns its secrets from the Mac, so two devices can link directly only after each connected to the Mac at
+  least once after the other was paired.
+- Up to 2 GB per file, as for the Mac.
+- The relay needs both devices' apps connected to the Mac; the share extension connects by itself, the receiving app
+  must be connected.
