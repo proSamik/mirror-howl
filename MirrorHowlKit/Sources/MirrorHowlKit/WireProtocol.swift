@@ -27,6 +27,8 @@ public enum MirrorProtocol {
     public static let maxFrameLength = 8 * 1024 * 1024
     /// The Mac's listener port when it is free (devices remember it with the address); else any free port.
     public static let defaultListenerPort: UInt16 = 48301
+    /// A device's direct-sharing listener port when it is free (so a peer's cached address stays right); else any.
+    public static let defaultPeerPort: UInt16 = 48302
     /// Default port of the MCP server inside the Mac app (bound to 127.0.0.1).
     public static let defaultMCPPort: UInt16 = 48300
     /// Largest file that can be sent either way.
