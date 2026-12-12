@@ -19,7 +19,8 @@ class WireTest {
         val expected = mapOf(
             MessageType.HELLO to 0x01, MessageType.PAIR_REQUEST to 0x02, MessageType.PAIR_RESULT to 0x03, MessageType.AUTH_RESULT to 0x04,
             MessageType.PAIR_APPROVAL_REQUEST to 0x05, MessageType.PAIR_CHALLENGE to 0x06, MessageType.PAIR_INVITE to 0x07, MessageType.PAIR_DECISION to 0x08,
-            MessageType.VIDEO_CONFIG to 0x10, MessageType.VIDEO_FRAME to 0x11, MessageType.DEVICE_INFO to 0x20,
+            MessageType.VIDEO_CONFIG to 0x10, MessageType.VIDEO_FRAME to 0x11,
+            MessageType.AUDIO_FRAME to 0x12, MessageType.AUDIO_COMMAND to 0x13, MessageType.AUDIO_STATUS to 0x14, MessageType.DEVICE_INFO to 0x20,
             MessageType.PING to 0x30, MessageType.PONG to 0x31, MessageType.GOODBYE to 0x40, MessageType.STOP_BROADCAST to 0x41,
             MessageType.CAMERA_COMMAND to 0x42, MessageType.CAMERA_STATUS to 0x43, MessageType.REQUEST_KEYFRAME to 0x44,
             MessageType.CAMERA_CAPABILITIES to 0x45, MessageType.CAMERA_SETTINGS to 0x46, MessageType.CONNECTION_MODE to 0x47,
@@ -27,6 +28,8 @@ class WireTest {
             MessageType.EXTENSION_STATUS to 0x4B, MessageType.OPEN_BROADCAST_PICKER to 0x4C, MessageType.APP_STATE to 0x4D,
             MessageType.FILE_BEGIN to 0x50, MessageType.FILE_CHUNK to 0x51, MessageType.FILE_END to 0x52, MessageType.FILE_ACK to 0x53,
             MessageType.FILE_CANCEL to 0x54,
+            MessageType.PEER_LIST to 0x55, MessageType.PEER_CREDENTIALS to 0x56, MessageType.PEER_HELLO to 0x57,
+            MessageType.PEER_HELLO_REPLY to 0x58, MessageType.PEER_AUTH to 0x59, MessageType.SEALED to 0x5A,
             MessageType.TOUCH to 0x60, MessageType.GESTURE to 0x61, MessageType.GLOBAL_ACTION to 0x62, MessageType.INPUT_TEXT to 0x63,
             MessageType.GET_UI_TREE to 0x64, MessageType.CONTROL_RESULT to 0x65, MessageType.UI_TREE to 0x66, MessageType.CONTROL_STATE to 0x67,
         )
