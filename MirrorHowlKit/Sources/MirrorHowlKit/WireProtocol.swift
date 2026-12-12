@@ -12,13 +12,18 @@ import Foundation
 public enum MirrorProtocol {
     public static let version = 1
     /// Optional features this build understands, sent in `AuthResult.features`: Android control (0x60 to 0x67).
-    public static let features: [String] = ["androidControl", featureFileRelay, featureItems]
+    public static let features: [String] = ["androidControl", featureFileRelay, featureItems, featureHold]
     /// `AuthResult` feature: the Mac sends `peerList` and `peerCredentials`, and relays files tagged with `FileBegin.to`.
     public static let featureFileRelay = "fileRelay"
     /// `Hello` feature: this device app reads `peerList` and `peerCredentials` (older Android apps close on unknown types).
     public static let featurePeers = "peers"
     /// `Hello` and `AuthResult` feature: this side understands `shareItem` (a link or text, like AirDrop).
     public static let featureItems = "items"
+    /// `Hello` (device app, share extension) and `AuthResult` feature: the Mac holds files, links and texts for a paired
+    /// device whose app is not connected (`PeerInfo.away`, `fileWait`; docs/file-sharing.md, "Waiting for a device").
+    public static let featureHold = "hold"
+    /// `Hello` feature of the broadcast extension: it shows a notification for `itemWaiting`.
+    public static let featureItemWaiting = "itemWaiting"
     /// Bonjour service type a paired device advertises while it can take files directly from another device.
     public static let peerBonjourType = "_mirrorhowl-peer._tcp"
     /// Bonjour service type the Mac advertises and the iPad browses.
@@ -161,6 +166,13 @@ public enum MessageType: UInt8, Sendable, CaseIterable {
     /// Either way on channel 3 (and relayed or direct like files), JSON `ShareItem`: a link or some text. Answered with
     /// `fileAck` for its `itemId`. Sent only to a side that listed `MirrorProtocol.featureItems`.
     case shareItem = 0x5B
+    /// Mac → sender (device app or share extension), JSON `FileWait`: the target is away, so the Mac holds this file,
+    /// link or text (`waiting: true`), or the target came back and the file goes on (`waiting: false`). Sent only to a
+    /// side that listed `MirrorProtocol.featureHold`.
+    case fileWait = 0x5C
+    /// Mac → broadcast extension, JSON `ItemWaiting`: the Mac holds something for this device while its app is closed;
+    /// the extension shows a notification. Sent only to a side that listed `MirrorProtocol.featureItemWaiting`.
+    case itemWaiting = 0x5D
 }
 
 /// One decoded frame.
