@@ -48,10 +48,10 @@ class ScreenSharer(
     /** Called once when sharing ends, with the reason in plain words. */
     private val onStopped: (String) -> Unit,
 ) : MirrorConnection.Listener {
-    /** The broadcast hello, saying the phone can send its sound for recordings. */
+    /** The broadcast hello, saying the phone can send its sound to the Mac. */
     private val hello = baseHello.copy(features = ((baseHello.features ?: emptyList()) + FEATURE_DEVICE_AUDIO).distinct())
     private val thread = HandlerThread("screen-sharer").apply { start() }
-    /** The phone's sound, while the Mac records with sound. */
+    /** The phone's sound, while the Mac asks for it (played live on the Mac, and in its recordings). */
     private val sound = SoundCapture(context, projection) { connection.sendAudio(it.frame()) }
     private val handler = Handler(thread.looper)
     /** Replaced by a new one when the Mac comes back; video goes only to the current one. */
@@ -99,7 +99,7 @@ class ScreenSharer(
             MirrorConnection.State.Ready -> handler.post {
                 if (stopped || connection !== this.connection) return@post
                 reconnect.connected()
-                sound.stop() // a new connection: the Mac asks again if it records with sound
+                sound.stop() // a new connection: the Mac asks again if it wants sound
                 sendDeviceInfo()
                 // Shared while the screen is off (the Mac started it): say so now, the off event came before.
                 if (!context.getSystemService(android.os.PowerManager::class.java).isInteractive) {
@@ -153,7 +153,8 @@ class ScreenSharer(
 
     private fun setSound(on: Boolean) {
         val error = if (on) sound.start() else { sound.stop(); null }
-        connection.send(Frame.json(MessageType.AUDIO_STATUS, AudioStatus(error = error, on = on && error == null), Channel.SCREEN))
+        val reason = if (error == SoundCapture.PERMISSION_NEEDED) AudioStatus.REASON_PERMISSION else null
+        connection.send(Frame.json(MessageType.AUDIO_STATUS, AudioStatus(error = error, on = on && error == null, reason = reason), Channel.SCREEN))
     }
 
     /** Config and a keyframe now: the last picture is drawn again, so it does not wait for the screen to change. */
