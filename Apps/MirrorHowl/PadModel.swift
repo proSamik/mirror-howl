@@ -176,7 +176,8 @@ final class PadModel {
     var peerCredentials: [PeerCredential] = []
     /// Paired devices found on the network right now, for direct links.
     var directPeers: [String: NWEndpoint] = [:]
-    /// The device picked in "Send to" ("mac" for the Mac).
+    /// The device picked in "Send to" ("mac" for the Mac). Back to the Mac after each send: the next one starts on the
+    /// Mac again, never on the last device.
     var sendTargetId = SendTargets.macId
     /// Links and texts received, newest first (Files lists them with Open or Copy).
     var receivedItems = ReceivedShareItems.decode(UserDefaults.standard.data(forKey: "receivedShareItems")).items
@@ -752,6 +753,7 @@ final class PadModel {
     /// another device through the Mac, or another device directly.
     func send(files urls: [URL], securityScoped: Bool) async {
         guard let target = sendTarget else { show(.macNotFound); return }
+        defer { sendTargetId = SendTargets.macId }
         if case .direct(let id) = target.route {
             await sendDirect(urls, to: id, securityScoped: securityScoped)
             return
