@@ -42,6 +42,13 @@ struct MirrorHowlMacApp: App {
         }
         .windowResizability(.contentSize)
 
+        WindowGroup("Received Files", id: ReceivedFilesPanel.windowID, for: String.self) { $deviceId in
+            ReceivedFilesPanel(deviceId: deviceId)
+                .environment(model)
+        }
+        .windowResizability(.contentMinSize)
+        .defaultSize(width: 340, height: 480)
+
         Window("Pair New Device", id: PairingView.windowID) {
             PairingView(isWindow: true)
                 .environment(model)
@@ -120,6 +127,7 @@ struct DeviceCommands: Commands {
             Button("Save Screenshot") { d?.takeScreenshot() }.deviceShortcut(.screenshot)
             Button("Switch Screen and Camera") { d?.toggleScreenCamera() }.deviceShortcut(.screenCamera)
             OpenCameraPanelButton(device: d)
+            OpenReceivedFilesButton(device: d)
             #if DEBUG
             Button("Debug Overlay") { model.showDebugOverlay.toggle() }.keyboardShortcut("d", modifiers: [.command, .option])
             #endif
@@ -591,6 +599,7 @@ struct TitleStrip: View {
                         Button("Back") { model.run { try await d.setCamera(on: true, position: .back) } }
                         Button("Off") { model.run { try await d.setCamera(on: false, position: nil) } }
                     }
+                    OpenReceivedFilesButton(device: d)
                     if d.hasScreen {
                         Button("Stop Sharing") { model.run { try await d.stopScreenShare() } }
                         Button("Save Screenshot") { d.takeScreenshot() }
