@@ -53,7 +53,7 @@ class MessagesTest {
         assertEquals("""{"transferId":7}""", Frame.json(MessageType.FILE_END, FileEnd(7)).payload.decodeToString())
         assertEquals("""{"ok":true,"savedName":"photo 2.png","transferId":7}""", WireJson.encodeToString(FileAck.serializer(), FileAck(ok = true, savedName = "photo 2.png", transferId = 7)))
         assertEquals("""{"contentType":"public.png","name":"photo.png","size":700000,"transferId":7}""",
-            WireJson.encodeToString(FileBegin.serializer(), FileBegin("public.png", "photo.png", 700000, 7)))
+            WireJson.encodeToString(FileBegin.serializer(), FileBegin(contentType = "public.png", name = "photo.png", size = 700000, transferId = 7)))
         assertEquals("""{"inFront":true}""", WireJson.encodeToString(AppState.serializer(), AppState(true)))
         assertEquals("""{"paused":true}""", WireJson.encodeToString(ExtensionStatus.serializer(), ExtensionStatus(paused = true)))
     }
