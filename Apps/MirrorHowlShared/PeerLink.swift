@@ -275,6 +275,8 @@ final class PeerListener: @unchecked Sendable {
     private let directory: URL
     /// A file event from a device (on a link's queue).
     var onEvent: (@Sendable (FileReceiver.Event, PeerCredential) -> Void)?
+    /// A link or text from a device; returns why it was refused, or nil. Called on the main actor.
+    var onItem: (@MainActor @Sendable (ShareItem, PeerCredential) -> String?)?
 
     init(me: (id: String, name: String, family: DeviceFamily), directory: URL, credentials: @escaping @Sendable () -> [PeerCredential]) {
         self.me = me
@@ -285,14 +287,14 @@ final class PeerListener: @unchecked Sendable {
     var isRunning: Bool { queue.sync { listener != nil } }
 
     func start() {
-        queue.async {
-            guard self.listener == nil, let l = try? NWListener(using: peerParameters()) else { return }
+        queue.async { [weak self] in
+            guard let self, self.listener == nil, let l = try? NWListener(using: peerParameters()) else { return }
             var txt = NWTXTRecord()
             txt["id"] = self.me.id
             txt["family"] = self.me.family.rawValue
             txt["pv"] = String(MirrorProtocol.version)
             l.service = NWListener.Service(name: self.me.name, type: MirrorProtocol.peerBonjourType, txtRecord: txt)
-            l.newConnectionHandler = { [unowned self] c in self.accept(c) }
+            l.newConnectionHandler = { [weak self] c in self?.accept(c) }
             l.stateUpdateHandler = { state in
                 if case .failed(let e) = state { networkLog.error("peer listener: \(e.localizedDescription, privacy: .public)") }
             }
@@ -321,7 +323,16 @@ final class PeerListener: @unchecked Sendable {
         let session = PeerSession(connection: c, side: .responder({ id in credentials().first { $0.id == id } }), me: (me.id, me.name))
         let receiver = FileInbox(directory: directory)
         session.onFrame = { [weak self] s, frame in
-            guard frame.channel == .file, let peer = s.peer, let event = receiver.receiver.handle(frame) else { return }
+            guard frame.channel == .file, let peer = s.peer else { return }
+            if frame.type == .shareItem, let item = try? frame.decodeJSON(ShareItem.self) {
+                let handler = self?.onItem
+                Task { @MainActor in
+                    let error: String? = handler.map { $0(item, peer) } ?? "Not taken."
+                    s.send(.json(.fileAck, FileAck(transferId: item.itemId, ok: error == nil, error: error), channel: .file))
+                }
+                return
+            }
+            guard let event = receiver.receiver.handle(frame) else { return }
             switch event {
             case .finished(_, _, let ack): s.send(.json(.fileAck, ack, channel: .file))
             case .failed(_, _, _, let ack?): s.send(.json(.fileAck, ack, channel: .file))
