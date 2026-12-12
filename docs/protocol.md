@@ -100,7 +100,7 @@ Message types:
 | `0x48` | udpOffer      | Mac to device | JSON `UDPOffer` `{"port", "salt", "sessionId"}`: send video over UDP (see below) |
 | `0x49` | udpReady      | Mac to device | none: a signed UDP datagram arrived, send video over UDP now |
 | `0x4A` | videoFeedback | Mac to device | JSON `VideoFeedback` `{"channel", "lossPercent", "received"}`, every second while UDP video flows |
-| `0x4B` | extensionStatus | Broadcast extension to Mac | JSON `ExtensionStatus` `{"paused"}` when ReplayKit pauses or resumes (device locked), `{"memoryMB", "peakMB"}` every 5 s |
+| `0x4B` | extensionStatus | Broadcast extension to Mac | JSON `ExtensionStatus` `{"paused"}` when ReplayKit pauses or resumes (device locked), `{"memoryMB", "peakMB", "soundIn", "soundOut"}` every 5 s (sound runs ReplayKit handed over and sent, since the broadcast started) |
 | `0x4C` | openBroadcastPicker | Mac to device app | none: open the broadcast picker (the app is in front) |
 | `0x4D` | appState      | device app to Mac | JSON `AppState` `{"inFront": true, "sharing": false}` (`sharing` optional) |
 | `0x4E` | confirmBroadcastSheet | device app to Mac | none: the user tapped Start Sharing in the app; tap the sheet's Start Sharing |
@@ -323,14 +323,18 @@ answers by sending the config and a keyframe again. This covers a Mac that relau
 
 ## Device sound
 
-A Mac recording can include the device's sound. It is optional on both sides and never sent unless the Mac asks:
+The Mac plays the device's sound live while the screen is shared (on by default, muted per device from the window),
+and a recording can include it; both use one stream. It is optional on both sides and never sent unless the Mac asks:
 
 - A broadcast connection that can send sound lists `"deviceAudio"` in `hello.features`. The Mac sends `audioCommand`
   only to such a connection (an older Android app closes the connection on a type it does not know).
 - `audioCommand` `{"on": true}` on the screen channel asks for sound; `{"on": false}` stops it. The device answers
-  `audioStatus` `{"on": true}`, or `{"on": false, "error": "..."}` with the reason in plain words (for example the
-  Android microphone permission is missing). A new connection starts with sound off; the Mac asks again after a
-  reconnect.
+  `audioStatus` `{"on": true}`, or `{"on": false, "error": "...", "reason": "permission"}` with the reason in plain
+  words and, when it is the Android microphone permission, the code `permission` (the Mac then shows "Allow sound in
+  Mirror Howl on the phone" and asks again every 3 s). The Mac asks while sharing is on and sound is on for the device
+  or a recording wants it, and sends `{"on": false}` when neither does (muting saves the device's battery and Wi-Fi).
+- A new connection starts with sound off: the device turns it off when its connection becomes ready (`authResult`),
+  so the Mac asks after it has sent `authResult`, again after every reconnect or path switch.
 - While on, the device sends `audioFrame` on the screen channel, over TCP (never UDP), dropped like video when more
   than 3 MB wait:
 
@@ -347,6 +351,13 @@ never the microphone). Android 10 and later capture it with `AudioPlaybackCaptur
 `MediaProjection` (48 kHz stereo, 20 ms runs): only apps that allow capture are heard, and Android needs the
 microphone permission for it. Uncompressed PCM is about 1.5 Mbit/s for 48 kHz stereo; the Mac encodes it to AAC
 when it writes the file. Older Macs never send `audioCommand`, so newer devices never send sound to them.
+
+Live playback on the Mac: the runs are resampled to 48 kHz stereo and go into a small jitter buffer that plays on
+the Mac's current default output (AVAudioEngine; the Mac's devices and volume are never changed, the per-device
+volume is a gain). It starts once its target is buffered; the target is the longest recent wait between runs plus one
+output buffer (40 to 160 ms), raised a little after each underrun. More than the target plus 40 ms waiting drops the
+oldest sound (drop rather than drift). A change of sample rate starts a new converter; a reconnect empties the buffer.
+The engine stops after 3 s without sound and is built again when the default output changes.
 
 ## Screen sharing control
 
