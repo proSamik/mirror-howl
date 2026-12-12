@@ -318,6 +318,13 @@ class MirrorConnection(
         return true
     }
 
+    /** A run of sound: over TCP (small, in order), dropped when the network is behind (silence beats lagging sound). */
+    fun sendAudio(frame: Frame): Boolean {
+        if (!isReady || pendingBytes.get() > MAX_PENDING) return false
+        sendNow(frame)
+        return true
+    }
+
     /** A video config: always over TCP, and over UDP too while video goes there, so it arrives with its keyframe. */
     fun sendConfig(frame: Frame) {
         sendNow(frame)
