@@ -45,6 +45,33 @@ final class PeerConnection: @unchecked Sendable, Identifiable {
 
     var deviceId: String? { lock.withLock { _deviceId } }
     var role: PeerRole? { lock.withLock { _role } }
+    /// What the device app said it understands in its hello (`MirrorProtocol.featurePeers`).
+    private var _features: Set<String> = []
+    var features: Set<String> {
+        get { lock.withLock { _features } }
+        set { lock.withLock { _features = newValue } }
+    }
+    /// What the Mac last sent as `peerList` and `peerCredentials` (sent again only when it changes).
+    var lastPeerMessages: [MessageType: Data] {
+        get { lock.withLock { _lastPeerMessages } }
+        set { lock.withLock { _lastPeerMessages = newValue } }
+    }
+    private var _lastPeerMessages: [MessageType: Data] = [:]
+
+    // Reading pauses while files this device sends through the Mac wait to go out to a slower device (relay).
+    private var _readingPaused = false
+    private var _receiveWaiting = false
+
+    func pauseReading() { lock.withLock { _readingPaused = true } }
+
+    func resumeReading() {
+        let go = lock.withLock { () -> Bool in
+            _readingPaused = false
+            defer { _receiveWaiting = false }
+            return _receiveWaiting
+        }
+        if go { queue.async { self.receive() } }
+    }
     var isAuthenticated: Bool { deviceId != nil }
     var remoteHost: String? { NetworkAddresses.hostString(connection.currentPath?.remoteEndpoint ?? connection.endpoint) }
 
@@ -91,6 +118,8 @@ final class PeerConnection: @unchecked Sendable, Identifiable {
         t.schedule(deadline: .now() + 0.5, repeating: 2)
         t.setEventHandler { [weak self] in
             guard let self else { return }
+            // Not read while paused for a relay: the silence is ours, not the device's.
+            if self.lock.withLock({ self._readingPaused }) { self.lastReceived = Date() }
             if Date().timeIntervalSince(self.lastReceived) > 20 { self.close(); return }
             self.send(Frame(type: .ping, payload: PingPayload.ping()))
         }
@@ -117,12 +146,21 @@ final class PeerConnection: @unchecked Sendable, Identifiable {
                 }
             }
             if isComplete || error != nil { self.close(); return }
-            self.receive()
+            let paused = self.lock.withLock { () -> Bool in
+                if self._readingPaused { self._receiveWaiting = true }
+                return self._readingPaused
+            }
+            if !paused { self.receive() }
         }
     }
 
     func send(_ frame: Frame) {
         connection.send(content: frame.encoded(), completion: .contentProcessed { _ in })
+    }
+
+    /// Sends and calls `done` once the network stack took the bytes (or the connection ended).
+    func send(_ frame: Frame, done: @escaping @Sendable () -> Void) {
+        connection.send(content: frame.encoded(), completion: .contentProcessed { _ in done() })
     }
 
     /// Sends and waits until the network stack took the bytes (back pressure for file chunks).
