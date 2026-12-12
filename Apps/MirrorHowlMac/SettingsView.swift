@@ -53,7 +53,6 @@ struct IPadsSettings: View {
             } footer: {
                 Text("Direct connects the device to this Mac over peer-to-peer Wi-Fi, like AirDrop. It is faster and smoother, especially on iPhone. Router goes through your Wi-Fi network instead.")
             }
-            LiveSoundSettingsSection()
             Section {
                 Toggle("Start sharing when a device first connects", isOn: $model.autoStartSharing)
             } footer: {
