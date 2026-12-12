@@ -521,6 +521,11 @@ final class PadModel {
             }
         }
         client.onStateChange = { @Sendable state in
+            // On the client's queue, where file frames arrive: a connection that ended leaves no partial file behind.
+            switch state {
+            case .closed, .failed: inbox.receiver.cancelAll()
+            default: break
+            }
             Task { @MainActor in self.controlStateChanged(state, client: client) }
         }
         if client.isReady { controlStateChanged(.ready, client: client) }
