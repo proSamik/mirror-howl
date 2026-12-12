@@ -8,6 +8,7 @@ import MirrorHowlKit
 struct DeviceListView: View {
     @Environment(MacModel.self) private var model
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -52,6 +53,7 @@ struct DeviceListView: View {
             }
         }
         .padding(24)
+        .onAppear { model.openWindowAction = openWindow }
     }
 }
 
@@ -90,7 +92,9 @@ struct DeviceGrid: View {
 }
 
 /// One paired device as a card: symbol, name, family and state with Forget at the top right, then the webcam
-/// switch, Start or Stop Sharing, and Open on one line.
+/// switch and the sharing buttons on one line: Start Sharing (prominent) while not shared, which opens the window once
+/// the first picture arrives; Stop Sharing and Open (prominent) while shared. Open also shows while only the camera
+/// streams. A device that is not connected shows its state only. Open stays in the card's right-click menu.
 struct DeviceRow: View {
     @Environment(MacModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -136,15 +140,19 @@ struct DeviceRow: View {
                         .help("Use this \(device.family.name) as Mirror Howl Camera in other Mac apps")
                         .fixedSize()
                     Spacer(minLength: 4)
-                    ShareButton(device: device, opensWindow: true)
+                    if device.hasScreen {
+                        ShareButton(device: device)
+                        openButton(name: name, prominent: true)
+                    } else {
+                        ShareButton(device: device, opensWindow: true, prominent: true)
+                        if device.cameraOn { openButton(name: name, prominent: false) }
+                    }
                 } else {
                     Spacer(minLength: 0)
                 }
-                Button("Open") { open() }
-                    .buttonStyle(.borderedProminent)
-                    .fixedSize()
-                    .disabled(!connected)
             }
+            // The buttons' height even when none shows, so cards stay the same height.
+            .frame(minHeight: 22)
             .lineLimit(1)
         }
         .padding(.horizontal, 12)
@@ -155,9 +163,9 @@ struct DeviceRow: View {
         // The whole card opens the device, like Open (its buttons keep their own clicks).
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovering = $0 }
-        .pointerStyle(connected ? .link : nil)
-        .onTapGesture { if connected { open() } }
-        .help(connected ? "Open \(name)" : "")
+        .pointerStyle(canOpen(device) ? .link : nil)
+        .onTapGesture { if canOpen(device) { open() } }
+        .help(canOpen(device) ? "Open \(name)" : "")
         .contextMenu {
             Button("Open") { open() }.disabled(!connected)
             Button("Rename…") { newName = name; renaming = true }
@@ -179,6 +187,20 @@ struct DeviceRow: View {
     }
 
     private func open() { model.showWindow(of: paired.deviceId) { openWindow(value: $0) } }
+
+    /// The window has something to show: the screen or the camera.
+    private func canOpen(_ device: DeviceController?) -> Bool {
+        guard let device, device.isConnected else { return false }
+        return device.hasScreen || device.cameraOn
+    }
+
+    @ViewBuilder private func openButton(name: String, prominent: Bool) -> some View {
+        let button = Button("Open") { open() }
+            .fixedSize()
+            .help("Open the window of \(name)")
+            .accessibilityLabel("Open \(name)")
+        if prominent { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
+    }
 
     /// "Showing" while its window is open, else "Window closed".
     @ViewBuilder private var windowBadge: some View {
@@ -211,11 +233,10 @@ struct DeviceRow: View {
     }
 }
 
-/// Start Sharing; "Sharing" with a spinner (disabled) while it starts; Stop Sharing while shared. The width stays the
-/// same in every state. Starting from the list also opens the device's window, like Open.
+/// Start Sharing; "Starting…" with a spinner (disabled) while it starts; Stop Sharing while shared. The width stays the
+/// same in every state. Starting from the list opens the device's window once the first picture arrives.
 struct ShareButton: View {
     @Environment(MacModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
     let device: DeviceController
     var opensWindow = false
     var prominent = false
@@ -224,8 +245,9 @@ struct ShareButton: View {
         let button = Button {
             if device.hasScreen {
                 model.run(on: device) { try await device.stopScreenShare() }
+            } else if opensWindow {
+                model.startSharingAndOpen(device)
             } else {
-                if opensWindow { model.showWindow(of: device.id) { openWindow(value: $0) } }
                 model.run(on: device) { try await device.startScreenShare() }
             }
         } label: {
@@ -234,7 +256,7 @@ struct ShareButton: View {
                 if device.hasScreen {
                     Text("Stop Sharing")
                 } else if device.isStartingShare {
-                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Sharing") }
+                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Starting…") }
                 } else {
                     Text("Start Sharing")
                 }
@@ -248,6 +270,8 @@ struct ShareButton: View {
         .help(device.hasScreen ? "Stop sharing the screen"
               : !device.family.isApple ? "Asks the phone to start sharing"
               : device.fastTouchReady ? "Opens the sharing sheet on the device and taps Start Sharing" : "Needs fast touch (Settings, Control)")
+        .accessibilityLabel(device.hasScreen ? "Stop Sharing \(device.name)" : device.isStartingShare ? "Starting to share \(device.name)"
+                            : "Start Sharing \(device.name)")
         if prominent { button.buttonStyle(.borderedProminent) } else { button }
     }
 }
@@ -324,6 +348,7 @@ struct MenuBarLabel: View {
     var body: some View {
         Image(systemName: "ipad.and.iphone")
             .accessibilityLabel("Mirror Howl")
+            .onAppear { if model.openWindowAction == nil { model.openWindowAction = openWindow } }
             .onChange(of: model.incomingApproval?.id) { _, id in
                 guard id != nil else { Self.keepPairingWindowOnTop(false); return }
                 NSApp.activate()
@@ -378,10 +403,7 @@ struct MirrorHowlMenu: View {
                 } else if device.isStartingShare {
                     Button("Sharing…") {}.disabled(true)
                 } else if !device.family.isApple || device.fastTouchReady {
-                    Button("Start Sharing") {
-                        model.showWindow(of: device.id) { openWindow(value: $0) }
-                        model.run(on: device) { try await device.startScreenShare() }
-                    }
+                    Button("Start Sharing") { model.startSharingAndOpen(device) }
                 }
             }
         }
