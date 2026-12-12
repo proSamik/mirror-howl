@@ -4,6 +4,7 @@ import Observation
 import Photos
 import UIKit
 import UniformTypeIdentifiers
+import UserNotifications
 import MirrorHowlKit
 
 /// A Mac found on the local network.
@@ -123,6 +124,7 @@ final class PadModel {
     /// whether the app is in front, so it knows whether to go back to another app after it brought this one forward.
     func scenePhaseChanged(active: Bool, inFront: Bool) {
         if active != isActive { isActive = active; updateDirectSharing() }
+        if active { cameBack() } else if !inFront { leftForBackground() }
         if active {
             isSharing = settings.isBroadcasting // no notifications arrive while suspended
             // The connection may have died while the app was suspended: check it, or reconnect now.
@@ -209,6 +211,19 @@ final class PadModel {
     @ObservationIgnored private var userAskedToConnect = false
     @ObservationIgnored private var reconnectDelay: Double = 2
     @ObservationIgnored private var keepAwakeGrace: Task<Void, Never>?
+    /// Running in the background for a while after leaving the front (`leftForBackground`).
+    @ObservationIgnored private var backgroundStay: UIBackgroundTaskIdentifier = .invalid
+    @ObservationIgnored private var backgroundWatch: Task<Void, Never>?
+    @ObservationIgnored private var transferStay: UIBackgroundTaskIdentifier = .invalid
+    /// The app closed its Mac connection because iOS is about to suspend it; it connects again when back in front.
+    @ObservationIgnored private var closedForBackground = false
+    @ObservationIgnored private var askNotificationsWhenBack = false
+    /// Notifications were never allowed or refused: Files offers to turn them on.
+    var notificationsNotAsked = false
+    /// A notification tap: the received item to show in Files (its id or the file's path; "" for the list).
+    var focusedReceived: String?
+    /// A notification's Open on a file: shown in Quick Look.
+    var previewRequest: URL?
 
     /// Documents/Received: visible in the Files app (On My iPad, Mirror Howl).
     static var receivedFolder: URL {
@@ -465,7 +480,7 @@ final class PadModel {
         if failingSince == nil { failingSince = Date() }
         scheduleNotice()
         let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .app,
-                                                         features: [MirrorProtocol.featurePeers, MirrorProtocol.featureItems])))
+                                                         features: [MirrorProtocol.featurePeers, MirrorProtocol.featureItems, MirrorProtocol.featureHold])))
         adopt(client)
         client.connect(to: settings.macEndpoints())
     }
@@ -563,6 +578,11 @@ final class PadModel {
             keepAwakeWhileReconnecting()
             noteFailure(kind)
             scheduleReconnect()
+        case .closed where closedForBackground:
+            // Closed on purpose before iOS suspends the app: the Mac holds what is sent here until the app is back.
+            isConnected = false
+            macPeers = []
+            connectionStatus = "Not connected"
         case .closed:
             isConnected = false
             macPeers = []
@@ -709,6 +729,7 @@ final class PadModel {
         case .started(let begin):
             receivingName = FileNames.sanitize(begin.name)
             transferStatus = "Receiving \(receivingName)"
+            stayForTransfer(true)
         case .progress(_, let got, let total):
             transferStatus = "Receiving \(receivingName) (\(total > 0 ? Int(Double(got) * 100 / Double(total)) : 100)%)"
         case .finished(let begin, let url, _):
@@ -716,7 +737,11 @@ final class PadModel {
             received.insert(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: begin.size, receivedAt: Date(),
                                              from: begin.fromName ?? macName ?? "Mac", deviceId: begin.from), at: 0)
             if saveMediaToPhotos { Task { await saveToPhotos(url) } }
+            notifyReceived(from: begin.fromName ?? macName ?? "Mac", kind: .of(fileName: url.lastPathComponent, contentType: begin.contentType),
+                           name: url.lastPathComponent, userInfo: [ItemNotifications.fileKey: url.lastPathComponent])
+            stayForTransfer(false)
         case .failed(_, let name, let error, _):
+            stayForTransfer(false)
             let kind = FriendlyError.kind(fromText: error, device: deviceWord)
             networkLog.error("receive \(name, privacy: .public) failed: \(error, privacy: .public)")
             transferStatus = nil
@@ -780,7 +805,8 @@ final class PadModel {
         let destination = relayTo == nil ? "" : " to \(target.title)"
         transferStatus = "Sending \(name)\(destination)"
         do {
-            let ack = try await uploader.send(url, over: client, to: relayTo) { self.transferStatus = "Sending \(name)\(destination) (\($0)%)" }
+            let ack = try await uploader.send(url, over: client, to: relayTo, progress: { self.transferStatus = "Sending \(name)\(destination) (\($0)%)" },
+                                              waiting: { self.transferStatus = $0 })
             if ack.ok, relayTo != nil { transferStatus = "Sent \(name) to \(target.title)" }
             else if ack.ok { transferStatus = "Sent \(name) to the Mac (Downloads, Mirror Howl)" }
             else if relayTo != nil { transferStatus = ack.error ?? "\(target.title) did not take \(name)." }
@@ -788,6 +814,98 @@ final class PadModel {
         } catch {
             transferStatus = nil
             show(FriendlyError.classify(error, device: deviceWord, context: "send \(name)"))
+        }
+    }
+
+    // MARK: In the background
+
+    /// iOS lets the app run a little after it leaves the front (about 30 s): files, links and texts that arrive then
+    /// are received and notified. Just before that time runs out, the app closes its connection to the Mac on purpose,
+    /// so the Mac knows at once that it is away and holds what is sent here (its broadcast extension, if sharing, says
+    /// so in a notification) instead of sending into a suspended app. The iPad camera keeps its connection.
+    private func leftForBackground() {
+        guard backgroundStay == .invalid else { return }
+        backgroundStay = UIApplication.shared.beginBackgroundTask(withName: "Mirror Howl receiving") {
+            MainActor.assumeIsolated { self.backgroundTimeEnding() }
+        }
+        backgroundWatch?.cancel()
+        backgroundWatch = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if UIApplication.shared.backgroundTimeRemaining < 5 { self.backgroundTimeEnding(); return }
+            }
+        }
+    }
+
+    private func backgroundTimeEnding() {
+        backgroundWatch?.cancel(); backgroundWatch = nil
+        let cameraKeepsRunning = cameraOn && camera.keepsRunningInBackground
+        if isConnected, !cameraKeepsRunning, UIApplication.shared.applicationState == .background {
+            networkLog.info("background time is ending: closing the Mac connection until the app is back")
+            closedForBackground = true
+            reconnectTask?.cancel()
+            control?.close(reason: "Mirror Howl is in the background.")
+        }
+        stayForTransfer(false)
+        if backgroundStay != .invalid { UIApplication.shared.endBackgroundTask(backgroundStay); backgroundStay = .invalid }
+    }
+
+    /// Back in front: the connection opens again (ContentView connects when not connected), and the notification
+    /// permission is asked if something could not be shown because it was never asked.
+    private func cameBack() {
+        backgroundWatch?.cancel(); backgroundWatch = nil
+        if backgroundStay != .invalid { UIApplication.shared.endBackgroundTask(backgroundStay); backgroundStay = .invalid }
+        closedForBackground = false
+        if askNotificationsWhenBack { askNotificationsWhenBack = false; Task { await askForNotifications() } }
+        Task { await refreshNotificationStatus() }
+    }
+
+    /// A file is arriving: keep running until it is saved, within what iOS allows in the background.
+    private func stayForTransfer(_ on: Bool) {
+        if on, transferStay == .invalid {
+            transferStay = UIApplication.shared.beginBackgroundTask(withName: "Mirror Howl file") {
+                MainActor.assumeIsolated { self.stayForTransfer(false) }
+            }
+        } else if !on, transferStay != .invalid {
+            UIApplication.shared.endBackgroundTask(transferStay)
+            transferStay = .invalid
+        }
+    }
+
+    // MARK: Notifications
+
+    /// Something arrived while the app is not in front: a notification (if allowed). Never asked yet: asked the next
+    /// time the app is in front, since iOS shows the question only then.
+    func notifyReceived(from: String, kind: ItemNoticeKind, name: String, userInfo: [String: String]) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        Task {
+            if await ItemNotifications.notAskedYet() { askNotificationsWhenBack = true; return }
+            await ItemNotifications.received(from: from, kind: kind, name: name, userInfo: userInfo)
+        }
+    }
+
+    /// Asks once (iOS shows its question only the first time). Nothing depends on the answer.
+    func askForNotifications() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        await refreshNotificationStatus()
+    }
+
+    func refreshNotificationStatus() async {
+        notificationsNotAsked = await ItemNotifications.notAskedYet()
+    }
+
+    /// A notification was tapped: show that file, link or text in Files, Received (and open it for Open).
+    func showReceived(_ target: NotificationRouter.Target, open: Bool) {
+        switch target {
+        case .item(let id):
+            focusedReceived = id.uuidString
+            if open, let item = receivedItems.first(where: { $0.id == id }) { reuse(item) }
+        case .file(let name):
+            let url = Self.receivedFolder.appendingPathComponent(FileNames.sanitize(name))
+            focusedReceived = url.path
+            if open { previewRequest = url }
+        case .received:
+            focusedReceived = ""
         }
     }
 }
