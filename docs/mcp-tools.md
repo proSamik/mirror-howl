@@ -157,7 +157,7 @@ Problems come back as a normal tool result with `isError: true` and a sentence t
 - `No device is connected. On the iPhone or iPad, open Mirror Howl and pair with this Mac.`
 - `The device is connected but no screen picture has arrived yet. Call start_screen_share ...`
 - `Control needs fast touch on iPad: Developer Mode is off. Turn it on in Settings, Privacy & Security, Developer Mode,
-  then restart the iPad and tap Turn On. Screenshots and get_ui_tree still work.`
+  then restart the iPad and tap Enable. Screenshots and get_ui_tree still work.`
 
 Protocol problems (bad JSON, unknown method) use JSON-RPC errors (`-32700`, `-32601`, `-32602`).
 A missing or wrong token gets HTTP 401.
