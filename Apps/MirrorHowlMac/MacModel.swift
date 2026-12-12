@@ -447,13 +447,12 @@ final class MacModel {
                 peer.requestKeyframe(channel: frame.channel)
             }
         case .audioFrame:
-            // Straight from this queue to the live player and a running recording (no main-thread hop per run).
             if let audio = try? AudioFrame(decoding: frame.payload), let id = peer.deviceId {
-                DeviceSoundRoutes.shared.deliver(audio, from: id)
+                Task { @MainActor in self.device(id)?.recording.currentSession?.deviceAudio(audio) }
             }
         case .audioStatus:
             if let status = try? frame.decodeJSON(AudioStatus.self), let id = peer.deviceId {
-                Task { @MainActor in self.device(id)?.sound.status(status) }
+                Task { @MainActor in self.device(id)?.recording.audioStatus(status) }
             }
         case .deviceInfo:
             if let info = try? frame.decodeJSON(DeviceInfo.self), let id = peer.deviceId {
@@ -846,10 +845,6 @@ struct MacDeviceHub: DeviceHub {
         let device = try await model.controller(for: deviceId)
         guard let info = await device.recording.stop() else { throw HubError("\(await device.name) is not being recorded. Call start_recording first.") }
         return info
-    }
-
-    func setDeviceSound(deviceId: String?, on: Bool?, volume: Double?) async throws -> DeviceSoundInfo {
-        try await model.controller(for: deviceId).sound.set(on: on, volume: volume)
     }
 
     func deviceFamily(deviceId: String?) async -> DeviceFamily {
