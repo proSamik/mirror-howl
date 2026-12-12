@@ -37,8 +37,9 @@ link (like AirDrop); Android connects over your Wi-Fi network.
 
 **Supported:** a Mac (macOS 26 or later) with any of these:
 
-- iPhone (iOS 26 or later) and iPad (iPadOS 26 or later). Fast touch, typing and the agent tools need iOS/iPadOS 27
-  with Developer Mode.
+- iPhone (iOS 26 or later) and iPad (iPadOS 26 or later). Mirroring, the camera, the Mac webcam and files work
+  without Developer Mode. Only control from the Mac (fast touch: taps, swipes, typing) and the agent tools need
+  iOS/iPadOS 27 with **Developer Mode turned on**. See [Turn on Developer Mode](#turn-on-developer-mode-iphone-and-ipad).
 - Android phones and tablets (Android 10 or later): mirroring, control through the app's accessibility service
   (touch, gestures, Home, Back, Recents and typing), camera, files and the agent tools. No Developer Mode, USB
   debugging or adb; a sideloaded APK may need **Allow restricted settings** once before the accessibility service
@@ -53,6 +54,19 @@ link (like AirDrop); Android connects over your Wi-Fi network.
 | AI agents | No | Yes, a built-in MCP server |
 | Android Developer Mode needed | Not supported | No (accessibility service) |
 | iOS/iPadOS Developer Mode needed | No | For fast touch and the agent tools, yes (iOS/iPadOS 27); mirroring alone works without it |
+
+### Turn on Developer Mode (iPhone and iPad)
+
+Needed only for control from the Mac and the agent tools; mirroring, the camera, the webcam and files work without it.
+
+1. Connect the iPhone or iPad to the Mac with a cable once and tap **Trust** on the device. The Developer Mode switch
+   only appears in Settings after the device has been connected to a Mac this way.
+2. On the device, open **Settings, Privacy & Security, Developer Mode** and turn it on.
+3. Tap **Restart** when asked.
+4. After the restart, confirm the alert that asks to turn on Developer Mode (**Turn On**; Apple's guide calls it
+   **Enable**) and enter the device passcode.
+
+Steps from Apple's [Enabling Developer Mode on a device](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 
 This is an open-source project. Every [release](https://github.com/proSamik/mirror-howl/releases/latest) has ready
 files: the Mac app (a notarized DMG), the Android app (APK) and an iPhone and iPad app to sideload (IPA). On iPhone and
@@ -256,7 +270,8 @@ Apple ID and install it:
 1. Download `Mirror-Howl-<version>-sideload.ipa` on your Mac or PC.
 2. Open it in AltStore (My Apps, +) or Sideloadly (drag it in, enter your Apple ID) with the device connected.
 3. On the device: with a free Apple ID, trust yourself in Settings, General, VPN & Device Management. For fast touch
-   and the agent tools, turn on Developer Mode (Settings, Privacy & Security, Developer Mode; the device restarts).
+   and the agent tools, turn on Developer Mode (Settings, Privacy & Security, Developer Mode; the device restarts):
+   see [Turn on Developer Mode](#turn-on-developer-mode-iphone-and-ipad).
 4. Open Mirror Howl and pair it with the Mac (step 4 under Run it yourself).
 
 - **Free Apple ID: refresh every 7 days.** Apps signed with a free Apple ID stop opening after 7 days. Refresh before
