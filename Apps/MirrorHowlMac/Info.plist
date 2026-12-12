@@ -31,6 +31,8 @@
 	<string>Mirror Howl sends your iPhone or iPad camera to the Mirror Howl Camera, the webcam other Mac apps can use.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Mirror Howl receives your device's screen on your local network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Mirror Howl records your voice over a device recording when you turn on the microphone for it.</string>
 	<key>NSSystemExtensionUsageDescription</key>
 	<string>Installs Mirror Howl Camera, a webcam that shows your iPhone or iPad camera.</string>
 </dict>
