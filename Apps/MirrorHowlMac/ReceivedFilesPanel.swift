@@ -45,6 +45,13 @@ struct ReceivedFilesPanel: View {
                 } header: {
                     ReceivedHeader(title: "Received")
                 }
+                if !model.recordings.isEmpty {
+                    Section {
+                        ForEach(model.recordings) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true) }
+                    } header: {
+                        RecordingsHeader()
+                    }
+                }
             }
             .listStyle(.inset)
         }
@@ -71,6 +78,15 @@ struct ReceivedFilesPanel: View {
                         ForEach(panel.earlier) { ReceivedFileRow(file: $0, now: context.date) }
                     }
                 }
+                let recordings = model.recordings.filter { $0.deviceId == device.id }
+                Section {
+                    if recordings.isEmpty {
+                        Text("Nothing yet. Click Record in the window's toolbar, or press ⇧⌘R.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    ForEach(recordings) { ReceivedFileRow(file: $0, now: context.date) }
+                } header: {
+                    RecordingsHeader()
+                }
             }
             .listStyle(.inset)
         }
@@ -86,6 +102,27 @@ struct ReceivedHeader: View {
             Text(title)
             Spacer()
             ShowReceivedFolderButton()
+        }
+        .padding(.bottom, 2)
+    }
+}
+
+/// The Recordings title with a Show in Finder button for Movies, Mirror Howl.
+struct RecordingsHeader: View {
+    var body: some View {
+        HStack {
+            Text("Recordings")
+            Spacer()
+            Button("Show in Finder") {
+                let folder = RecordingNames.folder()
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(folder)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .lineLimit(1)
+            .fixedSize()
+            .help("Opens the folder: Movies, Mirror Howl")
         }
         .padding(.bottom, 2)
     }
@@ -217,6 +254,10 @@ struct RecentReceivedFiles: View {
                         Text("Files and photos you send to this Mac from a device show here.").font(.callout).foregroundStyle(.secondary)
                     }
                     ForEach(files.prefix(Self.shown)) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true) }
+                    if !model.recordings.isEmpty {
+                        Text("Recordings").font(.subheadline.weight(.semibold)).padding(.top, 6)
+                        ForEach(model.recordings.prefix(3)) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true) }
+                    }
                 }
             }
         }
