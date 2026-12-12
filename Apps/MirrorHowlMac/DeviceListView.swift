@@ -29,6 +29,8 @@ struct DeviceListView: View {
                         ForEach(model.pairedDevices) { paired in DeviceRow(paired: paired) }
                         Divider().padding(.vertical, 8)
                         AvailableDevicesList()
+                        Divider().padding(.vertical, 8)
+                        RecentReceivedFiles()
                     }
                 }
                 Text("Devices connect by themselves when \(AppName.inline()) is open on them and both are on the same Wi-Fi.")
