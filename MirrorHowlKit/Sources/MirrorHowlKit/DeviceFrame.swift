@@ -112,6 +112,16 @@ public enum DeviceFrame {
         cutout(model: model).map { interfaceRect(nativeCutoutRect($0), o) }
     }
 
+    /// How far content laid over the screen (a banner) keeps from the iPhone's cutout, as fractions of the screen:
+    /// the cutout's far edge on the side it sits against (top in portrait, a side in landscape), zero elsewhere.
+    public static func cutoutClearance(model: String, interface o: InterfaceOrientation) -> (top: CGFloat, leading: CGFloat, bottom: CGFloat, trailing: CGFloat) {
+        guard let r = cutoutRect(model: model, interface: o) else { return (0, 0, 0, 0) }
+        return (top: r.minY < 0.1 && r.maxY < 0.5 ? r.maxY : 0,
+                leading: r.minX < 0.1 && r.maxX < 0.5 ? r.maxX : 0,
+                bottom: r.maxY > 0.9 && r.minY > 0.5 ? 1 - r.minY : 0,
+                trailing: r.maxX > 0.9 && r.minX > 0.5 ? 1 - r.minX : 0)
+    }
+
     // MARK: iPhone cutouts
 
     /// What sits at the top of an iPhone screen.
