@@ -84,6 +84,23 @@ struct DeviceFrameInterfaceTests {
         #expect(DeviceFrame.cameraDot(model: "iPhone17,3", interface: .portrait) == nil)
     }
 
+    @Test func bannersClearTheCutout() {
+        // Portrait iPhone 16: below the Dynamic Island (it ends at 0.0565 of the height), nothing on the sides.
+        let portrait = DeviceFrame.cutoutClearance(model: "iPhone17,3", interface: .portrait)
+        #expect(abs(portrait.top - 0.0565) < 1e-9)
+        #expect(portrait.leading == 0 && portrait.trailing == 0 && portrait.bottom == 0)
+        // Landscape: the island is at one side, so the banner keeps from that side only.
+        for o in [InterfaceOrientation.landscapeLeft, .landscapeRight] {
+            let c = DeviceFrame.cutoutClearance(model: "iPhone17,3", interface: o)
+            #expect(c.top == 0 && c.bottom == 0)
+            #expect((c.leading > 0) != (c.trailing > 0))
+            #expect(max(c.leading, c.trailing) < 0.1)
+        }
+        // iPads and iPhones without a cutout: nothing.
+        let none = DeviceFrame.cutoutClearance(model: "iPad16,3", interface: .portrait)
+        #expect(none.top == 0 && none.leading == 0 && none.bottom == 0 && none.trailing == 0)
+    }
+
     @Test func islandMovesToTheSideInLandscape() throws {
         let portrait = try #require(DeviceFrame.cutoutRect(model: "iPhone17,3", interface: .portrait))
         #expect(abs(portrait.midX - 0.5) < 1e-9 && portrait.minY < 0.05 && portrait.width > portrait.height)
