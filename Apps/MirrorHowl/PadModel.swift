@@ -17,12 +17,6 @@ struct DiscoveredMac: Identifiable, Hashable, Sendable {
     var id: String { name }
 }
 
-/// Receives files on the client's queue (where frames arrive). Only used from that queue.
-final class FileInbox: @unchecked Sendable {
-    let receiver: FileReceiver
-    init(directory: URL) { receiver = FileReceiver(directory: directory) }
-}
-
 @MainActor
 @Observable
 final class PadModel {
@@ -128,6 +122,7 @@ final class PadModel {
     /// screen either way; only the camera depends on the app (iPhone pauses it in the background). The Mac is told
     /// whether the app is in front, so it knows whether to go back to another app after it brought this one forward.
     func scenePhaseChanged(active: Bool, inFront: Bool) {
+        if active != isActive { isActive = active; updateDirectSharing() }
         if active {
             isSharing = settings.isBroadcasting // no notifications arrive while suspended
             // The connection may have died while the app was suspended: check it, or reconnect now.
@@ -173,7 +168,20 @@ final class PadModel {
     var saveMediaToPhotos: Bool = UserDefaults.standard.bool(forKey: "saveMediaToPhotos") {
         didSet { UserDefaults.standard.set(saveMediaToPhotos, forKey: "saveMediaToPhotos") }
     }
-    @ObservationIgnored private let uploader = FileUploader()
+    @ObservationIgnored let uploader = FileUploader()
+    // Sharing with other devices (DeviceSharing.swift)
+    /// The other devices connected to the Mac now (it relays files to them).
+    var macPeers: [PeerInfo] = []
+    /// Every other paired device with the secret for direct links, from the Mac.
+    var peerCredentials: [PeerCredential] = []
+    /// Paired devices found on the network right now, for direct links.
+    var directPeers: [String: NWEndpoint] = [:]
+    /// The device picked in "Send to" ("mac" for the Mac).
+    var sendTargetId = SendTargets.macId
+    /// The app is in front and active (iOS takes files directly only then).
+    @ObservationIgnored var isActive = true
+    @ObservationIgnored let peerBrowser = PeerBrowser()
+    @ObservationIgnored var peerListener: PeerListener?
     @ObservationIgnored private var receivingName = ""
 
     /// "iPhone" or "iPad", for wording.
@@ -207,6 +215,7 @@ final class PadModel {
     init() {
         isPaired = settings.isPaired
         macName = settings.macName
+        peerCredentials = settings.peerCredentials
     }
 
     func start() {
@@ -218,6 +227,7 @@ final class PadModel {
         startBrowsing()
         loadReceived()
         updateAdvert()
+        updateDirectSharing()
         if isPaired { connect() }
     }
 
@@ -424,6 +434,8 @@ final class PadModel {
         isPaired = false
         macName = nil
         isConnected = false
+        macPeers = []
+        setPeerCredentials([])
         setKeepAwake(false)
         connectionStatus = "Not connected"
         updateAdvert()
@@ -446,7 +458,8 @@ final class PadModel {
         connectionStatus = "Connecting"
         if failingSince == nil { failingSince = Date() }
         scheduleNotice()
-        let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .app)))
+        let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .app,
+                                                         features: [MirrorProtocol.featurePeers])))
         adopt(client)
         client.connect(to: settings.macEndpoints())
     }
@@ -469,6 +482,10 @@ final class PadModel {
                 }
                 Task { @MainActor in self.fileEvent(event) }
             default:
+                if frame.type == .peerList || frame.type == .peerCredentials {
+                    Task { @MainActor in self.peerFrame(frame) }
+                    return
+                }
                 if frame.type == .videoFeedback {
                     if let fb = try? frame.decodeJSON(VideoFeedback.self), fb.channel == Channel.camera.rawValue {
                         Task { @MainActor in self.camera.reportLoss(percent: fb.lossPercent) }
@@ -521,11 +538,15 @@ final class PadModel {
             connectionStatus = "Connecting"
         case .failed(let kind):
             isConnected = false
+            macPeers = []
+            // The Mac no longer knows this device: its secrets for other devices are revoked too.
+            if kind == .notPaired { setPeerCredentials([]) }
             keepAwakeWhileReconnecting()
             noteFailure(kind)
             scheduleReconnect()
         case .closed:
             isConnected = false
+            macPeers = []
             keepAwakeWhileReconnecting()
             noteFailure(.macNotFound)
             scheduleReconnect()
@@ -664,7 +685,7 @@ final class PadModel {
         }.sorted { $0.receivedAt > $1.receivedAt }
     }
 
-    private func fileEvent(_ event: FileReceiver.Event) {
+    func fileEvent(_ event: FileReceiver.Event) {
         switch event {
         case .started(let begin):
             receivingName = FileNames.sanitize(begin.name)
@@ -672,8 +693,9 @@ final class PadModel {
         case .progress(_, let got, let total):
             transferStatus = "Receiving \(receivingName) (\(total > 0 ? Int(Double(got) * 100 / Double(total)) : 100)%)"
         case .finished(let begin, let url, _):
-            transferStatus = "Received \(url.lastPathComponent)"
-            received.insert(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: begin.size, receivedAt: Date(), from: macName ?? "Mac"), at: 0)
+            transferStatus = "Received \(url.lastPathComponent)" + (begin.fromName.map { " from \($0)" } ?? "")
+            received.insert(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: begin.size, receivedAt: Date(),
+                                             from: begin.fromName ?? macName ?? "Mac", deviceId: begin.from), at: 0)
             if saveMediaToPhotos { Task { await saveToPhotos(url) } }
         case .failed(_, let name, let error, _):
             let kind = FriendlyError.kind(fromText: error, device: deviceWord)
@@ -708,12 +730,18 @@ final class PadModel {
         }
     }
 
-    /// Sends files to the Mac one after another (they land in ~/Downloads/Mirror Howl).
+    /// Sends files one after another to the device picked in "Send to": the Mac (they land in ~/Downloads/Mirror Howl),
+    /// another device through the Mac, or another device directly.
     func send(files urls: [URL], securityScoped: Bool) async {
+        guard let target = sendTarget else { show(.macNotFound); return }
+        if case .direct(let id) = target.route {
+            await sendDirect(urls, to: id, securityScoped: securityScoped)
+            return
+        }
         for url in urls {
             let scoped = securityScoped && url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            await send(file: url)
+            await send(file: url, to: target)
         }
     }
 
@@ -724,13 +752,18 @@ final class PadModel {
         SharedItems.cleanUp(urls)
     }
 
-    private func send(file url: URL) async {
+    private func send(file url: URL, to target: SendTarget) async {
         guard let client = control, isConnected else { show(.macNotFound); return }
         let name = url.lastPathComponent
-        transferStatus = "Sending \(name)"
+        var relayTo: String?
+        if case .relay(let id) = target.route { relayTo = id }
+        let destination = relayTo == nil ? "" : " to \(target.title)"
+        transferStatus = "Sending \(name)\(destination)"
         do {
-            let ack = try await uploader.send(url, over: client) { self.transferStatus = "Sending \(name) (\($0)%)" }
-            if ack.ok { transferStatus = "Sent \(name) to the Mac (Downloads, Mirror Howl)" }
+            let ack = try await uploader.send(url, over: client, to: relayTo) { self.transferStatus = "Sending \(name)\(destination) (\($0)%)" }
+            if ack.ok, relayTo != nil { transferStatus = "Sent \(name) to \(target.title)" }
+            else if ack.ok { transferStatus = "Sent \(name) to the Mac (Downloads, Mirror Howl)" }
+            else if relayTo != nil { transferStatus = ack.error ?? "\(target.title) did not take \(name)." }
             else { transferStatus = nil; show(FriendlyError.kind(fromText: ack.error ?? "", device: "Mac")) }
         } catch {
             transferStatus = nil
