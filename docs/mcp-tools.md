@@ -87,7 +87,7 @@ Everything goes through iOS 27's CoreDevice developer services over the tunnel m
 | `get_clipboard` | none | Plain text on the device clipboard | pasteboard service |
 | `set_clipboard` | `text` | Puts text on the device clipboard | pasteboard service |
 | `send_file_to_ipad` | `path`, or `name` + `content_base64` (up to 20 MB) | Sends a file to the device app (Files, Mirror Howl, Received) | the device app (opened with the app service if needed) |
-| `list_received_files` | none | Files the devices sent to the Mac, newest first | the Mac |
+| `list_received_files` | none | Files the devices sent to the Mac, newest first, with the sender (`from`, `deviceId`) when known | the Mac |
 | `wait` | `ms` (max 10000) | Text | the Mac |
 
 Notes:
