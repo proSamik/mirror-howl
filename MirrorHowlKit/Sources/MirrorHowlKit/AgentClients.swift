@@ -24,7 +24,7 @@ public enum AgentClient: String, CaseIterable, Identifiable, Sendable {
         case .codex: return "~/.codex/config.toml"
         case .claudeDesktop: return "~/Library/Application Support/Claude/claude_desktop_config.json"
         case .cursor: return "~/.cursor/mcp.json"
-        case .vscode: return "~/Library/Application Support/Code/User/mcp.json"
+        case .vscode: return "~/.copilot/mcp-config.json"
         }
     }
 
@@ -35,7 +35,7 @@ public enum AgentClient: String, CaseIterable, Identifiable, Sendable {
         case .codex: return "Start a new Codex session; /mcp lists mirror-howl."
         case .claudeDesktop: return "Quit Claude Desktop and open it again to load the connection."
         case .cursor: return "Cursor picks it up in Settings, MCP; turn mirror-howl on there if it is off."
-        case .vscode: return "In VS Code, open the Command Palette, MCP: List Servers, and start mirror-howl."
+        case .vscode: return "VS Code reads it from your Copilot settings (Copilot Global). Open the Command Palette, MCP: List Servers, and start mirror-howl."
         }
     }
 }
@@ -212,18 +212,29 @@ public struct AgentConnector: Sendable {
             return codexHome.appendingPathComponent("config.toml")
         case .claudeDesktop: return home.appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
         case .cursor: return home.appendingPathComponent(".cursor/mcp.json")
-        case .vscode: return home.appendingPathComponent("Library/Application Support/Code/User/mcp.json")
+        case .vscode:
+            // VS Code's MCP configuration reference: new configurations go to Copilot Global, the file Copilot CLI and
+            // VS Code share; the profile `mcp.json` (and `.vscode/mcp.json`) are deprecated.
+            let copilotHome = environment.variables["COPILOT_HOME"].map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent(".copilot")
+            return copilotHome.appendingPathComponent("mcp-config.json")
         }
     }
 
+    /// An older place the tool still reads, with its servers key: entries there are found, moved by Connect and taken out
+    /// by Remove. VS Code's user profile `mcp.json` (top-level `servers`), deprecated by VS Code.
+    public func legacyConfig(_ client: AgentClient) -> (url: URL, key: String)? {
+        guard client == .vscode else { return nil }
+        return (environment.home.appendingPathComponent("Library/Application Support/Code/User/mcp.json"), "servers")
+    }
+
     /// The JSON key that holds the servers.
-    static func serversKey(_ client: AgentClient) -> String { client == .vscode ? "servers" : "mcpServers" }
+    static func serversKey(_ client: AgentClient) -> String { "mcpServers" }
 
     /// Our entry for a JSON config.
     func entry(_ client: AgentClient, npx: String = "npx") -> ConfigJSON {
         let headers = ConfigJSON.object([("Authorization", .string(authorization))])
         switch client {
-        case .vscode: return .object([("type", .string("http")), ("url", .string(url)), ("headers", headers)])
+        case .vscode: return .object([("type", .string("http")), ("url", .string(url)), ("headers", headers), ("tools", .array([.string("*")]))])
         case .claudeDesktop:
             // Claude Desktop starts local servers as commands (stdio) only: the mcp-remote bridge forwards to this
             // server. The header goes through a variable, with no space after the colon, as mcp-remote documents.
@@ -281,6 +292,12 @@ public struct AgentConnector: Sendable {
                 let mine = (config[Self.serversKey(client)]?.objectPairs ?? []).filter { ours(name: $0.0, text: $0.1.compact()) }
                 status.entries = mine.map(\.0)
                 status.current = mine.contains { $0.1.compact().contains(token) }
+                // An entry only in the old place counts as connected but not current: Connect moves it.
+                if let legacy = legacyConfig(client), let old = try? readJSON(legacy.url) {
+                    let oldMine = (old[legacy.key]?.objectPairs ?? []).filter { ours(name: $0.0, text: $0.1.compact()) }
+                    status.entries += oldMine.map(\.0)
+                    if !oldMine.isEmpty { status.current = false }
+                }
                 if client == .claudeDesktop { status.needsNode = environment.findTool("npx") == nil }
             }
         } catch {
@@ -301,7 +318,8 @@ public struct AgentConnector: Sendable {
         case .codex: return environment.findTool("codex") != nil || app("Codex.app") || exists(configURL(client).deletingLastPathComponent())
         case .claudeDesktop: return app("Claude.app") || exists(configURL(client).deletingLastPathComponent())
         case .cursor: return app("Cursor.app") || exists(configURL(client).deletingLastPathComponent())
-        case .vscode: return app("Visual Studio Code.app") || exists(configURL(client).deletingLastPathComponent().deletingLastPathComponent())
+        case .vscode:
+            return app("Visual Studio Code.app") || exists(environment.home.appendingPathComponent("Library/Application Support/Code"))
         }
     }
 
@@ -335,8 +353,22 @@ public struct AgentConnector: Sendable {
             servers.set(mine.first ?? Self.serverName, entry(client, npx: environment.findTool("npx") ?? "npx"))
             config.set(key, servers)
             try write(config.pretty(), to: path, existed: existing != nil)
+            // Moved: take ours out of the old place (left as it is when it cannot be read, for example JSON with comments).
+            if let legacy = legacyConfig(client) { _ = try? removeJSONEntries(at: legacy.url, key: legacy.key) }
         }
         return status(client)
+    }
+
+    /// Removes our entries from a JSON config; false when there were none (the file is then not touched).
+    @discardableResult
+    func removeJSONEntries(at path: URL, key: String) throws -> Bool {
+        guard var config = try readJSON(path), var servers = config[key], let pairs = servers.objectPairs else { return false }
+        let mine = pairs.filter { ours(name: $0.0, text: $0.1.compact()) }.map(\.0)
+        guard !mine.isEmpty else { return false }
+        for name in mine { servers.remove(name) }
+        config.set(key, servers)
+        try write(config.pretty(), to: path, existed: true)
+        return true
     }
 
     /// Removes every entry of ours and leaves the rest of the file as it was.
@@ -355,14 +387,8 @@ public struct AgentConnector: Sendable {
             let next = removedTOML(text)
             if next != text { try write(next, to: path, existed: true) }
         default:
-            guard var config = try readJSON(path) else { break }
-            let key = Self.serversKey(client)
-            guard var servers = config[key], let pairs = servers.objectPairs else { break }
-            let mine = pairs.filter { ours(name: $0.0, text: $0.1.compact()) }.map(\.0)
-            guard !mine.isEmpty else { break }
-            for name in mine { servers.remove(name) }
-            config.set(key, servers)
-            try write(config.pretty(), to: path, existed: true)
+            try removeJSONEntries(at: path, key: Self.serversKey(client))
+            if let legacy = legacyConfig(client) { _ = try? removeJSONEntries(at: legacy.url, key: legacy.key) }
         }
         return status(client)
     }
@@ -378,8 +404,11 @@ public struct AgentConnector: Sendable {
                   let saved = TOMLServers.stringValue(of: "url", in: server.text) else { return nil }
             return (saved, TOMLServers.stringValue(of: "Authorization", in: server.text))
         }
-        guard let config = try? readJSON(path),
-              let (_, e) = (config[Self.serversKey(client)]?.objectPairs ?? []).first(where: { ours(name: $0.0, text: $0.1.compact()) }) else { return nil }
+        func mine(_ url: URL, _ key: String) -> ConfigJSON? {
+            guard let config = try? readJSON(url) else { return nil }
+            return (config[key]?.objectPairs ?? []).first(where: { ours(name: $0.0, text: $0.1.compact()) })?.1
+        }
+        guard let e = mine(path, Self.serversKey(client)) ?? legacyConfig(client).flatMap({ mine($0.url, $0.key) }) else { return nil }
         if client == .claudeDesktop {
             let saved = e["args"]?.arrayValue?.compactMap(\.stringValue).first { $0.hasPrefix("http://") || $0.hasPrefix("https://") }
             let auth = e["env"]?.objectPairs?.compactMap { $0.1.stringValue }.first { $0.hasPrefix("Bearer ") }
