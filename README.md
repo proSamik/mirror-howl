@@ -525,7 +525,7 @@ If you have it, add `ENABLE_MULTITASKING_CAMERA = YES` to your `Config/Signing.l
 - **Device to Mac:** in the device app, Files, Send to Mac: Files or Photos; drop items on the app (iPad); or Share,
   Mirror Howl in any app. They go to `~/Downloads/Mirror Howl`, and a message on the device's window has Show in
   Finder. Received Files (the strip's "…" menu or the Device menu) lists what that device sent, newest first, with
-  files still coming in and their progress: double-click one to show it in Finder. The device list shows the latest
+  files still coming in and their progress: click one to show it in Finder, double-click to open it. The device list shows the latest
   ones from every device with who sent them (Show All for the rest), and Settings, Files lists them all. The three
   lists stay in step: right-click a file, link or text for Remove from List or Move to Trash, press Delete to take the
   selected rows off the list, or click **Clear** ("Remove 3 files from the list? The files stay in Finder.", with Move
@@ -556,7 +556,8 @@ this recording; Settings, Recording sets the default mode and sound.
   Android asks for the microphone permission once (Screen, Allow Sound for Recordings in the app). Devices need this
   version of the app; older ones record without sound.
 - Files are named `<device> <date> at <time>.mov` (or `.mp4`) and listed under Recordings in the device's files panel
-  and in the device list; click one to show it in Finder.
+  and in the device list; click one to show it in Finder, double-click to play it. Right-click for Remove from List
+  or Move to Trash, press Delete to take it off the list, or use Clear.
 - A short reconnect does not stop the recording: the last picture holds until the stream is back. Removing the
   device, sharing gone for a minute or quitting the app stops it and finishes the file.
 - Agents use `start_recording` and `stop_recording` (see [docs/mcp-tools.md](docs/mcp-tools.md)).
