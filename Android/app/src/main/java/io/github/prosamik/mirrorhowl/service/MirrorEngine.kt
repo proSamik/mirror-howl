@@ -122,9 +122,11 @@ object MirrorEngine {
         _state.update { it.copy(paired = settings.isPaired, macName = settings.macName, control = ControlService.isOn) }
         // The paired Mac found again on the network, often because its app just restarted: not connected, connect now
         // instead of at the next retry; connected, check the connection still answers (a restarted Mac leaves it dead).
+        // Screen sharing outlives a short drop (ScreenSharer reconnects for 30 s), so it is told too.
         finder.onResolved = { mac ->
             post {
                 if (settings.isPaired && mac.name == settings.macServiceName) {
+                    sharer?.macFound() // sharing that lost the Mac connects again now
                     val c = connection
                     when {
                         c?.isReady == true -> c.checkAlive()
@@ -499,7 +501,7 @@ object MirrorEngine {
             return@post
         }
         lateinit var s: ScreenSharer
-        s = ScreenSharer(app, projection, hello, addresses(), settings.deviceId) { reason ->
+        s = ScreenSharer(app, projection, hello, { addresses() }, settings.deviceId) { reason ->
             post {
                 if (sharer !== s) return@post
                 sharer = null
