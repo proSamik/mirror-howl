@@ -125,6 +125,10 @@ struct DeviceCommands: Commands {
                 Button("Camera Off") { model.run(on: d) { try await d?.setCamera(on: false, position: nil) } }
             }
             Button("Save Screenshot") { d?.takeScreenshot() }.deviceShortcut(.screenshot)
+            Button(d?.recording.isRecording == true ? "Stop Recording" : "Start Recording") { d?.recording.toggle() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(d == nil || (d?.hasScreen != true && d?.recording.isRecording != true))
+            Menu("Record") { if let d { RecordMenuItems(device: d) } }.disabled(d == nil)
             Button("Switch Screen and Camera") { d?.toggleScreenCamera() }.deviceShortcut(.screenCamera)
             OpenCameraPanelButton(device: d)
             OpenReceivedFilesButton(device: d)
@@ -573,7 +577,8 @@ struct TitleStrip: View {
     var width: CGFloat = 1000
 
     var body: some View {
-        let layout = StripLayout.visible(windowWidth: Double(width), android: device?.family == .android)
+        let layout = StripLayout.visible(windowWidth: Double(width), android: device?.family == .android,
+                                         recording: device?.recording.isRecording == true)
         HStack(spacing: StripLayout.spacing) {
             Spacer(minLength: 0)
             if let d = device, d.isConnected, !model.appLock.isLocked {
@@ -634,6 +639,7 @@ struct TitleStrip: View {
                 .contextMenu { RotateMenuItems(device: d) }
         case .screenshot:
             icon("camera.viewfinder", DeviceShortcut.screenshot.help) { d.takeScreenshot() }.disabled(!d.hasScreen)
+        case .record: RecordStripButton(device: d)
         case .screenCamera: ScreenCameraSwitch(device: d)
         }
     }
@@ -646,6 +652,7 @@ struct TitleStrip: View {
         case .spotlight: Button("Spotlight") { d.system(.spotlight) }
         case .rotate: Menu("Rotate") { Button("Rotate") { d.rotate(to: nil) }; RotateMenuItems(device: d) }
         case .screenshot: Button("Screenshot") { d.takeScreenshot() }.disabled(!d.hasScreen)
+        case .record: Menu("Record") { RecordMenuItems(device: d) }
         case .screenCamera:
             Button("Show Screen") { d.mainView = .screen }
             Button("Show Camera") { d.showCamera() }
