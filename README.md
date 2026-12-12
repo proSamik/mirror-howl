@@ -614,11 +614,19 @@ AirPods: whatever macOS uses now; switching outputs while it plays is followed).
   phone, tap Allow Sound under Screen, and the sound starts by itself (the Mac asks again every few seconds). Nothing
   is recorded from the microphone.
 - **Latency.** A small buffer that follows the network's jitter keeps sound close to the picture; when sound piles
-  up (after a stall, or clock drift) the oldest part is dropped rather than letting it drift behind. Measured from the
+  up (after a stall, a burst, or clock drift) the oldest part is dropped rather than letting it drift behind: the Mac
+  never adds more than its target plus 120 ms to the delay the device and the network already have. Measured from the
   device's capture time to the Mac's speaker: about 75 to 105 ms on the iPad over the direct link (ReplayKit hands the
   sound over in runs of 23 ms, up to about 45 ms apart), about 110 to 130 ms on Android over the router (109 to 131 ms
   measured on a realme narzo N53); the picture is about 15 ms. Sound is therefore about a tenth of a second behind the
   picture, a little more on Android. After a reconnect or a sample rate change it starts again by itself.
+- **Bluetooth headphones and speakers add their own delay**, which the Mac's figure includes: measured 345 ms for a
+  Bluetooth headset (output latency read from Core Audio), so the sound reached the ear about 0.43 s after the iPad
+  played it. Wired or built-in outputs add a few milliseconds.
+- **iPadOS can add its own delay** that the Mac cannot remove: after another app takes the audio (measured: opening
+  Panda Stream, which uses the microphone, and coming back), ReplayKit hands the broadcast its sound about 0.2 to
+  0.4 s late and keeps it that late; several such changes add up (seconds over a long session). The window then says
+  how far behind the sound is; stop and start sharing to catch up, which starts a fresh broadcast at about 0.1 s.
 - Agents: `get_device_info` reports `sound` (`on`, `live`, `volume`, `state`, `latencyMs`), and `set_device_sound`
   turns it on or off and sets the volume (see [docs/mcp-tools.md](docs/mcp-tools.md)).
 
@@ -651,7 +659,8 @@ Everything stays on your local network. There is no cloud service, no account an
   frames only when the screen changes.
 - Sharing stops when the device locks. On iPhone the camera pauses when the app is in the background.
 - Protected content (some video apps) shows as black.
-- Device sound also keeps playing on the device, and is up to about 0.1 s behind the picture (see [Sound](#sound)).
+- Device sound also keeps playing on the device, and is about 0.1 s behind the picture, more with Bluetooth output
+  or after iPadOS adds its own delay (see [Sound](#sound)).
   Android apps that forbid capture are silent on the Mac.
 - Scroll wheel and trackpad gestures in the mirror window are not mapped yet. Use drag to scroll.
 
