@@ -31,6 +31,7 @@ struct ReceivedItemsSection: View {
 }
 
 struct ReceivedItemRow: View {
+    @Environment(MacModel.self) private var model
     let item: ReceivedShareItem
     var now: Date = .now
     var showsDevice = false
@@ -47,6 +48,7 @@ struct ReceivedItemRow: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture(count: 2).onEnded { model.reuse(item) })
         .help(item.kind == .link ? (ShareItems.webURL(item.text) != nil ? "Double-click to open \(item.text)" : "Double-click to copy \(item.text)")
               : "Double-click to copy the text")
     }
