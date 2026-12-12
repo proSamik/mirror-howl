@@ -436,7 +436,10 @@ If you have it, add `ENABLE_MULTITASKING_CAMERA = YES` to your `Config/Signing.l
   Howl, Received. In the app, Files lists them: tap one to open it (share it or save it to Photos from there), drag it
   out on iPad, or Show in Files. Photos and videos can also be saved to Photos by themselves (a switch in the app).
 - **Device to Mac:** in the device app, Files, Send to Mac: Files or Photos; drop items on the app (iPad); or Share,
-  Mirror Howl in any app. They go to `~/Downloads/Mirror Howl`. Settings, Files lists the recent ones (Clear, Remove
+  Mirror Howl in any app. They go to `~/Downloads/Mirror Howl`, and a message on the device's window has Show in
+  Finder. Received Files (the strip's "…" menu or the Device menu) lists what that device sent, newest first, with
+  files still coming in and their progress: click one to show it in Finder. The device list shows the latest ones from
+  every device with who sent them (Show All for the rest), and Settings, Files lists the recent ones (Clear, Remove
   from List, Move to Trash).
 - **Screenshots:** ⌃⌘S, the strip button or the menu saves a PNG of the current picture into your Mac's screenshot
   folder (the one ⌘⇧3 uses, else the Desktop), named like macOS does. Option-drag the picture out of the window to drop
