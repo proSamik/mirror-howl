@@ -373,3 +373,50 @@ func probe(_ url: URL) async throws -> (codec: FourCharCode, size: CGSize, durat
     // Ends at the device's "now" (estimated from arrival times): at least the 1.5 s of frames.
     #expect(p.duration >= 1.45)
 }
+
+// MARK: MCP tools
+
+private actor RecordingHub: DeviceHub {
+    var started: (RecordingMode?, Bool?)?
+    func listDevices() async -> [DeviceSummary] { [] }
+    func screenshot(deviceId: String?, maxWidth: Int?) async throws -> Screenshot { throw HubError.noDevice }
+    func cameraFrame(deviceId: String?, maxWidth: Int?) async throws -> Data { throw HubError.noDevice }
+    func control(deviceId: String?) async throws -> DeviceControl { throw HubError.noDevice }
+    func startScreenShare(deviceId: String?) async throws -> String { "" }
+    func stopScreenShare(deviceId: String?) async throws -> String { "" }
+    func setCamera(deviceId: String?, on: Bool, position: CameraPosition?) async throws -> String { "" }
+    func sendFile(deviceId: String?, path: String?, name: String?, data: Data?) async throws -> String { "" }
+    func receivedFiles() async -> [ReceivedFileInfo] { [] }
+    func cameraCapabilities(deviceId: String?) async throws -> CameraCapabilities { throw HubError.noDevice }
+    func setCameraSettings(deviceId: String?, settings: CameraSettings) async throws -> CameraCapabilities { throw HubError.noDevice }
+    func startRecording(deviceId: String?, mode: RecordingMode?, sound: Bool?) async throws -> RecordingInfo {
+        started = (mode, sound)
+        return RecordingInfo(deviceId: deviceId ?? "d1", mode: mode ?? .clean, sound: sound ?? false, microphone: false, recording: true,
+                             path: "/Users/me/Movies/Mirror Howl/iPad.mov", durationSeconds: 0)
+    }
+    func stopRecording(deviceId: String?) async throws -> RecordingInfo {
+        RecordingInfo(deviceId: "d1", mode: .demo, sound: true, microphone: false, recording: false, path: "/m/a.mp4",
+                      paths: ["/m/a.mp4"], durationSeconds: 12.5)
+    }
+}
+
+@Test func recordingToolsPassModeAndSoundAndReturnThePath() async throws {
+    let hub = RecordingHub()
+    let box = AgentToolbox(hub: hub)
+    let start = await box.call("start_recording", arguments: ["mode": "demo", "sound": true, "device_id": "d1"])
+    guard case .text(let s) = start.content.first else { Issue.record("text"); return }
+    #expect(s.contains("Mirror Howl/iPad.mov") && s.contains("\"recording\" : true"))
+    let started = await hub.started
+    #expect(started?.0 == .demo && started?.1 == true)
+    let stop = await box.call("stop_recording", arguments: [:])
+    guard case .text(let t) = stop.content.first else { Issue.record("text"); return }
+    #expect(t.contains("\"durationSeconds\" : 12.5") && t.contains("/m/a.mp4"))
+    let bad = await box.call("start_recording", arguments: ["mode": "fancy"])
+    #expect(bad.isError)
+}
+
+@Test func recordingToolsOnAHubWithoutRecording() async {
+    let box = AgentToolbox(hub: EmptyHub())
+    let r = await box.call("stop_recording", arguments: [:])
+    #expect(r.isError)
+}
