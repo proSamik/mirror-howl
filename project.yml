@@ -270,6 +270,8 @@ targets:
         # The camera extension: install it, and write the device camera into it.
         com.apple.developer.system-extension.install: true
         com.apple.security.device.camera: true
+        # Demo recordings: the Mac's microphone as an optional voice-over (off by default).
+        com.apple.security.device.audio-input: true
     info:
       path: Apps/MirrorHowlMac/Info.plist
       properties:
@@ -279,6 +281,7 @@ targets:
         LSApplicationCategoryType: public.app-category.developer-tools
         NSCameraUsageDescription: Mirror Howl sends your iPhone or iPad camera to the Mirror Howl Camera, the webcam other Mac apps can use.
         NSSystemExtensionUsageDescription: Installs Mirror Howl Camera, a webcam that shows your iPhone or iPad camera.
+        NSMicrophoneUsageDescription: Mirror Howl records your voice over a device recording when you turn on the microphone for it.
         NSLocalNetworkUsageDescription: Mirror Howl receives your device's screen on your local network.
         NSBonjourServices:
           - _devmirror._tcp
