@@ -22,6 +22,8 @@ object MirrorProtocol {
     const val FEATURE_ITEMS = "items"
     /** NSD service type a paired device advertises while it takes files directly from other paired devices. */
     const val PEER_SERVICE_TYPE = "_mirrorhowl-peer._tcp"
+    /** The direct-sharing listener's port when it is free (as on iOS); else any. */
+    const val PEER_PORT = 48302
 }
 
 /** Logical stream inside one TCP connection. */
