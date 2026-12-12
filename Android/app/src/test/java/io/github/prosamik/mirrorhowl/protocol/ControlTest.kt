@@ -85,4 +85,17 @@ class ControlTest {
         }
         assertThrows(IllegalArgumentException::class.java) { GesturePlan.plan(GesturePlan.tap(1, 0.0, 0.0, 61_000), 1.0, 10, 10) }
     }
+
+    /** launch_app from the Mac: `openApp:<package>` as a global action, with the package name checked. */
+    @Test
+    fun openAppActionNamesAPackage() {
+        assertEquals("com.android.settings", GlobalActions.openAppPackage("openApp:com.android.settings"))
+        assertEquals("com.whatsapp", GlobalActions.openAppPackage("openApp: com.whatsapp "))
+        assertEquals(null, GlobalActions.openAppPackage("home"))
+        assertEquals(null, GlobalActions.openAppPackage("openApp:"))
+        assertEquals(null, GlobalActions.openAppPackage("openApp:settings"))
+        assertEquals(null, GlobalActions.openAppPackage("openApp:com.android.settings/.Settings"))
+        assertEquals(null, GlobalActions.openAppPackage("openApp:1com.bad"))
+        assertFalse(GlobalActions.all.any { it.startsWith(GlobalActions.OPEN_APP_PREFIX) })
+    }
 }
