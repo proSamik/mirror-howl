@@ -41,11 +41,12 @@
 	<array>
 		<string>_devmirror._tcp</string>
 		<string>_mirrorhowl-dev._tcp</string>
+		<string>_mirrorhowl-peer._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Mirror Howl scans the pairing QR code your Mac shows, and sends this camera to your Mac when you turn on Camera.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Mirror Howl finds your Mac on the local network and sends it this device's screen.</string>
+	<string>Mirror Howl finds your Mac on the local network, sends it this device's screen, and shares files with your other paired devices.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Mirror Howl can save photos and videos your Mac sends to this device.</string>
 	<key>UIApplicationSceneManifest</key>
