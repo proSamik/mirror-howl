@@ -39,6 +39,8 @@ import io.github.prosamik.mirrorhowl.protocol.Channel
 import io.github.prosamik.mirrorhowl.protocol.ControlResult
 import io.github.prosamik.mirrorhowl.protocol.ControlState
 import io.github.prosamik.mirrorhowl.protocol.FileAck
+import io.github.prosamik.mirrorhowl.protocol.FileWait
+import io.github.prosamik.mirrorhowl.protocol.HoldNotices
 import io.github.prosamik.mirrorhowl.protocol.Frame
 import io.github.prosamik.mirrorhowl.protocol.Gesture
 import io.github.prosamik.mirrorhowl.protocol.GetUITree
@@ -135,6 +137,8 @@ object MirrorEngine {
     private var inFront = false
     private var nextTransferId = 1L
     private val fileAcks = ConcurrentHashMap<Long, (FileAck) -> Unit>()
+    /** `fileWait` from the Mac per transfer: the target is away and the Mac holds it, or it is back. */
+    private val fileWaits = ConcurrentHashMap<Long, (FileWait) -> Unit>()
     // A Mac's invite: shown (prompt) or allowed and waiting for the token (accepted).
     private var invite: Pair<InviteConnection, PairInvite>? = null
     private var acceptedInvite: Pair<InviteConnection, PairInvite>? = null
@@ -368,7 +372,7 @@ object MirrorEngine {
     ).distinctBy { "${it.hostString}:${it.port}" }
 
     private fun hello(role: String) = settings.token?.let {
-        Hello(deviceId = settings.deviceId, deviceName = ScreenGeometry.deviceName(app), features = if (role == "app") listOf(MirrorProtocol.FEATURE_PEERS, MirrorProtocol.FEATURE_ITEMS) else null,
+        Hello(deviceId = settings.deviceId, deviceName = ScreenGeometry.deviceName(app), features = if (role == "app") listOf(MirrorProtocol.FEATURE_PEERS, MirrorProtocol.FEATURE_ITEMS, MirrorProtocol.FEATURE_HOLD) else null,
             role = role, token = it)
     }
 
@@ -628,6 +632,10 @@ object MirrorEngine {
             runCatching { frame.decode<FileAck>() }.getOrNull()?.let { ack -> fileAcks.remove(ack.transferId)?.invoke(ack) }
             return
         }
+        if (frame.type == MessageType.FILE_WAIT) {
+            runCatching { frame.decode<FileWait>() }.getOrNull()?.let { w -> fileWaits[w.transferId]?.invoke(w) }
+            return
+        }
         if (frame.type == MessageType.SHARE_ITEM) {
             val item = runCatching { frame.decode<ShareItem>() }.getOrNull() ?: return
             val error = itemReceived(item, settings.macName ?: "Mac")
@@ -670,10 +678,13 @@ object MirrorEngine {
             if (direct) item = item.copy(from = settings.deviceId, fromName = ScreenGeometry.deviceName(app))
             ShareItems.problem(item)?.let { p -> _state.update { it.copy(transfer = p) }; return false }
             register(id, q)
+            // The device is away: the Mac holds the link or text and delivers it when Mirror Howl opens there.
+            var held = false
+            if (!direct) fileWaits[id] = { w -> if (w.waiting) { held = true; q.put(FileAck(null, true, null, id)) } }
             write(Frame.json(MessageType.SHARE_ITEM, item, Channel.FILE))
-            val ack = q.poll(30, TimeUnit.SECONDS)
+            val ack = try { q.poll(30, TimeUnit.SECONDS) } finally { fileWaits.remove(id) }
             if (ack?.ok != true) { _state.update { it.copy(transfer = ack?.error ?: "$name did not confirm.") }; return false }
-            _state.update { it.copy(transfer = "Sent a ${item.kind} to $name") }
+            _state.update { it.copy(transfer = if (held) HoldNotices.heldItem(name) else "Sent a ${item.kind} to $name") }
         }
         return true
     }
@@ -836,14 +847,30 @@ object MirrorEngine {
         val to = if (relay) " to ${target.title}" else ""
         val id = nextTransferId++
         val acks = java.util.concurrent.LinkedBlockingQueue<FileAck>()
-        fileAcks[id] = { acks.put(it) }
+        // While the Mac holds the file for an away device, the rest waits here (the bytes go once it is back).
+        val gate = Object()
+        var held = false
+        var everHeld = false
+        fileAcks[id] = { acks.put(it); synchronized(gate) { held = false; gate.notifyAll() } }
+        fileWaits[id] = { w ->
+            synchronized(gate) { held = w.waiting; if (w.waiting) everHeld = true; gate.notifyAll() }
+            if (w.waiting) _state.update { it.copy(transfer = w.message ?: HoldNotices.waiting(target.title)) }
+        }
         val started = SystemClock.elapsedRealtime()
         try {
             val name = Files.send(app, uri, id, c::sendAndWait, to = if (relay) target.id else null,
-                stop = { acks.peek()?.takeIf { !it.ok }?.let { it.error ?: "Not delivered." } }) { n, sent, total ->
+                stop = {
+                    synchronized(gate) { while (held && acks.isEmpty()) gate.wait(1000) }
+                    acks.peek()?.takeIf { !it.ok }?.let { it.error ?: "Not delivered." }
+                }) { n, sent, total ->
                 _state.update { it.copy(transfer = "Sending $n$to (${percent(sent, total)}%)") }
             }
-            val result = acks.poll(if (relay) 300 else 120, TimeUnit.SECONDS)
+            var result = acks.poll(if (relay) 300 else 120, TimeUnit.SECONDS)
+            // A held file's answer can take up to the hold limit.
+            while (result == null && synchronized(gate) { everHeld } &&
+                SystemClock.elapsedRealtime() - started < (HoldNotices.HOLD_LIMIT_SECONDS + 300) * 1000) {
+                result = acks.poll(30, TimeUnit.SECONDS)
+            }
             Log.i(TAG, "sent $name to ${target.title} in ${SystemClock.elapsedRealtime() - started} ms: ${result?.ok}")
             _state.update {
                 it.copy(transfer = when {
@@ -861,6 +888,7 @@ object MirrorEngine {
             return false
         } finally {
             fileAcks.remove(id)
+            fileWaits.remove(id)
         }
     }
 
