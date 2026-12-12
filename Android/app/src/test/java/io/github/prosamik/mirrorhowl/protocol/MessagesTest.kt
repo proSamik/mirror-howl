@@ -98,4 +98,19 @@ class MessagesTest {
         assertEquals("backWide", s.lens); assertEquals(2.0, s.zoom!!, 0.0); assertEquals(0.25, s.focusPoint!!.y, 0.0)
         assertTrue(WireJson.decodeFromString<CameraSettings>("{}").isEmpty)
     }
+
+    @Test
+    fun waitingForAnAwayDevice() {
+        val wait = Frame(MessageType.FILE_WAIT, Channel.FILE,
+            """{"message":"Waiting for iPhone: open Mirror Howl on iPhone to receive.","transferId":7,"waiting":true}""".encodeToByteArray())
+            .decode<FileWait>()
+        assertEquals(7L, wait.transferId)
+        assertTrue(wait.waiting)
+        assertEquals(0x5C, MessageType.FILE_WAIT.code)
+        val list = Frame(MessageType.PEER_LIST, Channel.FILE,
+            """{"peers":[{"away":true,"family":"iphone","id":"B","name":"iPhone"},{"family":"ipad","id":"A","name":"iPad"}]}""".encodeToByteArray())
+            .decode<PeerList>()
+        assertEquals(true, list.peers[0].away)
+        assertNull(list.peers[1].away)
+    }
 }
