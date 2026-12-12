@@ -9,6 +9,8 @@ import kotlinx.serialization.Serializable
 data class Hello(
     val deviceId: String,
     val deviceName: String,
+    /** What this app understands beyond version 1: [MirrorProtocol.FEATURE_PEERS]. */
+    val features: List<String>? = null,
     val protocolVersion: Int = MirrorProtocol.VERSION,
     /** "app" or "broadcast". */
     val role: String,
@@ -124,8 +126,17 @@ data class CameraCommand(val on: Boolean, val position: String? = null)
 @Serializable
 data class CameraStatus(val error: String? = null, val on: Boolean, val position: String)
 
+/** `to`: device to Mac, deliver to that device (the Mac relays it). `from`/`fromName`: who sent it, when not the other end. */
 @Serializable
-data class FileBegin(val contentType: String? = null, val name: String, val size: Long, val transferId: Long)
+data class FileBegin(
+    val contentType: String? = null,
+    val from: String? = null,
+    val fromName: String? = null,
+    val name: String,
+    val size: Long,
+    val to: String? = null,
+    val transferId: Long,
+)
 
 @Serializable
 data class FileEnd(val transferId: Long)
@@ -217,3 +228,37 @@ object PingPayload {
 object MonoClock {
     fun nowMicros(): Long = System.nanoTime() / 1000
 }
+
+// Device-to-device files (docs/file-sharing.md).
+
+/** Another device as the Mac describes it; `family` is "iphone", "ipad" or "android". */
+@Serializable
+data class PeerInfo(val family: String, val id: String, val name: String)
+
+/** Mac to device: the other devices connected to the Mac now. */
+@Serializable
+data class PeerList(val peers: List<PeerInfo>)
+
+/** The secret this device shares with one other paired device (base64 of 32 bytes). */
+@Serializable
+data class PeerCredential(val family: String, val id: String, val name: String, val secret: String)
+
+/** Mac to device: every other paired device with its secret; replaces the old list (missing = forgotten). */
+@Serializable
+data class PeerCredentials(val peers: List<PeerCredential>)
+
+@Serializable
+data class PeerHello(val deviceId: String, val deviceName: String, val nonce: String, val protocolVersion: Int = MirrorProtocol.VERSION)
+
+@Serializable
+data class PeerHelloReply(
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val error: String? = null,
+    val nonce: String? = null,
+    val ok: Boolean,
+    val proof: String? = null,
+)
+
+@Serializable
+data class PeerAuth(val proof: String)
