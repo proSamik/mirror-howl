@@ -75,6 +75,10 @@ final class MirrorClient: @unchecked Sendable {
     private var probeRoute: Route = .direct
     private var probeParser = FrameParser()
     private var probeBuffered: [Frame] = []
+    // Peer-to-peer discovery while a direct try runs (see `browsePeerToPeer`).
+    private var p2pBrowser: NWBrowser?
+    private var p2pFound: (() -> Void)?
+    private var lookingForPeerToPeer = false
     private let interfaces = InterfaceWatcher.shared
     // UDP video (the real-time path), offered by the Mac after the hello.
     private var udp: NWConnection?
@@ -206,12 +210,15 @@ final class MirrorClient: @unchecked Sendable {
 
     private func tryNext() {
         guard !attempts.isEmpty else {
+            stopPeerToPeerBrowse()
             setState(.failed(outOfAttempts))
             return
         }
         let attempt = attempts.removeFirst()
         currentAttempt = attempt
         networkLog.info("connecting to \(String(describing: attempt.endpoint), privacy: .public) (\(attempt.route.rawValue, privacy: .public))")
+        // Wakes peer-to-peer discovery so the lookup below can find the Mac over AWDL (see browsePeerToPeer).
+        if attempt.route == .direct { browsePeerToPeer(found: {}) } else { stopPeerToPeerBrowse() }
         let c = NWConnection(to: attempt.endpoint, using: parameters(attempt.route))
         connection = c
         parser = FrameParser()
@@ -437,6 +444,7 @@ final class MirrorClient: @unchecked Sendable {
             self.upgradeTimer?.cancel(); self.upgradeTimer = nil
             self.stopWatchdog()
             self.dropProbe()
+            self.stopPeerToPeerBrowse()
             self.stopUDP()
             guard let c = self.connection else { self.setState(.closed); return }
             if self.isReady {
@@ -454,6 +462,7 @@ final class MirrorClient: @unchecked Sendable {
 
     /// Called on the queue once the Mac accepted a connection.
     private func connected(_ c: NWConnection) {
+        if probe == nil, !lookingForPeerToPeer { stopPeerToPeerBrowse() }
         onDirect = PathKind.isDirect(c.currentPath)
         let label = PathKind.friendly(PathKind.describe(c.currentPath))
         lock.withLock { _pathLabel = label }
@@ -531,9 +540,37 @@ final class MirrorClient: @unchecked Sendable {
 
     /// Opens a second connection on `route` and sends the same hello. The Mac attaches it as the newer connection;
     /// then this client moves to it and closes the old one. Nothing stops on screen.
+    ///
+    /// For the direct path it first browses peer-to-peer until the Mac shows up there (at most `peerToPeerLookup`
+    /// seconds): without that, iOS answers the lookup from the router's address only and the try never reaches AWDL.
     private func startProbe(_ route: Route) {
-        guard probe == nil, authenticated, connection != nil, case .hello(let hello) = opening, let endpoint = serviceEndpoint else { return }
+        guard probe == nil, !lookingForPeerToPeer, authenticated, connection != nil, case .hello = opening, serviceEndpoint != nil else { return }
         if lock.withLock({ Date().timeIntervalSince(_lastBulkSend) < 5 }) { return } // a file is being sent
+        guard route == .direct else { openProbe(route); return }
+        networkLog.info("looking for the Mac over peer-to-peer")
+        lookingForPeerToPeer = true
+        let started = Date()
+        browsePeerToPeer { [weak self] in
+            guard let self, self.lookingForPeerToPeer else { return }
+            self.lookingForPeerToPeer = false
+            networkLog.info("the Mac is visible over peer-to-peer after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+            self.openProbe(.direct)
+        }
+        queue.asyncAfter(deadline: .now() + Self.peerToPeerLookup) { [weak self] in
+            guard let self, self.lookingForPeerToPeer else { return }
+            self.lookingForPeerToPeer = false
+            networkLog.info("the Mac is not visible over peer-to-peer within \(Int(Self.peerToPeerLookup)) s; staying on the router")
+            self.stopPeerToPeerBrowse()
+        }
+    }
+
+    /// How long a background direct try looks for the Mac over peer-to-peer.
+    static let peerToPeerLookup: TimeInterval = 6
+
+    private func openProbe(_ route: Route) {
+        guard probe == nil, authenticated, connection != nil, case .hello(let hello) = opening, let endpoint = serviceEndpoint else {
+            stopPeerToPeerBrowse(); return
+        }
         networkLog.info("trying \(route.rawValue, privacy: .public) path in the background")
         let c = NWConnection(to: endpoint, using: parameters(route))
         probe = c
@@ -596,6 +633,7 @@ final class MirrorClient: @unchecked Sendable {
         connection = c
         parser = probeParser
         probe = nil
+        stopPeerToPeerBrowse()
         connected(c)
         networkLog.info("moved the connection to \(PathKind.describe(c.currentPath), privacy: .public)")
         for frame in probeBuffered + rest { handle(frame, connection: c) }
@@ -609,6 +647,46 @@ final class MirrorClient: @unchecked Sendable {
         probe?.cancel()
         probe = nil
         probeBuffered = []
+        lookingForPeerToPeer = false
+        stopPeerToPeerBrowse()
+    }
+
+    /// Browses for the Mac's service over peer-to-peer only. iOS looks a Bonjour name up over AWDL only while this
+    /// process browses or listens peer-to-peer; otherwise it answers from the router's address alone and a direct try
+    /// stalls. The device app browses while it is in front, but the broadcast extension and the app in the background
+    /// do not, so after the Mac relaunched every direct try failed and the device stayed on the router (seen for 15
+    /// minutes). `found` runs once, on the queue, when the Mac's service shows up on a peer-to-peer interface.
+    private func browsePeerToPeer(found: @escaping () -> Void) {
+        stopPeerToPeerBrowse()
+        guard case .service(let name, let type, let domain, _)? = serviceEndpoint else { return }
+        let params = NWParameters.tcp
+        params.includePeerToPeer = true
+        params.prohibitedInterfaces = interfaces.infrastructure()
+        params.prohibitedInterfaceTypes = [.cellular, .wiredEthernet, .loopback]
+        let b = NWBrowser(for: .bonjour(type: type, domain: domain), using: params)
+        p2pFound = found
+        b.browseResultsChangedHandler = { [weak self] results, _ in
+            guard let self, self.p2pBrowser === b else { return }
+            let seen = results.contains { r in
+                guard case .service(let n, _, _, _) = r.endpoint, n == name else { return false }
+                return r.interfaces.isEmpty || r.interfaces.contains { PathKind.isPeerToPeer(interface: $0.name) }
+            }
+            guard seen, let call = self.p2pFound else { return }
+            self.p2pFound = nil
+            call()
+        }
+        b.stateUpdateHandler = { state in
+            if case .failed(let e) = state { networkLog.info("peer-to-peer browse failed: \(e.localizedDescription, privacy: .public)") }
+        }
+        b.start(queue: queue)
+        p2pBrowser = b
+    }
+
+    private func stopPeerToPeerBrowse() {
+        p2pBrowser?.browseResultsChangedHandler = nil
+        p2pBrowser?.cancel()
+        p2pBrowser = nil
+        p2pFound = nil
     }
 
     // MARK: UDP video
