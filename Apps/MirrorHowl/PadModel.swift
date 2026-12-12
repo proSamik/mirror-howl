@@ -231,7 +231,9 @@ final class PadModel {
         updateAdvert()
         updateDirectSharing()
         if isPaired { connect() }
+        #if DEBUG
         runLaunchSendTest()
+        #endif
     }
 
     /// The extension reads these from the App Group.
