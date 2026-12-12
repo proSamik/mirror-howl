@@ -35,7 +35,7 @@ struct DeviceShortcutTests {
         #expect(Set(keys).count == keys.count)
         #expect(keys.allSatisfy { !DeviceShortcut.reserved.contains($0) })
         #expect(DeviceShortcut.home.help == "Home Screen  ⌃⌘H")
-        // Every toolbar button has one (Record's is Shift-Command-R, as agreed for recording).
-        #expect(StripLayout.Item.allCases.filter { $0 != .record }.allSatisfy { DeviceShortcut(rawValue: $0.rawValue) != nil })
+        // Every toolbar button has one (Record's is Shift-Command-R, as agreed for recording; Sound is a click).
+        #expect(StripLayout.Item.allCases.filter { $0 != .record && $0 != .sound }.allSatisfy { DeviceShortcut(rawValue: $0.rawValue) != nil })
     }
 }
