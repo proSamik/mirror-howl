@@ -32,6 +32,8 @@ enum class MessageType(val code: Int) {
     HELLO(0x01), PAIR_REQUEST(0x02), PAIR_RESULT(0x03), AUTH_RESULT(0x04),
     PAIR_APPROVAL_REQUEST(0x05), PAIR_CHALLENGE(0x06), PAIR_INVITE(0x07), PAIR_DECISION(0x08),
     VIDEO_CONFIG(0x10), VIDEO_FRAME(0x11),
+    // Device sound for Mac recordings (Audio.kt): frames phone to Mac, command Mac to phone, status phone to Mac.
+    AUDIO_FRAME(0x12), AUDIO_COMMAND(0x13), AUDIO_STATUS(0x14),
     DEVICE_INFO(0x20),
     PING(0x30), PONG(0x31),
     GOODBYE(0x40), STOP_BROADCAST(0x41), CAMERA_COMMAND(0x42), CAMERA_STATUS(0x43), REQUEST_KEYFRAME(0x44),
