@@ -171,3 +171,13 @@ struct WindowShapeTests {
         #expect(DeviceScreens.windowScreen(model: "iPad99,9", reported: nil, landscape: nil) == nil)
     }
 }
+
+@Suite("Where a sent file is saved")
+struct SavedFileLocationTests {
+    @Test func appleAndAndroid() {
+        #expect(DeviceFamily.ipad.savedFileLocation("a.txt") == "It is in Files, On My iPad, Mirror Howl, Received, as a.txt.")
+        #expect(DeviceFamily.iphone.savedFileLocation("a.txt") == "It is in Files, On My iPhone, Mirror Howl, Received, as a.txt.")
+        #expect(DeviceFamily.android.savedFileLocation("a (1).txt")
+                == "It is in Download/Mirror Howl, as a (1).txt, and in the Received list of the Mirror Howl app.")
+    }
+}
