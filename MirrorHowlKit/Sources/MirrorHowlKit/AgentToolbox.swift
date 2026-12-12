@@ -122,11 +122,51 @@ public protocol DeviceHub: Sendable {
     func cameraCapabilities(deviceId: String?) async throws -> CameraCapabilities
     /// Changes the device camera; returns the new state.
     func setCameraSettings(deviceId: String?, settings: CameraSettings) async throws -> CameraCapabilities
+    /// Starts recording the device's screen (nil mode or sound: the Mac app's settings).
+    func startRecording(deviceId: String?, mode: RecordingMode?, sound: Bool?) async throws -> RecordingInfo
+    /// Stops the recording and finishes its file.
+    func stopRecording(deviceId: String?) async throws -> RecordingInfo
 }
 
 extension DeviceHub {
     public func deviceFamily(deviceId: String?) async -> DeviceFamily { .ipad }
     public func gestureTuning() async -> FastGestureTuning { .standard }
+    public func startRecording(deviceId: String?, mode: RecordingMode?, sound: Bool?) async throws -> RecordingInfo {
+        throw HubError("Recording is not available in this Mac app.")
+    }
+    public func stopRecording(deviceId: String?) async throws -> RecordingInfo {
+        throw HubError("Recording is not available in this Mac app.")
+    }
+}
+
+/// A recording for the start_recording and stop_recording tools.
+public struct RecordingInfo: Codable, Sendable, Equatable {
+    public var deviceId: String
+    public var mode: RecordingMode
+    public var sound: Bool
+    public var microphone: Bool
+    /// Recording now, or finished.
+    public var recording: Bool
+    /// The file (the first one when there are several).
+    public var path: String?
+    /// Every file, when the recording was split (Clean mode: the screen turned or changed resolution).
+    public var paths: [String]?
+    public var durationSeconds: Double
+    /// Why sound or the file is missing, or what else to know.
+    public var note: String?
+
+    public init(deviceId: String, mode: RecordingMode, sound: Bool, microphone: Bool, recording: Bool, path: String? = nil,
+                paths: [String]? = nil, durationSeconds: Double, note: String? = nil) {
+        self.deviceId = deviceId
+        self.mode = mode
+        self.sound = sound
+        self.microphone = microphone
+        self.recording = recording
+        self.path = path
+        self.paths = paths
+        self.durationSeconds = durationSeconds
+        self.note = note
+    }
 }
 
 /// The MCP tools of the Mac app.
@@ -227,6 +267,10 @@ public struct AgentToolbox: MCPToolProvider {
                                     "content_base64": s("File bytes, base64. For small files (up to 20 MB).")])),
             MCPTool(name: "list_received_files", description: "Files the device sent to this Mac (saved in ~/Downloads/Mirror Howl), newest first.",
                     inputSchema: ["type": "object", "properties": [:], "required": []]),
+            MCPTool(name: "start_recording", description: "Start recording the device screen to a movie in ~/Movies/Mirror Howl. mode clean: the screen only at full quality, no re-encoding (.mov). mode demo: inside the device frame with taps shown (.mp4). Stop it with stop_recording.",
+                    inputSchema: o(["mode": ["type": "string", "enum": ["clean", "demo"], "description": "clean or demo. Default: the Mac app's setting."],
+                                    "sound": ["type": "boolean", "description": "Record the device's sound. Default: the Mac app's setting."]])),
+            MCPTool(name: "stop_recording", description: "Stop recording the device screen; returns the file path and duration.", inputSchema: o([:])),
             MCPTool(name: "wait", description: "Wait before the next step, for animations or loading. Max 10000 ms.",
                     inputSchema: ["type": "object", "properties": ["ms": ["type": "number", "description": "Milliseconds to wait"]], "required": ["ms"]]),
         ]
@@ -305,6 +349,16 @@ public struct AgentToolbox: MCPToolProvider {
                 guard path != nil || data != nil else { throw HubError("Pass path, or name and content_base64.") }
                 if data != nil, (a["name"]?.stringValue ?? "").isEmpty { throw HubError("Pass name with content_base64.") }
                 return .text(try await hub.sendFile(deviceId: deviceId, path: path, name: a["name"]?.stringValue, data: data))
+
+            case "start_recording":
+                let mode = a["mode"]?.stringValue.flatMap(RecordingMode.init(rawValue:))
+                if a["mode"] != nil, mode == nil { throw HubError("mode must be clean or demo.") }
+                let info = try await hub.startRecording(deviceId: deviceId, mode: mode, sound: a["sound"]?.boolValue)
+                return .text(JSONValue.from(info).encodedString(pretty: true))
+
+            case "stop_recording":
+                let info = try await hub.stopRecording(deviceId: deviceId)
+                return .text(JSONValue.from(info).encodedString(pretty: true))
 
             case "wait":
                 let ms = min(max(a["ms"]?.doubleValue ?? 500, 0), 10_000)
