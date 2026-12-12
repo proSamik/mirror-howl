@@ -51,6 +51,16 @@ object GlobalActions {
     const val SCREENSHOT = "screenshot"
     const val POWER_DIALOG = "powerDialog"
     val all = listOf(HOME, BACK, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, LOCK_SCREEN, SCREENSHOT, POWER_DIALOG)
+
+    /** `openApp:<package>` opens that app (the MCP tool launch_app). */
+    const val OPEN_APP_PREFIX = "openApp:"
+    private val packageName = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
+
+    /** The package an `openApp:` action names, or null when it is not one (or not a valid package name). */
+    fun openAppPackage(action: String): String? {
+        if (!action.startsWith(OPEN_APP_PREFIX)) return null
+        return action.removePrefix(OPEN_APP_PREFIX).trim().takeIf { packageName.matches(it) }
+    }
 }
 
 /**
