@@ -22,7 +22,8 @@ keyboard, or through AI agents with the MCP server built into the Mac app. It wo
 Mac window you click and type into), but also for iPad and Android, and agents can use it too. There is no camera
 limit: the device camera keeps working while you mirror, you control it from the Mac (lens, zoom, focus, exposure and
 more), and it can be your Mac webcam in any app. On Android you don't need Developer Mode, USB debugging or adb:
-control goes through Mirror Howl's own accessibility service. iPhone and iPad connect over a direct peer-to-peer Wi-Fi
+control goes through Mirror Howl's own accessibility service (iPhone and iPad control needs Developer Mode: see
+[Set up fast touch](#set-up-fast-touch-iphone-and-ipad)). iPhone and iPad connect over a direct peer-to-peer Wi-Fi
 link (like AirDrop); Android connects over your Wi-Fi network.
 
 > **Try it on iPhone or iPad with TestFlight:** <https://testflight.apple.com/join/3zDd4t7f>
@@ -39,7 +40,7 @@ link (like AirDrop); Android connects over your Wi-Fi network.
 
 - iPhone (iOS 26 or later) and iPad (iPadOS 26 or later). Mirroring, the camera, the Mac webcam and files work
   without Developer Mode. Only control from the Mac (fast touch: taps, swipes, typing) and the agent tools need
-  iOS/iPadOS 27 with **Developer Mode turned on**. See [Turn on Developer Mode](#turn-on-developer-mode-iphone-and-ipad).
+  iOS/iPadOS 27 with **Developer Mode turned on**. See [Set up fast touch](#set-up-fast-touch-iphone-and-ipad).
 - Android phones and tablets (Android 10 or later): mirroring, control through the app's accessibility service
   (touch, gestures, Home, Back, Recents and typing), camera, files and the agent tools. No Developer Mode, USB
   debugging or adb; a sideloaded APK may need **Allow restricted settings** once before the accessibility service
@@ -53,20 +54,7 @@ link (like AirDrop); Android connects over your Wi-Fi network.
 | Device camera while mirrored | No ("Access to the iPhone camera and mic is not available in iPhone Mirroring", [Apple](https://support.apple.com/en-us/120421)) | Yes: controlled from the Mac, and usable as a Mac webcam (Mirror Howl Camera) |
 | AI agents | No | Yes, a built-in MCP server |
 | Android Developer Mode needed | Not supported | No (accessibility service) |
-| iOS/iPadOS Developer Mode needed | No | For fast touch and the agent tools, yes (iOS/iPadOS 27); mirroring alone works without it |
-
-### Turn on Developer Mode (iPhone and iPad)
-
-Needed only for control from the Mac and the agent tools; mirroring, the camera, the webcam and files work without it.
-
-1. Connect the iPhone or iPad to the Mac with a cable once and tap **Trust** on the device. The Developer Mode switch
-   only appears in Settings after the device has been connected to a Mac this way.
-2. On the device, open **Settings, Privacy & Security, Developer Mode** and turn it on.
-3. Tap **Restart** when asked.
-4. After the restart, confirm the alert that asks to turn on Developer Mode (**Turn On**; Apple's guide calls it
-   **Enable**) and enter the device passcode.
-
-Steps from Apple's [Enabling Developer Mode on a device](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+| iOS/iPadOS Developer Mode needed | No | For fast touch and the agent tools, yes (iOS/iPadOS 27; [set up](#set-up-fast-touch-iphone-and-ipad)); mirroring alone works without it |
 
 This is an open-source project. Every [release](https://github.com/proSamik/mirror-howl/releases/latest) has ready
 files: the Mac app (a notarized DMG), the Android app (APK) and an iPhone and iPad app to sideload (IPA). On iPhone and
@@ -141,6 +129,42 @@ MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone 
 - **AI agents.** A built-in MCP server lets agents take screenshots, read the text on the screen, tap (by position
   or text), swipe, type, open apps, use the clipboard and system navigation, rotate, control the camera when asked,
   and send files.
+
+## Set up fast touch (iPhone and iPad)
+
+Fast touch is how the Mac controls an iPhone or iPad: clicks, swipes and typing in the device window, and the AI agent
+tools. It needs iOS or iPadOS 27 and Developer Mode. Mirroring, the camera, the Mac webcam and files work without
+Developer Mode. Android needs none of this: see [Android](#android).
+
+1. **Connect with a cable once and trust.** Connect the iPhone or iPad to the Mac with a cable, unlock it and tap
+   **Trust**, then enter the passcode. This pairs the device with the Mac; the Developer Mode switch only appears in
+   Settings after it.
+2. **Turn on Developer Mode.** On the device, open Settings, Privacy & Security, Developer Mode and turn it on.
+3. **Restart.** Tap **Restart** in the alert.
+4. **Turn On.** After the restart, confirm the alert that asks to turn on Developer Mode (**Turn On**; Apple's guide
+   calls it Enable) and enter the passcode.
+5. **Check it.** Open Mirror Howl on the device and on the Mac. In the Mac app, Settings, Control shows the device as
+   **Ready**. Click once in the device window: the tap reaches the device.
+
+Steps from Apple's [Enabling Developer Mode on a device](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+The cable is only needed once; after that fast touch works over Wi-Fi.
+
+**If it is not Ready:**
+
+- **No Developer Mode switch in Settings, Privacy & Security.** It only appears after the device has been connected
+  to a Mac once. Connect it with the cable, tap Trust, then look again.
+- **The device is not trusted.** Connect it with the cable again, unlock it and tap Trust when it asks. If it never
+  asks, reset it in Settings, General, Transfer or Reset, Reset, Reset Location & Privacy, then connect again.
+- **Older iOS.** Fast touch needs iOS or iPadOS 27; on iOS 26 the Mac mirrors but cannot control.
+- **Still not ready.** Click the info button next to the device in Settings, Control to see why, then **Retry Fast
+  Touch**.
+
+**iPad without Developer Mode: Universal Control.** To use an iPad by hand without Developer Mode, Apple's
+[Universal Control](https://support.apple.com/en-us/102459) lets you move the Mac pointer past the edge of the Mac's
+screen onto the iPad and use the Mac keyboard and trackpad there. Both need the same Apple Account (with two-factor
+authentication), Bluetooth, Wi-Fi and Handoff on, and must be within 10 meters; it needs iPadOS 15.4 or later and
+macOS 12.4 or later. It works on iPad only (not iPhone), controls the iPad's own screen rather than the Mirror Howl
+window, and AI agents can't use it.
 
 ## How it works
 
@@ -271,7 +295,7 @@ Apple ID and install it:
 2. Open it in AltStore (My Apps, +) or Sideloadly (drag it in, enter your Apple ID) with the device connected.
 3. On the device: with a free Apple ID, trust yourself in Settings, General, VPN & Device Management. For fast touch
    and the agent tools, turn on Developer Mode (Settings, Privacy & Security, Developer Mode; the device restarts):
-   see [Turn on Developer Mode](#turn-on-developer-mode-iphone-and-ipad).
+   see [Set up fast touch](#set-up-fast-touch-iphone-and-ipad).
 4. Open Mirror Howl and pair it with the Mac (step 4 under Run it yourself).
 
 - **Free Apple ID: refresh every 7 days.** Apps signed with a free Apple ID stop opening after 7 days. Refresh before
@@ -389,7 +413,8 @@ itself when the app is open; click Open (or the device's row) in the device list
 
 Nothing to install: the Mac app starts fast touch by itself for each device that connects. Each device needs
 iOS/iPadOS 27, Developer Mode, and to be paired with this Mac (connecting it once by cable and trusting the Mac does
-that). Settings, Control shows each device's state: "Fast touch (CoreDevice)" or "Not set up", and why.
+that). Settings, Control shows each device's state: Ready, or Not ready and why. Step by step:
+[Set up fast touch](#set-up-fast-touch-iphone-and-ipad).
 
 ### 6. Share the screen
 
