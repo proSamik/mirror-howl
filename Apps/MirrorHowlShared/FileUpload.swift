@@ -36,6 +36,19 @@ final class FileUploader {
                        via: { try await session.sendAsync($0) }, progress: progress)
     }
 
+    /// Sends a link or text (to the Mac, through it with `item.to`, or on a direct link) and returns the answer.
+    func send(_ item: ShareItem, via: @escaping (Frame) async throws -> Void, confirmer: String) async throws -> FileAck {
+        var item = item
+        item.itemId = nextId
+        nextId &+= 1
+        let id = item.itemId
+        sending.insert(id)
+        defer { sending.remove(id); earlyAcks[id] = nil }
+        try await via(.json(.shareItem, item, channel: .file))
+        if let ack = earlyAcks[id] { return ack }
+        return try await acks.wait(id, timeout: .seconds(30), timeoutError: MirrorClient.ClientError(message: "\(confirmer) did not confirm."))
+    }
+
     private func send(_ url: URL, to target: String?, from: String?, fromName: String?, confirmer: String,
                       via: @escaping (Frame) async throws -> Void, progress: @escaping (Int) -> Void) async throws -> FileAck {
         let id = nextId
@@ -75,6 +88,24 @@ enum SharedItems {
             if let url = try? await copy(provider, type: type) { out.append(url) }
         }
         return out
+    }
+
+    /// Links and text in what was shared (Safari and Chrome share a URL, Notes shares text); the rest are files.
+    static func split(_ providers: [NSItemProvider]) async -> (files: [NSItemProvider], texts: [String]) {
+        var files: [NSItemProvider] = [], texts: [String] = []
+        for provider in providers {
+            let fileLike = [UTType.fileURL, .image, .movie, .pdf].contains { provider.hasItemConformingToTypeIdentifier($0.identifier) }
+            if !fileLike, provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+               let url = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL, !url.isFileURL {
+                texts.append(url.absoluteString)
+            } else if !fileLike, provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
+                      let text = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String {
+                texts.append(text)
+            } else {
+                files.append(provider)
+            }
+        }
+        return (files, texts)
     }
 
     static func cleanUp(_ urls: [URL]) {
