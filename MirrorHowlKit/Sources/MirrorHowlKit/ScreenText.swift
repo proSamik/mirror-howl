@@ -113,14 +113,22 @@ public struct RecognizedLine: Codable, Sendable, Equatable {
 /// Runs Vision's text recognition, one picture at a time, and recovers when it breaks.
 ///
 /// Vision keeps one text reader (CoreRecognition's CRImageReader) per configuration for the life of the process and
-/// reuses it for every request. When that reader fails in a way Vision does not expect (seen after the Mac app ran for
-/// a long time: every call then fails with a CRImageReaderError until the app restarts), Vision keeps the broken
-/// reader, so a new request object does not help. Here a failed read is tried again on the CPU (a reader of its own),
-/// then in a short-lived helper process (the app itself, started with `helperArgument`), which always starts with a
-/// fresh reader. While the app's own readers keep failing, reads go to the helper for `cooldown`, then the app's own
-/// reader is tried again.
+/// reuses it for every request. Its accurate model runs on the Neural Engine from a compiled copy that the system
+/// keeps per executable. When that copy goes away while the app runs (seen when the app was replaced on disk or the
+/// system cleared its cache: every read then fails with `CRImageReaderError` and an E5RT "precompiled compute
+/// operation" error), Vision keeps the broken reader, and asking for the CPU does not help: the reader still needs the
+/// compiled model. A fresh process works, but it must compile the model again first, which takes 20 s to several
+/// minutes (measured 22 s after a restart, 188 s for a new executable on a busy Mac).
+///
+/// So a failed read goes, in order, to: the app's reader on the Neural Engine, then on the CPU; a helper process (the
+/// app itself, started with `helperArgument`) that gets `helperAnswerTimeout` to answer; and last Vision's fast
+/// reader in the app, which needs no compiled model and answers in well under a second. A helper that does not answer
+/// in time is left running in the background (never more than one) for up to `helperWarmUpLimit`, so its compile
+/// finishes and the next helper starts warm; then it is killed. While the app's own reader keeps failing, reads skip
+/// it for `cooldown`, then it is tried again.
 public final class TextReader: @unchecked Sendable {
-    public enum Engine: Sendable, Equatable { case neuralEngine, cpu }
+    /// `neuralEngine` and `cpu` are Vision's accurate reader; `fast` is its fast reader (no compiled model).
+    public enum Engine: Sendable, Equatable { case neuralEngine, cpu, fast }
 
     /// The app's executable is started with this argument to read one picture (PNG on stdin, JSON lines on stdout).
     public static let helperArgument = "--mirror-howl-read-text"
@@ -130,8 +138,8 @@ public final class TextReader: @unchecked Sendable {
         local: { data, engine in try TextReader.visionRead(data, engine: engine) },
         helper: { data in
             #if os(macOS)
-            guard let exe = TextReader.helperExecutable else { throw HubError("Text recognition failed and no helper is set.") }
-            return try TextReader.runHelper(exe, image: data)
+            guard let exe = TextReader.helperExecutable else { throw HubError("no text recognition helper is set") }
+            return try TextHelper.shared.read(exe, image: data)
             #else
             throw HubError("Text recognition failed.")
             #endif
@@ -145,11 +153,12 @@ public final class TextReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "mirrorhowl.text-reader")
     private let now: @Sendable () -> Date
     public var cooldown: TimeInterval = 300
-    /// The app's own reader fails as a broken one does (a debug switch, to check the recovery on a real device).
+    /// The app's own accurate reader fails as a broken one does (a debug switch, `DMSimulateBrokenTextReader`, to
+    /// check the recovery on a real device).
     public var simulateBrokenReader = false
     // Only touched on `queue`.
     private var localBrokenUntil: Date?
-    /// How the last read was done (for logs and tests): "neuralEngine", "cpu" or "helper".
+    /// How the last read was done (for logs and tests): "neuralEngine", "cpu", "helper" or "fast".
     public private(set) var lastPath = ""
 
     public init(local: @escaping @Sendable (Data, Engine) throws -> [RecognizedLine],
@@ -176,6 +185,7 @@ public final class TextReader: @unchecked Sendable {
                         throw NSError(domain: "CRImageReaderErrorDomain", code: -1, userInfo: [NSLocalizedDescriptionKey: "CRImageReaderError (simulated)"])
                     }
                     let lines = try local(data, engine)
+                    if localBrokenUntil != nil { Self.log.info("text recognition in the app works again") }
                     localBrokenUntil = nil
                     lastPath = "\(engine)"
                     return lines
@@ -194,6 +204,16 @@ public final class TextReader: @unchecked Sendable {
             Self.log.info("text read by the helper process (\(lines.count) lines)")
             return lines
         } catch {
+            Self.log.error("text recognition helper: \(error.localizedDescription, privacy: .public); reading with the fast reader")
+            if failure == nil { failure = error }
+        }
+        do {
+            let lines = try local(data, .fast)
+            lastPath = "fast"
+            return lines
+        } catch let e as HubError where e == TextReader.unreadable {
+            throw e
+        } catch {
             let reason = (failure ?? error).localizedDescription
             throw HubError("Text recognition failed: \(reason)")
         }
@@ -202,13 +222,13 @@ public final class TextReader: @unchecked Sendable {
     static let log = Logger(subsystem: "MirrorHowl", category: "text")
     static let unreadable = HubError("Could not read the screen picture.")
 
-    /// Vision in this process. `.cpu` runs every stage on the CPU, which gives the request a reader of its own (the
-    /// Neural Engine's compiled model can also fail to load, seen after the disk filled up).
+    /// Vision in this process. `.cpu` asks for every stage on the CPU (a reader of its own); `.fast` uses Vision's
+    /// fast reader, which needs no compiled Neural Engine model.
     public static func visionRead(_ data: Data, engine: Engine) throws -> [RecognizedLine] {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw unreadable }
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
+        request.recognitionLevel = engine == .fast ? .fast : .accurate
         // UI labels are often not dictionary words ("Wi-Fi", "iCloud"): no correction.
         request.usesLanguageCorrection = false
         if engine == .cpu, let cpu = MLComputeDevice.allComputeDevices.first(where: { if case .cpu = $0 { return true }; return false }),
@@ -224,33 +244,9 @@ public final class TextReader: @unchecked Sendable {
     }
 
     #if os(macOS)
-    /// Starts `executable helperArgument`, writes the picture to it and reads its answer: JSON `[RecognizedLine]`, or
-    /// `{"error": "..."}` with a non-zero exit. Killed after `timeout` seconds.
+    /// One helper run, killed after `timeout` seconds (see `TextHelper` for the one that warms up in the background).
     public static func runHelper(_ executable: URL, image: Data, timeout: TimeInterval = 20) throws -> [RecognizedLine] {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = [helperArgument]
-        let input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        let done = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in done.signal() }
-        try process.run()
-        // Read while writing: a large answer must not block the helper on a full pipe.
-        let reader = DispatchQueue(label: "mirrorhowl.text-helper.read")
-        nonisolated(unsafe) var answer = Data()
-        let readDone = DispatchSemaphore(value: 0)
-        reader.async { answer = output.fileHandleForReading.readDataToEndOfFile(); readDone.signal() }
-        try? input.fileHandleForWriting.write(contentsOf: image)
-        try? input.fileHandleForWriting.close()
-        if done.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
-            _ = readDone.wait(timeout: .now() + 2)
-            throw HubError("the text recognition helper did not answer in \(Int(timeout)) s")
-        }
-        _ = readDone.wait(timeout: .now() + 2)
-        return try decodeHelperAnswer(answer, status: process.terminationStatus)
+        try TextHelper(answerTimeout: timeout, warmUpLimit: 0).read(executable, image: image)
     }
 
     static func decodeHelperAnswer(_ data: Data, status: Int32) throws -> [RecognizedLine] {
@@ -280,3 +276,88 @@ public final class TextReader: @unchecked Sendable {
     }
     #endif
 }
+
+#if os(macOS)
+/// Starts the text recognition helper (`executable --mirror-howl-read-text`) for one picture and reads its answer:
+/// JSON `[RecognizedLine]`, or `{"error": "..."}` with a non-zero exit.
+///
+/// A fresh process may first have to compile Vision's model, which takes far longer than a caller should wait. A
+/// helper that has not answered in `answerTimeout` is therefore not killed at once: it keeps running in the background
+/// until `warmUpLimit` (its answer is dropped), so the compiled model is saved and the next helper is quick. Only one
+/// runs at a time: while one warms up, `read` fails at once (the caller then uses the fast reader). A helper still
+/// running at `warmUpLimit` is stuck: it is terminated, then killed, and the next read starts a new one. The
+/// executable is looked up again for every helper, so an app replaced on disk starts its new executable.
+public final class TextHelper: @unchecked Sendable {
+    public static let shared = TextHelper()
+
+    public let answerTimeout: TimeInterval
+    public let warmUpLimit: TimeInterval
+    private let lock = NSLock()
+    private var warming: Process?
+
+    public init(answerTimeout: TimeInterval = 10, warmUpLimit: TimeInterval = 300) {
+        self.answerTimeout = answerTimeout
+        self.warmUpLimit = warmUpLimit
+    }
+
+    /// Whether a helper that did not answer in time is still running in the background.
+    public var isWarming: Bool { lock.withLock { warming?.isRunning ?? false } }
+
+    public func read(_ executable: URL, image: Data) throws -> [RecognizedLine] {
+        try lock.withLock {
+            if let w = warming, w.isRunning {
+                throw HubError("the text recognition helper is still preparing its model")
+            }
+            warming = nil
+        }
+        let process = Process()
+        process.executableURL = executable.resolvingSymlinksInPath()
+        process.arguments = [TextReader.helperArgument]
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        try process.run()
+        // Read while writing: a large answer must not block the helper on a full pipe. The read also goes on after a
+        // timeout, so a helper left warming up never blocks on its output.
+        nonisolated(unsafe) var answer = Data()
+        let readDone = DispatchSemaphore(value: 0)
+        DispatchQueue(label: "mirrorhowl.text-helper.read").async {
+            answer = output.fileHandleForReading.readDataToEndOfFile()
+            readDone.signal()
+        }
+        DispatchQueue(label: "mirrorhowl.text-helper.write").async {
+            try? input.fileHandleForWriting.write(contentsOf: image)
+            try? input.fileHandleForWriting.close()
+        }
+        if done.wait(timeout: .now() + answerTimeout) == .timedOut {
+            if warmUpLimit > 0 {
+                lock.withLock { warming = process }
+                DispatchQueue.global().asyncAfter(deadline: .now() + max(warmUpLimit - answerTimeout, 0)) { [weak self] in
+                    guard process.isRunning else { return }
+                    TextReader.log.error("text recognition helper still running after \(Int(self?.warmUpLimit ?? 0)) s: stopping it")
+                    Self.stop(process)
+                }
+                throw HubError("the text recognition helper did not answer in \(Int(answerTimeout)) s (it keeps preparing in the background)")
+            }
+            Self.stop(process)
+            _ = readDone.wait(timeout: .now() + 2)
+            throw HubError("the text recognition helper did not answer in \(Int(answerTimeout)) s")
+        }
+        _ = readDone.wait(timeout: .now() + 2)
+        return try TextReader.decodeHelperAnswer(answer, status: process.terminationStatus)
+    }
+
+    /// SIGTERM, then SIGKILL when it is still there a second later (a helper stuck in a system call).
+    static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        process.terminate()
+        let pid = process.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+            if process.isRunning { kill(pid, SIGKILL) }
+        }
+    }
+}
+#endif
