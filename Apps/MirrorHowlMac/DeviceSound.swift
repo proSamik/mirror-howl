@@ -15,6 +15,15 @@ enum LiveSoundSettings {
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
     static func onKey(_ id: String) -> String { "deviceSound.on.\(id)" }
+    /// Keep iPhones and iPads silent while the Mac plays their sound (on by default, like iPhone Mirroring).
+    static let silentKey = "keepDeviceSilentWhileMacPlays"
+    static var keepDeviceSilent: Bool {
+        get { UserDefaults.standard.object(forKey: silentKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: silentKey) }
+    }
+    static func silentKey(_ id: String) -> String { "deviceSilent.on.\(id)" }
+    /// The level to put back (SpeakerMute, JSON), kept until it is put back.
+    static func speakerKey(_ id: String) -> String { "deviceSilent.state.\(id)" }
     static func volumeKey(_ id: String) -> String { "deviceSound.volume.\(id)" }
 }
 
@@ -77,6 +86,20 @@ final class DeviceSound {
     /// Sound arrives this late after the device played it (p50 over the last few seconds), ms.
     private(set) var latencyMs: Int?
 
+    /// Keep the device silent while the Mac plays its sound (iPhone and iPad; DeviceSpeaker.swift). Per device, the
+    /// setting when never set.
+    var keepSilent: Bool
+    /// The device is held silent now (its volume brought to 0 by the Mac).
+    var deviceHeldSilent = false
+    /// The device's volume as its app last reported it (while in front), 0...1, and when.
+    @ObservationIgnored var deviceVolume: Double?
+    @ObservationIgnored var deviceVolumeAt = Date.distantPast
+    /// When the last volume presses went out.
+    @ObservationIgnored var speakerPressedAt = Date.distantPast
+    @ObservationIgnored var speaker = SpeakerMute()
+    @ObservationIgnored var speakerBusy = false
+    @ObservationIgnored var speakerRetry: Task<Void, Never>?
+
     /// What was last asked of the current broadcast connection.
     @ObservationIgnored private var requested = false
     @ObservationIgnored private var recordingWantsSound = false
@@ -95,9 +118,15 @@ final class DeviceSound {
         on = defaults.object(forKey: LiveSoundSettings.onKey(deviceId)) as? Bool ?? LiveSoundSettings.playOnMac
         let v = defaults.object(forKey: LiveSoundSettings.volumeKey(deviceId)) as? Double ?? 1
         volume = min(1, max(0, v))
+        keepSilent = defaults.object(forKey: LiveSoundSettings.silentKey(deviceId)) as? Bool ?? LiveSoundSettings.keepDeviceSilent
         player.volume = Float(volume)
         player.setEnabled(on)
+        if let data = defaults.data(forKey: LiveSoundSettings.speakerKey(deviceId)), let saved = try? JSONDecoder().decode(SpeakerMute.self, from: data) {
+            speaker = saved // left from a crash or a lost connection: put back once the device is reachable
+        }
         DeviceSoundRoutes.shared.setPlayer(player, for: deviceId)
+        DeviceSpeakerRestore.track(self)
+        if speaker.isActive { scheduleSpeakerRetry() }
     }
 
     // MARK: Controls
@@ -110,6 +139,7 @@ final class DeviceSound {
         player.setEnabled(value)
         soundLog.info("\(self.device?.name ?? self.deviceId, privacy: .public): sound on the Mac \(value ? "on" : "off", privacy: .public)")
         sync()
+        updateSpeaker()
     }
 
     func toggle() { setOn(!on) }
@@ -122,6 +152,7 @@ final class DeviceSound {
         on = value
         player.setEnabled(value)
         sync()
+        updateSpeaker()
     }
 
     /// A recording with the device's sound started or stopped: it needs the stream even while muted.
@@ -148,6 +179,7 @@ final class DeviceSound {
         requested = false
         player.flush()
         state = .off
+        speakerAfterDetach()
         latency = RollingStats(capacity: 10)
         latencyMs = nil
     }
@@ -202,6 +234,7 @@ final class DeviceSound {
 
     private func tick(_ device: DeviceController) {
         player.setClockOffset(device.deviceClockOffset)
+        updateSpeaker()
         let s = player.stats
         let fresh = s.lastArrivalMicros > 0 && MonoClock.nowMicros() &- s.lastArrivalMicros < 1_500_000
         if on, requested {
@@ -268,7 +301,8 @@ final class DeviceSound {
 
     var info: DeviceSoundInfo {
         DeviceSoundInfo(on: on, volume: (volume * 100).rounded() / 100, live: state == .playing, state: stateText,
-                        latencyMs: state == .playing ? latencyMs : nil)
+                        latencyMs: state == .playing ? latencyMs : nil,
+                        deviceSilent: device?.family.isApple == true ? deviceHeldSilent : nil)
     }
 
     /// set_device_sound.
@@ -327,9 +361,13 @@ struct SoundVolumePanel: View {
                 Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
             }
             .disabled(!sound.on)
+            if device.family.isApple {
+                Toggle("Keep the \(device.family.name) silent while the Mac plays", isOn: Binding(get: { sound.keepSilent }, set: { sound.setKeepSilent($0) }))
+            }
             Text(sound.stateText).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            if let silent = sound.silentText { Text(silent).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
         }
-        .frame(width: 260)
+        .frame(width: 280)
     }
 }
 
@@ -347,6 +385,9 @@ struct SoundMenuItems: View {
                 }
             }
             .disabled(!sound.on)
+            if device.family.isApple {
+                Toggle("Keep \(device.family.name) Silent While the Mac Plays", isOn: Binding(get: { sound.keepSilent }, set: { sound.setKeepSilent($0) }))
+            }
         } else {
             Button("Play Sound on Mac") {}.disabled(true)
         }
@@ -380,13 +421,17 @@ struct SoundHint: View {
 struct LiveSoundSettingsSection: View {
     @Environment(MacModel.self) private var model
     @AppStorage(LiveSoundSettings.key) private var playOnMac = true
+    @AppStorage(LiveSoundSettings.silentKey) private var keepSilent = true
 
     var body: some View {
         Section {
             Toggle("Play device sound on Mac", isOn: $playOnMac)
                 .onChange(of: playOnMac) { for d in model.devices { d.sound.followSetting() } }
+            Toggle("Keep iPhone and iPad silent while the Mac plays", isOn: $keepSilent)
+                .onChange(of: keepSilent) { for d in model.devices { d.sound.followSilentSetting() } }
+                .disabled(!playOnMac)
         } footer: {
-            Text("While a device shares its screen, the sound of what plays on it (videos, music, games) plays on this Mac's current output, as with iPhone Mirroring. Each window's speaker button turns it on or off for that device and sets its volume. The device keeps playing its own sound too. Android plays only apps that allow capture, after you tap Allow Sound in Mirror Howl on the phone.")
+            Text("While a device shares its screen, the sound of what plays on it (videos, music, games) plays on this Mac's current output, as with iPhone Mirroring, and an iPhone or iPad stays silent: the Mac turns its volume to 0 and puts the same level back when sharing stops, the Mac's sound is turned off for it, it disconnects or Mirror Howl quits. Each window's speaker button turns this on or off for that device and sets its volume. Android plays only apps that allow capture, after you tap Allow Sound in Mirror Howl on the phone.")
         }
     }
 }
