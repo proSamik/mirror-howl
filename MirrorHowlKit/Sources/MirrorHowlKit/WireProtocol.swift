@@ -12,11 +12,13 @@ import Foundation
 public enum MirrorProtocol {
     public static let version = 1
     /// Optional features this build understands, sent in `AuthResult.features`: Android control (0x60 to 0x67).
-    public static let features: [String] = ["androidControl", featureFileRelay]
+    public static let features: [String] = ["androidControl", featureFileRelay, featureItems]
     /// `AuthResult` feature: the Mac sends `peerList` and `peerCredentials`, and relays files tagged with `FileBegin.to`.
     public static let featureFileRelay = "fileRelay"
     /// `Hello` feature: this device app reads `peerList` and `peerCredentials` (older Android apps close on unknown types).
     public static let featurePeers = "peers"
+    /// `Hello` and `AuthResult` feature: this side understands `shareItem` (a link or text, like AirDrop).
+    public static let featureItems = "items"
     /// Bonjour service type a paired device advertises while it can take files directly from another device.
     public static let peerBonjourType = "_mirrorhowl-peer._tcp"
     /// Bonjour service type the Mac advertises and the iPad browses.
@@ -154,6 +156,9 @@ public enum MessageType: UInt8, Sendable, CaseIterable {
     case peerAuth = 0x59
     /// Direct link, both ways after `peerAuth`: one whole frame encrypted with AES-256-GCM (`FrameSealer`).
     case sealed = 0x5A
+    /// Either way on channel 3 (and relayed or direct like files), JSON `ShareItem`: a link or some text. Answered with
+    /// `fileAck` for its `itemId`. Sent only to a side that listed `MirrorProtocol.featureItems`.
+    case shareItem = 0x5B
 }
 
 /// One decoded frame.
@@ -458,7 +463,7 @@ public struct DisplayCutout: Codable, Sendable, Equatable {
 
 /// iPhone or iPad. Decides the frame drawn on the Mac, the gestures and the wording ("your iPhone").
 public enum DeviceFamily: String, Codable, Sendable, CaseIterable {
-    /// Android phones and tablets (their app is in progress): listed and mirrored, no fast touch or webcam yet.
+    /// Android phones and tablets: mirrored and controlled through the app's accessibility service (no CoreDevice).
     case iphone, ipad, android
 
     /// From a model identifier ("iPhone17,3", "iPad16,3"). iPad when unknown.
