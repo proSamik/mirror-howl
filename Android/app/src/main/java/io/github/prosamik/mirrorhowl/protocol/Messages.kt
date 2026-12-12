@@ -233,7 +233,11 @@ object MonoClock {
 
 /** Another device as the Mac describes it; `family` is "iphone", "ipad" or "android". */
 @Serializable
-data class PeerInfo(val family: String, val id: String, val name: String)
+data class PeerInfo(val family: String, val id: String, val name: String, val away: Boolean? = null)
+
+/** Mac to sender: the target is away and the Mac holds this transfer (`waiting`), or it is back and the file goes on. */
+@Serializable
+data class FileWait(val message: String? = null, val transferId: Long, val waiting: Boolean)
 
 /** Mac to device: the other devices connected to the Mac now. */
 @Serializable
