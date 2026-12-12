@@ -61,6 +61,27 @@ files: the Mac app (a notarized DMG), the Android app (APK) and an iPhone and iP
 iPad you can also join the [TestFlight public beta](https://testflight.apple.com/join/3zDd4t7f). See [Install](#install).
 Or build everything from source with Xcode: see [Run it yourself](#run-it-yourself).
 
+## File sharing
+
+- **Mac to and from iPhone, iPad and Android.** Drop files on a device's window on the Mac; on a device, use Files or
+  Photos in the app, or **Share, Mirror Howl** from any app.
+- **To another device.** When other devices are around, a **Send to** list opens: the Mac is picked by default, and
+  the other devices connected to the Mac are listed too. With only the Mac around, files go straight to the Mac.
+- **Through the Mac, or directly.** While the Mac app runs, files go to the other device through the Mac (it keeps no
+  copy). When the Mac is off or away, paired devices send to each other directly on the local network, shown as
+  "realme (direct)"; iPhone and iPad can reach each other over peer-to-peer Wi-Fi without a router. An iPhone or iPad
+  takes files directly only while Mirror Howl is open on it ("Open Mirror Howl on iPad to receive"). Two devices can
+  link directly once each has connected to the Mac after the other was paired; direct links are encrypted.
+- **Links and text.** Share a page from Safari or Chrome, or some text, with **Share, Mirror Howl**: it goes the same
+  ways. The Mac opens web links in the browser and puts text on the clipboard; iPhone and iPad open links while the
+  app is in front; Android shows a notification while the app is in the background. Each keeps a Received list with
+  Open or Copy.
+- **Where files land.** Mac: `~/Downloads/Mirror Howl` (the app's Received list shows them, with Show in Finder).
+  iPhone and iPad: the Files app, On My iPhone/iPad, Mirror Howl, Received. Android: Downloads, Mirror Howl (the app's
+  Received list).
+
+Details: [docs/file-sharing.md](docs/file-sharing.md).
+
 ## Screenshots
 
 <table>
@@ -125,7 +146,8 @@ MacBook Air, light mode where possible. The Mac's name is blurred in the iPhone 
   Only what the active camera supports is shown.
 - **Mac webcam.** "Mirror Howl Camera" in FaceTime, Zoom, OBS, browsers and other apps (720p or 1080p).
 - **Files, screenshots and clipboard.** Drop files on a device window to send them. Send files and photos from the
-  device app, drop them on it (iPad), or use Share, Mirror Howl in Photos, Files and any app. Screenshots go to your Mac's screenshot folder. Send the Mac clipboard to the device and back.
+  device app, drop them on it (iPad), or use Share, Mirror Howl in Photos, Files and any app, to the Mac or to another
+  paired device (through the Mac, or directly when the Mac is off; see [File sharing](#file-sharing)). Screenshots go to your Mac's screenshot folder. Send the Mac clipboard to the device and back.
 - **Recording.** Record a device's screen from its window (Record, or ⇧⌘R) to `~/Movies/Mirror Howl`: **Clean** keeps
   the device's own video without re-encoding, **Demo** shows it in the device frame with your taps and an optional
   voice-over. The device's sound can be included. See [Recording](#recording).
@@ -501,6 +523,8 @@ If you have it, add `ENABLE_MULTITASKING_CAMERA = YES` to your `Config/Signing.l
 - **Screenshots:** ⌃⌘S, the strip button or the menu saves a PNG of the current picture into your Mac's screenshot
   folder (the one ⌘⇧3 uses, else the Desktop), named like macOS does. Option-drag the picture out of the window to drop
   a PNG anywhere.
+- **Device to device:** Send to lists the other devices; see [File sharing](#file-sharing) and
+  [docs/file-sharing.md](docs/file-sharing.md).
 - The device app must be open to receive. Files up to 2 GB.
 
 ## Recording
