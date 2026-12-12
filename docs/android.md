@@ -214,6 +214,11 @@ A whole gesture at once, for agents and toolbar buttons:
 `action` is one of `home`, `back`, `recents`, `notifications`, `quickSettings`, `lockScreen`, `screenshot`,
 `powerDialog`. Answered with `controlResult`. `screenshot` saves Android's own screenshot on the phone.
 
+`openApp:<package>` (for example `openApp:com.android.settings`) opens that app or brings it to the front; the MCP tool
+`launch_app` sends it with the package name as `bundle_id`. The accessibility service starts the app's launcher
+activity, so it works exactly when taps do. Errors: not a package name, no such app (or it has no launcher entry).
+An older app answers `Unknown action`.
+
 ### inputText (0x63)
 
 Types into the focused text field (tap the field first). `text` is inserted at the cursor (replacing the selection);
