@@ -72,13 +72,16 @@ final class ShareState {
             browser.start()
         }
         defer { browser.stop() }
-        let urls = await SharedItems.load(providers)
+        // Links (Safari, Chrome) and text (Notes) go as they are, like AirDrop; everything else as files.
+        let (fileProviders, texts) = await SharedItems.split(providers)
+        let urls = await SharedItems.load(fileProviders)
         defer { SharedItems.cleanUp(urls) }
-        guard !urls.isEmpty else { return fail("Nothing here can be sent as a file.") }
+        items = texts.map { ShareItems.make(itemId: 0, text: $0) }
+        guard !urls.isEmpty || !items.isEmpty else { return fail("Nothing here can be sent.") }
 
         detail = "Connecting"
         let client = MirrorClient(opening: .hello(Hello(deviceId: settings.deviceId, deviceName: settings.deviceName, token: token, role: .share,
-                                                        features: [MirrorProtocol.featurePeers])))
+                                                        features: [MirrorProtocol.featurePeers, MirrorProtocol.featureItems])))
         self.client = client
         let uploader = self.uploader
         client.onFrame = { [weak self] frame in
@@ -96,7 +99,7 @@ final class ShareState {
         if SendTargets.needsChoice(targets) {
             choosing = true
             title = "Send to"
-            detail = urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files"
+            detail = summary(urls)
             target = await withCheckedContinuation { choice = $0 }
             choosing = false
             guard target != nil else { return }
@@ -114,6 +117,33 @@ final class ShareState {
         default:
             await sendThroughMac(urls, client: client, to: nil, name: macName)
         }
+    }
+
+    /// Links and texts to send, after the files.
+    private var items: [ShareItem] = []
+
+    private func summary(_ urls: [URL]) -> String {
+        if urls.isEmpty, items.count == 1 { return ShareItems.headline(items[0].kind, text: items[0].text, title: nil) }
+        if items.isEmpty { return urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files" }
+        return "\(urls.count + items.count) items"
+    }
+
+    /// Sends the links and texts; nil when all arrived, else why not.
+    private func sendItems(to relay: String?, from me: (id: String, name: String)?, name: String,
+                           via: @escaping (Frame) async throws -> Void) async -> String? {
+        for var item in items {
+            item.to = relay
+            item.from = me?.id
+            item.fromName = me?.name
+            detail = ShareItems.headline(item.kind, text: item.text, title: nil)
+            do {
+                let ack = try await uploader.send(item, via: via, confirmer: name)
+                if !ack.ok { return ack.error ?? "\(name) did not take it." }
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        return nil
     }
 
     private func refreshTargets() {
@@ -145,8 +175,12 @@ final class ShareState {
                 return fail(FriendlyError.text(for: error, device: settings.family.name, context: "send \(url.lastPathComponent)"))
             }
         }
+        if !items.isEmpty {
+            guard client.macFeatures.contains(MirrorProtocol.featureItems) else { return fail("Update Mirror Howl on the Mac to send links and text.") }
+            if let problem = await sendItems(to: relay, from: nil, name: name, via: { try await client.sendAsync($0) }) { return fail(problem) }
+        }
         client.close(reason: "Sent.")
-        done(to: name, detail: relay == nil ? "In Downloads, Mirror Howl." : "Delivered.")
+        done(to: name, detail: relay == nil ? (urls.isEmpty ? "On the Mac." : "In Downloads, Mirror Howl.") : "Delivered.")
     }
 
     private func sendDirect(_ urls: [URL], to id: String) async {
@@ -176,6 +210,7 @@ final class ShareState {
                 return fail("Could not send \(url.lastPathComponent) to \(credential.name): \(error.localizedDescription)")
             }
         }
+        if let problem = await sendItems(to: nil, from: me, name: credential.name, via: { try await session.sendAsync($0) }) { return fail(problem) }
         done(to: credential.name, detail: "Delivered.")
     }
 
