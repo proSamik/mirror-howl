@@ -463,6 +463,7 @@ struct ScreenContent: View {
                                  detail: Text("Open \(AppName.inline()) on your \(family). Paired devices connect by themselves when the app is open and both are on the same Wi-Fi."))
                 }
             }
+            if let device, device.family.isApple, !model.appLock.isLocked { FastTouchBanner(device: device) }
             VStack {
                 Spacer()
                 if let toast = device?.toast ?? model.toast {
