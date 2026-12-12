@@ -17,6 +17,8 @@
 
 # Mirror Howl
 
+**A better alternative to iPhone Mirroring.**
+
 Share and control your iPhone, iPad or Android phone or tablet screen from your Mac: by hand with the mouse and
 keyboard, or through AI agents with the MCP server built into the Mac app. It works like Apple's iPhone Mirroring (a
 Mac window you click and type into), but also for iPad and Android, and agents can use it too. There is no camera
