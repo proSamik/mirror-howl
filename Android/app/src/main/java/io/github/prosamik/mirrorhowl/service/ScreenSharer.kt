@@ -11,7 +11,9 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import androidx.core.content.ContextCompat
+import android.os.SystemClock
 import io.github.prosamik.mirrorhowl.net.MirrorConnection
+import io.github.prosamik.mirrorhowl.protocol.BroadcastReconnect
 import io.github.prosamik.mirrorhowl.protocol.Channel
 import io.github.prosamik.mirrorhowl.protocol.ExtensionStatus
 import io.github.prosamik.mirrorhowl.protocol.Frame
@@ -27,19 +29,27 @@ import java.net.InetSocketAddress
  * the screen turns, the encoder restarts at the new size and the virtual display is resized onto it. The display draws
  * into a [SurfaceRenderer] that feeds the encoder, so a still screen still sends [STILL_FPS] frames a second and a
  * keyframe request is answered at once.
+ *
+ * When the connection drops (the Mac app restarts, Wi-Fi blips) the capture keeps running and a new connection is tried
+ * every 2 s for 30 s, as the iOS broadcast extension does ([BroadcastReconnect]); only then does sharing end. A stop
+ * someone asked for (on the phone or the Mac) and a refusal end it at once.
  */
 class ScreenSharer(
     private val context: Context,
     private val projection: MediaProjection,
-    hello: Hello,
-    addresses: List<InetSocketAddress>,
+    private val hello: Hello,
+    /** The Mac's addresses now (its port changes when its app restarts), asked again for every new connection. */
+    private val addresses: () -> List<InetSocketAddress>,
     private val deviceId: String,
     /** Called once when sharing ends, with the reason in plain words. */
     private val onStopped: (String) -> Unit,
 ) : MirrorConnection.Listener {
     private val thread = HandlerThread("screen-sharer").apply { start() }
     private val handler = Handler(thread.looper)
-    private val connection = MirrorConnection(MirrorConnection.Opening.Hello(hello), addresses, this)
+    /** Replaced by a new one when the Mac comes back; video goes only to the current one. */
+    @Volatile private var connection = MirrorConnection(MirrorConnection.Opening.Hello(hello), addresses(), this)
+    private val reconnect = BroadcastReconnect()
+    private var retry: Runnable? = null
     private var encoder: VideoEncoder? = null
     private var renderer: SurfaceRenderer? = null
     private var display: VirtualDisplay? = null
@@ -76,8 +86,11 @@ class ScreenSharer(
     }
 
     override fun onState(connection: MirrorConnection, state: MirrorConnection.State) {
+        if (connection !== this.connection) return // an earlier connection, already replaced
         when (state) {
             MirrorConnection.State.Ready -> handler.post {
+                if (stopped || connection !== this.connection) return@post
+                reconnect.connected()
                 sendDeviceInfo()
                 // Shared while the screen is off (the Mac started it): say so now, the off event came before.
                 if (!context.getSystemService(android.os.PowerManager::class.java).isInteractive) {
@@ -85,10 +98,35 @@ class ScreenSharer(
                 }
                 if (encoder == null) startPipeline() else keyframeNow()
             }
-            is MirrorConnection.State.Failed -> stop(state.message)
-            MirrorConnection.State.Closed -> stop("The connection to the Mac ended.")
+            is MirrorConnection.State.Failed -> handler.post { lost(connection, state.message, state.refused) }
+            MirrorConnection.State.Closed -> handler.post { lost(connection, "The connection to the Mac ended.", false) }
             else -> {}
         }
+    }
+
+    /** The connection dropped or a try failed: keep sharing and connect again in 2 s, until the window is over. */
+    private fun lost(c: MirrorConnection, reason: String, refused: Boolean) {
+        if (stopped || c !== connection || retry != null) return
+        if (!reconnect.lost(SystemClock.elapsedRealtime(), refused)) { stop(reason); return }
+        Log.i(TAG, "lost the Mac ($reason); trying again")
+        val r = Runnable { retry = null; connectAgain() }
+        retry = r
+        handler.postDelayed(r, reconnect.retryMs)
+    }
+
+    private fun connectAgain() {
+        if (stopped) return
+        val c = MirrorConnection(MirrorConnection.Opening.Hello(hello), addresses(), this)
+        connection = c
+        c.start()
+    }
+
+    /** The paired Mac was just found on the network (often its app restarted): while lost, try now, not in 2 s. */
+    fun macFound() = handler.post {
+        val r = retry ?: return@post
+        handler.removeCallbacks(r)
+        retry = null
+        connectAgain()
     }
 
     override fun onFrame(connection: MirrorConnection, frame: Frame) {
@@ -96,7 +134,7 @@ class ScreenSharer(
             MessageType.REQUEST_KEYFRAME -> if (frame.channel == Channel.SCREEN) keyframeNow()
             MessageType.VIDEO_FEEDBACK -> runCatching { frame.decode<VideoFeedback>() }.getOrNull()
                 ?.takeIf { it.channel == Channel.SCREEN.id }?.let { encoder?.reportLoss(it.lossPercent) }
-            MessageType.STOP_BROADCAST -> stop(runCatching { frame.decode<Goodbye>().reason }.getOrDefault("Sharing was stopped from the Mac."))
+            MessageType.STOP_BROADCAST -> if (connection === this.connection) stop(runCatching { frame.decode<Goodbye>().reason }.getOrDefault("Sharing was stopped from the Mac."))
             else -> {}
         }
     }
@@ -115,7 +153,11 @@ class ScreenSharer(
     private fun makeEncoder(g: ScreenGeometry) = VideoEncoder(
         "screen", g.widthPx, g.heightPx, SCREEN_SPEC,
         onConfig = { connection.sendConfig(it.frame(Channel.SCREEN)) },
-        onFrame = { f -> if (!connection.sendVideo(f.frame(Channel.SCREEN), f.isKeyframe, f.ptsMicros)) encoder?.reportDrop() },
+        onFrame = { f ->
+            // While the Mac is away frames are simply not sent: a drop would only lower the bit rate for nothing.
+            val c = connection
+            if (c.isReady && !c.sendVideo(f.frame(Channel.SCREEN), f.isKeyframe, f.ptsMicros)) encoder?.reportDrop()
+        },
     )
 
     private fun startPipeline() {
@@ -166,6 +208,7 @@ class ScreenSharer(
         stopped = true
         Log.i(TAG, "stop: $reason")
         handler.post {
+            retry?.let { handler.removeCallbacks(it) }; retry = null
             runCatching { context.unregisterReceiver(screenReceiver) }
             context.getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
             display?.release(); display = null
