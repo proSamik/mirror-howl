@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import UIKit
 import MirrorHowlKit
 
 /// Sending files to other paired devices, through the Mac or directly (docs/file-sharing.md).
@@ -45,6 +46,7 @@ extension PadModel {
                 let listener = PeerListener(me: (settings.deviceId, settings.deviceName, settings.family), directory: Self.receivedFolder,
                                             credentials: { settings.peerCredentials })
                 listener.onEvent = { [weak self] event, _ in Task { @MainActor in self?.fileEvent(event) } }
+                listener.onItem = { [weak self] item, peer in self?.itemReceived(item, fallbackFrom: peer.name) ?? "Not taken." }
                 listener.start()
                 peerListener = listener
             }
@@ -63,6 +65,36 @@ extension PadModel {
             peerBrowser.stop()
             directPeers = [:]
         }
+    }
+
+    /// A link or text from the Mac or another device: listed; a web link opens at once while the app is in front.
+    /// Returns why it was refused, or nil.
+    func itemReceived(_ item: ShareItem, fallbackFrom: String) -> String? {
+        if let problem = ShareItems.problem(item) { return problem }
+        let from = item.fromName ?? fallbackFrom
+        var store = ReceivedShareItems.decode(UserDefaults.standard.data(forKey: "receivedShareItems"))
+        store.add(ReceivedShareItem(kind: item.kind, text: item.text, title: item.title, from: from, deviceId: item.from))
+        UserDefaults.standard.set(store.encoded(), forKey: "receivedShareItems")
+        receivedItems = store.items
+        if item.kind == .link, isActive, let url = ShareItems.webURL(item.text) {
+            UIApplication.shared.open(url)
+            transferStatus = "Opened a link from \(from)"
+        } else {
+            transferStatus = item.kind == .link ? "Link from \(from)" : "Text from \(from)"
+        }
+        return nil
+    }
+
+    /// Open (web links only) or Copy from the received list.
+    func reuse(_ item: ReceivedShareItem) {
+        if item.kind == .link, let url = ShareItems.webURL(item.text) { UIApplication.shared.open(url) } else { UIPasteboard.general.string = item.text; transferStatus = "Copied" }
+    }
+
+    func removeReceivedItem(_ item: ReceivedShareItem) {
+        var store = ReceivedShareItems.decode(UserDefaults.standard.data(forKey: "receivedShareItems"))
+        store.remove(id: item.id)
+        UserDefaults.standard.set(store.encoded(), forKey: "receivedShareItems")
+        receivedItems = store.items
     }
 
     /// Sends files to a paired device over one direct link.
@@ -97,6 +129,36 @@ extension PadModel {
                 transferStatus = "Could not send \(name) to \(credential.name): \(error.localizedDescription)"
                 return
             }
+        }
+    }
+
+    /// For tests on real devices (no effect otherwise): launched with `-sendTestFile <file in Documents>
+    /// -sendTestTo <device id, or mac>` (xcrun devicectl device process launch ... -- -sendTestFile ...), the app sends
+    /// that file as soon as the target is in Send to (up to 60 s).
+    /// `-cleanTestFiles YES` deletes test files (names starting "mh-test-") from Documents and Received.
+    func runLaunchSendTest() {
+        let args = UserDefaults.standard
+        if args.bool(forKey: "cleanTestFiles") {
+            for folder in [URL.documentsDirectory, Self.receivedFolder] {
+                let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                for name in names where name.hasPrefix("mh-test-") { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
+            }
+            loadReceived()
+        }
+        guard let file = args.string(forKey: "sendTestFile"), let to = args.string(forKey: "sendTestTo") else { return }
+        let url = URL.documentsDirectory.appendingPathComponent(file)
+        Task {
+            for _ in 0..<60 {
+                if sendTargets.contains(where: { $0.id == to && $0.isAvailable }) {
+                    sendTargetId = to
+                    networkLog.info("send test: \(file, privacy: .public) to \(to, privacy: .public)")
+                    await send(files: [url], securityScoped: false)
+                    networkLog.info("send test done: \(self.transferStatus ?? "", privacy: .public)")
+                    return
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            transferStatus = "Send test: \(to) was not reachable."
         }
     }
 }
