@@ -40,7 +40,8 @@ import java.net.InetSocketAddress
 class ScreenSharer(
     private val context: Context,
     private val projection: MediaProjection,
-    hello: Hello,
+    /** The broadcast hello; [hello] adds the sound feature to it. */
+    baseHello: Hello,
     /** The Mac's addresses now (its port changes when its app restarts), asked again for every new connection. */
     private val addresses: () -> List<InetSocketAddress>,
     private val deviceId: String,
@@ -48,7 +49,7 @@ class ScreenSharer(
     private val onStopped: (String) -> Unit,
 ) : MirrorConnection.Listener {
     /** The broadcast hello, saying the phone can send its sound for recordings. */
-    private val hello = hello.copy(features = ((hello.features ?: emptyList()) + FEATURE_DEVICE_AUDIO).distinct())
+    private val hello = baseHello.copy(features = ((baseHello.features ?: emptyList()) + FEATURE_DEVICE_AUDIO).distinct())
     private val thread = HandlerThread("screen-sharer").apply { start() }
     /** The phone's sound, while the Mac records with sound. */
     private val sound = SoundCapture(context, projection) { connection.sendAudio(it.frame()) }
