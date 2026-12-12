@@ -589,7 +589,9 @@ this recording; Settings, Recording sets the default mode and sound.
 ## Sound
 
 While a device shares its screen, the Mac plays the device's sound live on its current output (speakers, headphones,
-AirPods: whatever macOS uses now; switching outputs while it plays is followed). It is on by default.
+AirPods: whatever macOS uses now; switching outputs while it plays is followed), and an iPhone or iPad stays silent,
+just like iPhone Mirroring: its sound comes out of the Mac only, and when mirroring ends it sounds as before. Both are
+on by default, with no setup.
 
 - **Speaker button** in the window's toolbar (move the pointer to the top): click to mute or unmute this device;
   right-click, Volume… for a slider. The volume is this device's level on the Mac only: Mirror Howl never changes your
@@ -599,11 +601,23 @@ AirPods: whatever macOS uses now; switching outputs while it plays is followed).
   overrides it for that device).
 - **Mute stops the sound at the source**: the Mac asks the device to stop capturing and sending it, which saves the
   device's battery and Wi-Fi. A recording with sound still gets it.
-- **The device keeps playing its own sound too.** Neither iOS nor Android lets a capture mute the device. Turn the
-  device's volume down: on iPhone and iPad this does not change what the Mac hears. Measured on an iPad Pro (iPadOS
-  27.2) with a 440 Hz test tone in YouTube: the sound arriving on the Mac had the same level (peak 0.22) at device
-  volume 15/16, about 11/16, 3/16 and 0, so you can turn the iPad all the way down and still hear it at full level on the
-  Mac. (Not measured on Android.)
+- **iPhone and iPad stay silent while the Mac plays them.** When the Mac starts playing a device's sound, it notes
+  the device's volume and turns it to 0 with fast touch volume presses (the volume indicator shows on the device for a
+  moment). The Mac still hears everything: ReplayKit's app audio does not follow the device's volume (measured on an
+  iPad Pro, iPadOS 27.2, with a 440 Hz tone in YouTube: the same level, peak 0.22, at device volume 15/16, about
+  11/16, 3/16 and 0). The level comes back when sharing stops (from the Mac, the device, a menu or an agent; after
+  2 s, so a short reconnect does not make the device loud for a moment), when the Mac's sound is turned off for the
+  device, when it disconnects, or when Mirror Howl quits. The level is stored until it is back, so after a crash or
+  a lost connection it is put back as soon as fast touch reaches the device again.
+  - If you turn the device up yourself while it is silent, Mirror Howl leaves your level as it is, also afterwards.
+  - Volume buttons move in steps of 1/16: a level set with the slider between two steps comes back to the nearest
+    step.
+  - It needs fast touch (to press the buttons) and this version of the device app (which tells the Mac its volume).
+    Without them the device keeps playing its own sound; turn it down by hand.
+  - Turn it off in the speaker button's menu (Keep iPad Silent While the Mac Plays) for one device, or in Settings,
+    Devices, Keep iPhone and iPad silent while the Mac plays, for all.
+- **Android keeps playing its own sound too**: Mirror Howl does not change the phone's volume. Turn it down to
+  avoid an echo.
 - **iPhone and iPad** send the apps' sound from the screen broadcast (ReplayKit app audio, never the microphone).
   Sound from Safari web pages may be silent on some devices: on an iPad Pro with iPadOS 27.2 it arrived silent (an
   HTML audio element and Web Audio) while the YouTube app's sound came through, but on an iPhone 16 with iOS 27.2.1 a
@@ -627,7 +641,8 @@ AirPods: whatever macOS uses now; switching outputs while it plays is followed).
   Panda Stream, which uses the microphone, and coming back), ReplayKit hands the broadcast its sound about 0.2 to
   0.4 s late and keeps it that late; several such changes add up (seconds over a long session). The window then says
   how far behind the sound is; stop and start sharing to catch up, which starts a fresh broadcast at about 0.1 s.
-- Agents: `get_device_info` reports `sound` (`on`, `live`, `volume`, `state`, `latencyMs`), and `set_device_sound`
+- Agents: `get_device_info` reports `sound` (`on`, `live`, `volume`, `state`, `latencyMs`, and `deviceSilent` on
+  iPhone and iPad), and `set_device_sound`
   turns it on or off and sets the volume (see [docs/mcp-tools.md](docs/mcp-tools.md)).
 
 ## Privacy
@@ -659,9 +674,9 @@ Everything stays on your local network. There is no cloud service, no account an
   frames only when the screen changes.
 - Sharing stops when the device locks. On iPhone the camera pauses when the app is in the background.
 - Protected content (some video apps) shows as black.
-- Device sound also keeps playing on the device, and is about 0.1 s behind the picture, more with Bluetooth output
-  or after iPadOS adds its own delay (see [Sound](#sound)).
-  Android apps that forbid capture are silent on the Mac.
+- Device sound is about 0.1 s behind the picture, more with Bluetooth output or after iPadOS adds its own delay (see
+  [Sound](#sound)). An Android phone keeps playing its own sound, and Android apps that forbid capture are silent on
+  the Mac.
 - Scroll wheel and trackpad gestures in the mirror window are not mapped yet. Use drag to scroll.
 
 ## Debugging
