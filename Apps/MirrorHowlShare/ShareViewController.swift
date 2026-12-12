@@ -41,6 +41,12 @@ final class ShareState {
     var choosing = false
     var targets: [SendTarget] = []
     var selectedId = SendTargets.macId
+    private var userPicked = false
+
+    func pick(_ id: String) {
+        selectedId = id
+        userPicked = true
+    }
 
     private let settings = SharedSettings()
     private let uploader = FileUploader()
@@ -149,7 +155,8 @@ final class ShareState {
     private func refreshTargets() {
         targets = SendTargets.list(macName: settings.macName ?? "Mac", macConnected: macConnected, macPeers: macPeers,
                                    credentials: settings.peerCredentials, reachable: Set(direct.keys))
-        if !targets.contains(where: { $0.id == selectedId && $0.isAvailable }) {
+        // The Mac stays the default until the person picks another (it may connect after a direct device was found).
+        if !userPicked || !targets.contains(where: { $0.id == selectedId && $0.isAvailable }) {
             selectedId = SendTargets.defaultTarget(targets)?.id ?? SendTargets.macId
         }
     }
@@ -291,7 +298,7 @@ struct ShareView: View {
             Text(state.detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             List(state.targets) { target in
                 Button {
-                    state.selectedId = target.id
+                    state.pick(target.id)
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: target.family?.symbol ?? "laptopcomputer").frame(width: 24)
