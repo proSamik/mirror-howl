@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Network
 import Observation
+import SwiftUI
 import MirrorHowlKit
 
 /// The Mac app's state: pairing, connected iPads and the MCP server.
@@ -95,7 +96,21 @@ final class MacModel {
     private(set) var lastPaired: (name: String, at: Date)?
     /// A device window to open, picked up by a view that can open windows (MenuBarLabel).
     var windowRequest: (deviceId: String, at: Date)?
-    /// Devices just paired: their window opens when they first share the screen.
+    /// SwiftUI's openWindow, kept by the first view that appears (the device list or the menu bar icon), so the model can
+    /// open a device window at any time. The menu bar icon's `onChange` is not reliable: macOS may draw it as a picture.
+    @ObservationIgnored var openWindowAction: OpenWindowAction?
+
+    /// Opens (or brings forward) a device's window from the model.
+    func requestWindow(of deviceId: String) {
+        networkLog.info("open window of \(deviceId, privacy: .public) (\(self.openWindowAction == nil ? "by request" : "directly", privacy: .public))")
+        if let open = openWindowAction {
+            showWindow(of: deviceId) { open(value: $0) }
+        } else {
+            windowRequest = (deviceId, Date())
+        }
+    }
+    /// Devices just paired, or started from the device list or the menu: their window opens when the first picture
+    /// arrives. Automatic starts do not add to it.
     @ObservationIgnored var openWhenSharing: Set<String> = []
 
     /// Called on every successful pairing.
@@ -104,10 +119,27 @@ final class MacModel {
         openWhenSharing.insert(device.deviceId)
     }
 
-    /// The device's screen arrived: open its window if it was just paired.
+    /// The device's first picture arrived: open its window if it was just paired or the person started sharing.
     func sharingStarted(_ deviceId: String) {
         guard openWhenSharing.remove(deviceId) != nil else { return }
-        windowRequest = (deviceId, Date())
+        networkLog.info("first picture from \(deviceId, privacy: .public): opening its window")
+        requestWindow(of: deviceId)
+    }
+
+    /// Start Sharing from the device list or the menu: starts sharing, and the device's window opens once the first
+    /// picture arrives (at once when it is already shared). If starting fails the window stays closed.
+    func startSharingAndOpen(_ device: DeviceController) {
+        guard !device.hasScreen else { requestWindow(of: device.id); return }
+        networkLog.info("start sharing \(device.id, privacy: .public): its window opens with the first picture")
+        openWhenSharing.insert(device.id)
+        run(on: device) { [weak self] in
+            do {
+                return try await device.startScreenShare()
+            } catch {
+                self?.openWhenSharing.remove(device.id)
+                throw error
+            }
+        }
     }
 
     /// Devices whose mirror window is open (the list says "Showing").
@@ -188,6 +220,13 @@ final class MacModel {
         mcp.start(hub: MacDeviceHub(model: self))
         loadReceived()
         loadRecordings()
+        // Files moved or deleted in Finder leave the lists when the app comes to the front again.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.loadReceived()
+                self?.loadRecordings()
+            }
+        }
         startBrowsingAvailable()
         #if DEBUG
         MainThreadWatchdog.shared.start()
@@ -200,14 +239,15 @@ final class MacModel {
         guard let folder = try? MacFolders.received(),
               let urls = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
                                                                        options: [.skipsHiddenFiles]) else { return }
-        let hidden = Set(UserDefaults.standard.stringArray(forKey: Self.hiddenRecentKey) ?? [])
         receivedOrigins.prune(keeping: Set(urls.map(\.lastPathComponent)))
         saveReceivedOrigins()
-        received = receivedOrigins.apply(to: urls.filter { !hidden.contains($0.path) }.compactMap { url in
+        hiddenReceived.prune(keeping: Set(urls.map(\.path)))
+        saveHiddenReceived()
+        received = hiddenReceived.visible(receivedOrigins.apply(to: urls.map { url in
             let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
             return ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: Int64(v?.fileSize ?? 0),
                                     receivedAt: v?.contentModificationDate ?? .distantPast, from: "")
-        }).sorted { $0.receivedAt > $1.receivedAt }
+        })).sorted { $0.receivedAt > $1.receivedAt }
     }
 
     private static let receivedOriginsKey = "receivedOrigins"
@@ -246,26 +286,47 @@ final class MacModel {
         UserDefaults.standard.set(receivedOrigins.encoded(), forKey: Self.receivedOriginsKey)
     }
 
-    /// Paths taken off the Recent list (the files stay in the folder).
+    /// Paths taken off the Received lists (the files stay in the folder).
     private static let hiddenRecentKey = "hiddenRecentFiles"
+    @ObservationIgnored private var hiddenReceived = HiddenReceivedFiles(paths: UserDefaults.standard.stringArray(forKey: MacModel.hiddenRecentKey) ?? [])
 
-    /// Takes files off the Recent list only; they stay in Downloads.
+    private func saveHiddenReceived() {
+        UserDefaults.standard.set(hiddenReceived.array, forKey: Self.hiddenRecentKey)
+    }
+
+    /// Takes files off the Received lists only; they stay in Downloads.
     func removeFromRecent(_ files: [ReceivedFileInfo]) {
         let paths = Set(files.map(\.path))
-        var hidden = UserDefaults.standard.stringArray(forKey: Self.hiddenRecentKey) ?? []
-        hidden.append(contentsOf: paths)
-        UserDefaults.standard.set(hidden, forKey: Self.hiddenRecentKey)
+        hiddenReceived.hide(paths)
+        saveHiddenReceived()
         received.removeAll { paths.contains($0.path) }
     }
 
-    /// Moves a received file to the Trash (the user confirmed) and off the list.
-    func trash(_ file: ReceivedFileInfo) {
-        do {
-            try FileManager.default.trashItem(at: URL(fileURLWithPath: file.path), resultingItemURL: nil)
-            received.removeAll { $0.path == file.path }
-        } catch {
-            toast = FriendlyError.text(for: error, device: "Mac", context: "move to Trash")
+    /// Moves received files to the Trash (the user confirmed) and off the lists.
+    func trash(_ files: [ReceivedFileInfo]) {
+        var failed: Error?
+        for file in files {
+            do {
+                try FileManager.default.trashItem(at: URL(fileURLWithPath: file.path), resultingItemURL: nil)
+                received.removeAll { $0.path == file.path }
+            } catch {
+                failed = error
+            }
         }
+        if let failed { toast = FriendlyError.text(for: failed, device: "Mac", context: "move to Trash") }
+    }
+
+    /// Takes the selected rows of a Received list off it: files (they stay in Downloads) and links or texts.
+    func removeFromList(_ entries: Set<ReceivedEntry>) {
+        var paths: Set<String> = [], ids: Set<UUID> = []
+        for entry in entries {
+            switch entry {
+            case .file(let path): paths.insert(path)
+            case .item(let id): ids.insert(id)
+            }
+        }
+        if !paths.isEmpty { removeFromRecent(received.filter { paths.contains($0.path) }) }
+        if !ids.isEmpty { removeReceivedItems(ids) }
     }
 
     private func fileEvent(_ event: FileReceiver.Event, deviceId: String) {
@@ -279,6 +340,9 @@ final class MacModel {
             device.finishTransfer("in-\(begin.transferId)", status: "Saved in Downloads")
             receivedOrigins.record(name: url.lastPathComponent, deviceId: device.id, deviceName: device.name)
             saveReceivedOrigins()
+            // A name taken off the list before and received again is listed again.
+            hiddenReceived.unhide(url.path)
+            saveHiddenReceived()
             received.removeAll { $0.path == url.path }
             received.insert(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: begin.size, receivedAt: Date(), from: device.name,
                                              deviceId: device.id), at: 0)
@@ -554,8 +618,8 @@ final class MacModel {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    func removeReceivedItem(_ item: ReceivedShareItem) {
-        receivedItemsStore.remove(id: item.id)
+    func removeReceivedItems(_ ids: Set<UUID>) {
+        receivedItemsStore.remove(ids: ids)
         itemsChanged()
     }
 
