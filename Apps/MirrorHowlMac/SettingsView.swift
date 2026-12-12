@@ -317,9 +317,13 @@ struct ControlDeviceRow: View {
 
     @ViewBuilder private var fixLine: some View {
         if isApple {
-            Text("Turn on Developer Mode and connect once with a cable.")
-                .font(.caption).foregroundStyle(.orange)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(FastTouchSetupStore.shared.setup(for: device).bannerText)
+                    .font(.caption).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                FastTouchSetupButton(device: device)
+            }
+            .task { await FastTouchSetupStore.shared.refresh(device) }
         } else {
             HStack(spacing: 6) {
                 Text("Turn on Mirror Howl in Accessibility.").font(.caption).foregroundStyle(.orange)
