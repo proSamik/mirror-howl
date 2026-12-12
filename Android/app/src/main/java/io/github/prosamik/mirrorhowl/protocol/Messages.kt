@@ -262,3 +262,15 @@ data class PeerHelloReply(
 
 @Serializable
 data class PeerAuth(val proof: String)
+
+/** A link (`kind` "link", `text` is the URL) or plain text ("text"); answered with [FileAck] for `itemId`. */
+@Serializable
+data class ShareItem(
+    val from: String? = null,
+    val fromName: String? = null,
+    val itemId: Long,
+    val kind: String,
+    val text: String,
+    val title: String? = null,
+    val to: String? = null,
+)
