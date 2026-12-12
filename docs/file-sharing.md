@@ -22,9 +22,19 @@ to** when there is somewhere else to send than the Mac:
   the others greyed out with what to do ("Open Mirror Howl on iPad to receive").
 - With only the Mac to send to, nothing changes: the file goes to the Mac at once, as before.
 
-The sender sees the progress and the result: "Sent photo.png to realme", or why not ("realme went away before
-photo.png arrived."). The receiver saves the file where files from the Mac go, with the same progress, and says who it
-is from ("Received photo.png from iPad"):
+The choice is made fresh for every share (`SendChoice` in `PeerSharing.swift`, `SendChoice` in `PeerLink.kt`):
+
+- It starts on the Mac (when the Mac is not connected, on the first device found directly), never on the device used
+  last; in the apps' own Send to, the Mac is checked again after each send.
+- The list updates while it is open (the Mac connects, devices come and go). That never moves a row the person
+  picked; if the picked device goes away, the first choice (the Mac) is checked again.
+- Nothing is sent until Send is tapped. The button names the device ("Send to realme") and sends only to the row that
+  was checked when it was drawn, once; if the checked row changed in between, the tap does nothing.
+- Cancel, or swiping the share sheet away, stops the share: nothing more is sent from it.
+
+The sender sees the progress and the result, with the device it went to: "Sent photo.png to realme" (the share sheet
+shows "Sent to realme"), or why not ("realme went away before photo.png arrived."). The receiver saves the file where
+files from the Mac go, with the same progress, and says who it is from ("Received photo.png from iPad"):
 
 | Device | Where files land |
 |--------|------------------|
