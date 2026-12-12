@@ -110,6 +110,9 @@ final class MirrorClient: @unchecked Sendable {
 
     /// Most bytes waiting to be sent before video frames are dropped.
     let maxPendingBytes = 3 * 1024 * 1024
+    /// Most bytes waiting before a run of sound is dropped: about a third of a second of 44.1 kHz stereo. More would
+    /// be sound that plays late on the Mac (it is played live, not only recorded).
+    let maxPendingAudioBytes = 64 * 1024
 
     var onStateChange: (@Sendable (State) -> Void)? {
         get { lock.withLock { _onStateChange } }
@@ -398,7 +401,7 @@ final class MirrorClient: @unchecked Sendable {
     /// network is behind, like a video frame: a gap of silence is better than sound that lags.
     @discardableResult
     func sendAudio(_ frame: Frame) -> Bool {
-        let ok = lock.withLock { _state == .ready && _pendingBytes <= maxPendingBytes }
+        let ok = lock.withLock { _state == .ready && _pendingBytes <= maxPendingAudioBytes }
         if ok { send(frame) }
         return ok
     }
