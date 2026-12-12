@@ -1,0 +1,135 @@
+package io.github.prosamik.mirrorhowl.protocol
+
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Direct links between paired devices (docs/file-sharing.md), the same as MirrorHowlKit's PeerSharing.swift. Both
+ * sides prove they hold the secret the Mac issued for the pair (HMAC-SHA256 over both ids and nonces), then derive one
+ * AES-256-GCM key per direction (HKDF-SHA256) and send every frame as a `sealed` frame.
+ */
+object PeerHandshake {
+    const val NONCE_SIZE = 16
+    const val TIMEOUT_MS = 5_000L
+
+    private val random = SecureRandom()
+    private val b64 = Base64.getEncoder()
+    private val b64d = Base64.getDecoder()
+
+    fun makeNonce(): ByteArray = ByteArray(NONCE_SIZE).also { random.nextBytes(it) }
+    fun encode(bytes: ByteArray): String = b64.encodeToString(bytes)
+    fun decode(text: String?): ByteArray? = text?.let { runCatching { b64d.decode(it) }.getOrNull() }
+
+    private fun proof(label: String, secret: ByteArray, initiator: String, responder: String, ni: ByteArray, nr: ByteArray): ByteArray =
+        UdpVideo.hmac(secret, "$label|$initiator|$responder|".encodeToByteArray() + ni + nr)
+
+    /** The listener's proof, in [PeerHelloReply]. */
+    fun replyProof(secret: ByteArray, initiator: String, responder: String, ni: ByteArray, nr: ByteArray) =
+        proof("mirrorhowl-peer-reply-v1", secret, initiator, responder, ni, nr)
+
+    /** The connecting side's proof, in [PeerAuth]. */
+    fun authProof(secret: ByteArray, initiator: String, responder: String, ni: ByteArray, nr: ByteArray) =
+        proof("mirrorhowl-peer-auth-v1", secret, initiator, responder, ni, nr)
+
+    fun matches(received: ByteArray?, expected: ByteArray): Boolean =
+        received != null && received.size == expected.size && MessageDigest.isEqual(received, expected)
+
+    /** (initiator to responder, responder to initiator). */
+    fun sessionKeys(secret: ByteArray, initiator: String, responder: String, ni: ByteArray, nr: ByteArray): Pair<ByteArray, ByteArray> {
+        val salt = ni + nr
+        fun key(direction: String) = UdpVideo.hkdf(secret, salt, "mirrorhowl-peer-session-v1|$direction".encodeToByteArray())
+        return key("$initiator>$responder") to key("$responder>$initiator")
+    }
+}
+
+/** AES-256-GCM per frame; nonce = 4 zero bytes + u64 counter (per direction, from 0, never sent). */
+class FrameSealer(private val key: ByteArray) {
+    var counter = 0L
+        private set
+
+    fun seal(frame: Frame): Frame {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce(counter)))
+        val out = c.doFinal(frame.encoded())
+        counter++
+        return Frame(MessageType.SEALED, Channel.CONTROL, out)
+    }
+
+    companion object {
+        fun nonce(counter: Long): ByteArray = ByteArray(4) + ByteWriter(8).u64(counter).toByteArray()
+    }
+}
+
+class FrameOpener(private val key: ByteArray) {
+    var counter = 0L
+        private set
+
+    /** The inner frame; throws for a wrong key, order or byte. */
+    fun open(frame: Frame): Frame {
+        if (frame.type != MessageType.SEALED || frame.payload.size < 16 + 6) throw ProtocolException("Bad sealed frame.")
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, FrameSealer.nonce(counter)))
+        val plain = try { c.doFinal(frame.payload) } catch (e: Exception) { throw ProtocolException("A sealed frame did not open.") }
+        counter++
+        val parser = FrameParser()
+        val frames = parser.append(plain)
+        if (frames.size != 1 || parser.pendingByteCount != 0 || frames[0].type == MessageType.SEALED) throw ProtocolException("Bad sealed frame.")
+        return frames[0]
+    }
+}
+
+/** The listener's guard: 10 links a minute per address, 3 failed handshakes block it 5 minutes, 4 links at once. */
+class PeerRateLimiter(private val maxAttempts: Int = 10, private val maxFailures: Int = 3, private val blockMs: Long = 300_000, private val maxActive: Int = 4) {
+    private val attempts = HashMap<String, MutableList<Long>>()
+    private val failures = HashMap<String, MutableList<Long>>()
+
+    @Synchronized
+    fun allow(host: String, active: Int, now: Long): Boolean {
+        if (active >= maxActive) return false
+        val f = failures[host]?.apply { removeAll { now - it >= blockMs } }
+        if (f != null && f.size >= maxFailures) return false
+        val a = attempts.getOrPut(host) { ArrayList() }.apply { removeAll { now - it >= 60_000 } }
+        if (a.size >= maxAttempts) return false
+        a += now
+        return true
+    }
+
+    @Synchronized
+    fun failed(host: String, now: Long) { failures.getOrPut(host) { ArrayList() } += now }
+}
+
+/** One entry of "Send to". `route`: "mac", "relay", "direct" or null when it can't be reached now (`note` says why). */
+data class SendTarget(val id: String, val title: String, val family: String?, val route: String?, val note: String? = null) {
+    val available: Boolean get() = route != null
+}
+
+/** What "Send to" lists, as in MirrorHowlKit's SendTargets. */
+object SendTargets {
+    const val MAC = "mac"
+
+    fun list(macName: String, macConnected: Boolean, macPeers: List<PeerInfo>, credentials: List<PeerCredential>, reachable: Set<String>): List<SendTarget> {
+        val byName = compareBy<SendTarget, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
+        if (macConnected) {
+            return listOf(SendTarget(MAC, macName, null, "mac")) + macPeers.map { SendTarget(it.id, it.name, it.family, "relay") }.sortedWith(byName)
+        }
+        val peers = credentials.map { c ->
+            if (c.id in reachable) SendTarget(c.id, "${c.name} (direct)", c.family, "direct")
+            else SendTarget(c.id, c.name, c.family, null,
+                if (c.family == "android") "Open Mirror Howl on ${c.name}, on the same Wi-Fi" else "Open Mirror Howl on ${c.name} to receive")
+        }
+        return listOf(SendTarget(MAC, macName, null, null, "Not connected")) +
+            peers.filter { it.available }.sortedWith(byName) + peers.filter { !it.available }.sortedWith(byName)
+    }
+
+    fun default(targets: List<SendTarget>): SendTarget? = targets.firstOrNull { it.available }
+
+    /** Ask only when the Mac isn't the one place a file can go. */
+    fun needsChoice(targets: List<SendTarget>): Boolean {
+        val available = targets.filter { it.available }
+        return available.isNotEmpty() && !(available.size == 1 && available[0].route == "mac")
+    }
+}
