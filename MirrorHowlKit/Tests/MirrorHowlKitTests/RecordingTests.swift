@@ -231,7 +231,7 @@ func scratchFolder() -> URL {
 }
 
 /// Codec, size (after the track's rotation), duration and audio of a movie file.
-func probe(_ url: URL) async throws -> (codec: FourCharCode, size: CGSize, duration: Double, audioTracks: Int, frames: Int) {
+func probe(_ url: URL) async throws -> (codec: FourCharCode, size: CGSize, duration: Double, audioTracks: Int, frames: Int, syncFrames: Int) {
     let asset = AVURLAsset(url: url)
     let video = try await asset.loadTracks(withMediaType: .video)
     let audio = try await asset.loadTracks(withMediaType: .audio)
@@ -243,9 +243,13 @@ func probe(_ url: URL) async throws -> (codec: FourCharCode, size: CGSize, durat
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
     reader.add(output)
     reader.startReading()
-    var frames = 0
+    var frames = 0, sync = 0
     while let s = output.copyNextSampleBuffer() { frames += CMSampleBufferGetNumSamples(s) }
-    return (CMFormatDescriptionGetMediaSubType(formats[0]), CGSize(width: abs(size.width), height: abs(size.height)), duration, audio.count, frames)
+    // Sync samples as the file's sample table has them (a reader buffer can hold several samples).
+    if let cursor = track.makeSampleCursorAtFirstSampleInDecodeOrder() {
+        repeat { if cursor.currentSampleSyncInfo.sampleIsFullSync.boolValue { sync += 1 } } while cursor.stepInDecodeOrder(byCount: 1) == 1
+    }
+    return (CMFormatDescriptionGetMediaSubType(formats[0]), CGSize(width: abs(size.width), height: abs(size.height)), duration, audio.count, frames, sync)
 }
 
 @Test func writerPassesHEVCThroughWithSound() async throws {
@@ -278,6 +282,9 @@ func probe(_ url: URL) async throws -> (codec: FourCharCode, size: CGSize, durat
     #expect(p.codec == kCMVideoCodecType_HEVC)
     #expect(p.size == CGSize(width: 320, height: 640))
     #expect(p.frames == 60) // every frame kept, none re-encoded
+    // Only keyframes are sync samples (every 15th frame here), so players seek to a picture they can decode.
+    #expect(p.syncFrames == frames.filter { $0.0.isKeyframe }.count)
+    #expect(p.syncFrames < 10)
     #expect(p.audioTracks == 1)
     #expect(abs(p.duration - 2.0) < 0.1)
 }
