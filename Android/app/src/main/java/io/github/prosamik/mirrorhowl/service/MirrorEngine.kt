@@ -738,8 +738,7 @@ object MirrorEngine {
 
     fun chooseTarget(id: String) = _state.update { it.copy(sendTargetId = id) }
 
-    /** For tests from adb (see MainActivity): looks for the target up to 30 s (direct ones too), then sends to it. */
-    /** For tests from adb: deletes this app's test files in Downloads/Mirror Howl and test links and texts. */
+    /** For tests from adb, debug builds only (see MainActivity): deletes this app's test files in Downloads/Mirror Howl and test links and texts. */
     fun cleanTestData() {
         io.execute {
             for (item in Files.list(app)) {
@@ -757,6 +756,7 @@ object MirrorEngine {
 
     @Volatile private var testLooking = false
 
+    /** For tests from adb, debug builds only (see MainActivity): looks for the target up to 30 s (direct ones too), then sends to it. */
     fun testSend(id: String, uris: List<Uri>, texts: List<String>) {
         testLooking = true
         post { updateDirect() }
