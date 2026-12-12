@@ -59,7 +59,10 @@ struct IPadsSettings: View {
             }
             Section {
                 Toggle("Require Touch ID to open", isOn: Bindable(model.appLock).requireUnlock)
-                Picker("Lock after", selection: Bindable(model.appLock).idleMinutes) {
+                // A stored value that is not one of the choices would leave the picker blank: show it as 15.
+                Picker("Lock after", selection: Binding(
+                    get: { [0, 5, 15, 30, 60].contains(model.appLock.idleMinutes) ? model.appLock.idleMinutes : 15 },
+                    set: { model.appLock.idleMinutes = $0 })) {
                     ForEach([5, 15, 30, 60], id: \.self) { Text("\($0) minutes idle").tag($0) }
                     Text("Never (only at launch)").tag(0)
                 }
@@ -105,11 +108,16 @@ struct AgentSettings: View {
                 }
             } header: {
                 HStack {
-                    Text("Connect AI tools")
+                    Text("Connect AI Tools")
                     Spacer()
-                    Button("Refresh") { clients.refresh(url: mcp.endpoint, token: mcp.token) }
-                        .buttonStyle(.borderless)
-                        .disabled(clients.isRefreshing)
+                    Button { clients.refresh(url: mcp.endpoint, token: mcp.token) } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Refresh")
+                    .accessibilityLabel("Refresh")
+                    .disabled(clients.isRefreshing)
                 }
             } footer: {
                 Text("Connect writes this server and its token into the tool's own settings, keeps everything else there, and saves a backup next to the file (.mirror-howl-backup). New Token updates every connected tool.")
@@ -218,7 +226,8 @@ struct MacCameraSettings: View {
     }
 }
 
-/// Whether each device's control works: fast touch and its CoreDevice services.
+/// Whether each device's control works: fast touch and its CoreDevice services on iPhone and iPad, the
+/// accessibility service on Android. One status per device; the technical details sit behind the info button.
 struct ControlSettings: View {
     @Environment(MacModel.self) private var model
 
@@ -226,39 +235,132 @@ struct ControlSettings: View {
         Form {
             Section {
                 if model.connectedDevices.isEmpty { Text("No device connected").foregroundStyle(.secondary) }
-                ForEach(model.connectedDevices) { d in
-                    if !d.family.isApple {
-                        // No CoreDevice on Android: its accessibility service is the control, no fast touch or retry.
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Image(systemName: d.family.symbol)
-                                Text(d.name).bold()
-                                Spacer()
-                                Text(d.fastTouchReady ? "Accessibility" : "Off on the phone")
-                                    .foregroundStyle(d.fastTouchReady ? .green : .orange)
-                            }
-                            Text(d.fastTouchStatus).font(.caption).foregroundStyle(.secondary)
-                        }
-                    } else {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Image(systemName: d.family.symbol)
-                            Text(d.name).bold()
-                            Spacer()
-                            Text(d.fastTouchReady ? "Fast touch (CoreDevice)" : "Not set up")
-                                .foregroundStyle(d.fastTouchReady ? .green : .orange)
-                        }
-                        Text(d.fastTouchStatus).font(.caption).foregroundStyle(.secondary)
-                        if let udid = d.hardwareUDID { Text("UDID \(udid)").font(.caption2).foregroundStyle(.tertiary).textSelection(.enabled) }
-                        Button("Retry Fast Touch") { d.startFastTouch(force: true) }
-                            .controlSize(.small)
-                    }
-                    }
-                }
+                ForEach(model.connectedDevices) { d in ControlDeviceRow(device: d) }
             } header: { Text("Devices") } footer: {
-                Text("Fast touch sends taps, swipes, buttons and typing in about 30 ms, through the developer services in iOS and iPadOS 27. The same services open apps, read the clipboard, rotate the screen and start sharing. It needs Developer Mode on the device, and the device paired with this Mac (connect it once with a cable and trust this Mac).")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("iPhone and iPad: fast touch through iOS developer services, about 30 ms. Needs Developer Mode and pairing once with a cable.")
+                    Text("Android: control through Mirror Howl's accessibility service.")
+                }
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// One device in Settings, Control: icon, name, model and method on the left, a status pill on the right.
+struct ControlDeviceRow: View {
+    let device: DeviceController
+    @State private var showInfo = false
+    @State private var showAndroidHelp = false
+    @State private var copied = false
+
+    private var isApple: Bool { device.family.isApple }
+    private var ready: Bool { device.fastTouchReady }
+    private var method: String { isApple ? "Fast touch, about 30 ms" : "Accessibility service" }
+    private var statusText: String { ready ? "Ready" : (isApple ? "Not ready" : "Off") }
+    /// The family (iPhone, iPad) or the Android model under the name, left out when it only repeats the name.
+    /// Apple's model identifiers (iPad16,3) are left to the details.
+    private var modelText: String? {
+        let m = device.info?.model ?? ""
+        let text = isApple || m.isEmpty ? device.family.name : m
+        return text.caseInsensitiveCompare(device.name) == .orderedSame ? nil : text
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: device.family.symbol)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(device.name).fontWeight(.semibold)
+                    if let modelText { Text(modelText).font(.caption).foregroundStyle(.secondary) }
+                    Text(method).font(.caption).foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 8)
+                if isApple, !ready {
+                    Button { device.startFastTouch(force: true) } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.borderless)
+                        .help("Retry Fast Touch")
+                        .accessibilityLabel("Retry Fast Touch")
+                }
+                statusPill
+                Button { showInfo.toggle() } label: { Image(systemName: "info.circle") }
+                    .buttonStyle(.borderless)
+                    .help("Details")
+                    .accessibilityLabel("Details for \(device.name)")
+                    .popover(isPresented: $showInfo, arrowEdge: .bottom) { details }
+            }
+            if !ready { fixLine.padding(.leading, 34) }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var statusPill: some View {
+        let color: Color = ready ? .green : .orange
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(statusText).font(.caption).fontWeight(.medium)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(color.opacity(0.15), in: Capsule())
+        .foregroundStyle(color)
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Status: \(statusText)")
+    }
+
+    @ViewBuilder private var fixLine: some View {
+        if isApple {
+            Text("Turn on Developer Mode and connect once with a cable.")
+                .font(.caption).foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            HStack(spacing: 6) {
+                Text("Turn on Mirror Howl in Accessibility.").font(.caption).foregroundStyle(.orange)
+                Button("Help") { showAndroidHelp.toggle() }
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .popover(isPresented: $showAndroidHelp, arrowEdge: .bottom) {
+                        Text(DeviceController.androidControlOff)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(width: 300, alignment: .leading)
+                            .padding(14)
+                    }
+            }
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(device.name).font(.headline)
+            Text(device.fastTouchStatus).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let model = device.info?.model, !model.isEmpty {
+                Text("Model \(model)").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            }
+            if let udid = device.hardwareUDID {
+                HStack(spacing: 8) {
+                    Text("UDID \(udid)").font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    Button(copied ? "Copied" : "Copy") {
+                        copyToPasteboard(udid)
+                        copied = true
+                        Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+                    }
+                    .controlSize(.small)
+                    .lineLimit(1)
+                }
+            }
+            if isApple {
+                Button("Retry Fast Touch") { device.startFastTouch(force: true) }.lineLimit(1)
+            }
+        }
+        .frame(width: 320, alignment: .leading)
+        .padding(14)
     }
 }
