@@ -86,7 +86,7 @@ Everything goes through iOS 27's CoreDevice developer services over the tunnel m
 | `stop_camera` | none | Turns it off | the device app |
 | `get_clipboard` | none | Plain text on the device clipboard | pasteboard service |
 | `set_clipboard` | `text` | Puts text on the device clipboard | pasteboard service |
-| `send_file_to_ipad` | `path`, or `name` + `content_base64` (up to 20 MB) | Sends a file to the device app (Files, Mirror Howl, Received) | the device app (opened with the app service if needed) |
+| `send_file_to_ipad` | `path`, or `name` + `content_base64` (up to 20 MB) | Sends a file to the device app (iPhone, iPad: Files, On My iPhone/iPad, Mirror Howl, Received; Android: Download/Mirror Howl and the app's Received list) | the device app (opened with the app service if needed) |
 | `list_received_files` | none | Files the devices sent to the Mac, newest first, with the sender (`from`, `deviceId`) when known | the Mac |
 | `start_recording` | `mode` (`clean` or `demo`), `sound` (boolean); both default to the Mac app's Recording settings | JSON: `recording`, `mode`, `sound`, `microphone`, the folder or file in `path`, `note` | the Mac |
 | `stop_recording` | none | JSON: `path` (the first file), `paths` (all of them when Clean split the recording), `durationSeconds`, `note` | the Mac |
@@ -145,7 +145,7 @@ Notes:
   The spot where text recognition found the button is remembered per model and orientation for the fast path.
 - Files that users share from the device (Share, Mirror Howl in Photos, Files or any app) arrive through the share
   extension's own connection and are listed by `list_received_files` like the others.
-- `send_file_to_ipad` works for iPhone too. `path` must be readable by the Mac app. Files up to 2 GB.
+- `send_file_to_ipad` works for iPhone and Android too. `path` must be readable by the Mac app. Files up to 2 GB.
 - Locked device: tools that need the screen say "The device is locked. Unlock it with Face ID, Touch ID or the
   passcode; mirroring resumes on its own." The lock state comes from SpringBoard (iOS 27.2 or later). The Mac never
   types a passcode.
