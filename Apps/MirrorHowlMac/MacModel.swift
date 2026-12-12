@@ -411,6 +411,14 @@ final class MacModel {
             default: break
             }
             Task { @MainActor in self.fileEvent(event, deviceId: id) }
+        case .shareItem:
+            guard peer.role == .app || peer.role == .share, let id = peer.deviceId else { return }
+            if fileRelay.handle(frame, from: peer) { return }
+            guard let item = try? frame.decodeJSON(ShareItem.self) else { return }
+            Task { @MainActor in
+                let error = self.shareItemReceived(item, deviceId: id)
+                peer.send(.json(.fileAck, FileAck(transferId: item.itemId, ok: error == nil, error: error), channel: .file))
+            }
         case .fileAck:
             if fileRelay.handle(frame, from: peer) { return }
             if let ack = try? frame.decodeJSON(FileAck.self), let id = peer.deviceId {
@@ -489,6 +497,66 @@ final class MacModel {
         if role == .app { fileRelay.register(peer, deviceId: deviceId) }
         refreshNames()
         controller.attach(peer, role: role)
+    }
+
+    // MARK: Links and text (like AirDrop)
+
+    /// Links and texts received from devices, newest first (Received Files lists them).
+    private(set) var receivedItems = ReceivedShareItems.decode(UserDefaults.standard.data(forKey: "receivedShareItems")).items
+    @ObservationIgnored private var receivedItemsStore = ReceivedShareItems.decode(UserDefaults.standard.data(forKey: "receivedShareItems"))
+
+    private func itemsChanged() {
+        receivedItems = receivedItemsStore.items
+        UserDefaults.standard.set(receivedItemsStore.encoded(), forKey: "receivedShareItems")
+    }
+
+    /// Received links open in the default browser by themselves (http and https only). On unless turned off.
+    var openReceivedLinks: Bool = UserDefaults.standard.object(forKey: "openReceivedLinks") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(openReceivedLinks, forKey: "openReceivedLinks") }
+    }
+
+    /// A link or text from a device: a web link opens (if allowed), text goes to the clipboard; both are listed.
+    /// Returns why it was refused, or nil.
+    func shareItemReceived(_ item: ShareItem, deviceId: String) -> String? {
+        if let problem = ShareItems.problem(item) { return problem }
+        let name = displayName(deviceId)
+        receivedItemsStore.add(ReceivedShareItem(kind: item.kind, text: item.text, title: item.title, from: name, deviceId: deviceId))
+        itemsChanged()
+        switch item.kind {
+        case .link:
+            if openReceivedLinks, let url = ShareItems.webURL(item.text) {
+                NSWorkspace.shared.open(url)
+                device(deviceId)?.showToast("Opened a link from \(name)")
+            } else {
+                device(deviceId)?.showToast("Link from \(name) is in Received Files")
+            }
+        case .text:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(item.text, forType: .string)
+            device(deviceId)?.showToast("Text from \(name) copied")
+        }
+        networkLog.info("received a \(item.kind.rawValue, privacy: .public) from \(name, privacy: .public)")
+        return nil
+    }
+
+    /// Opens a received link again (web links only) or copies a received text again.
+    func reuse(_ item: ReceivedShareItem) {
+        switch item.kind {
+        case .link:
+            if let url = ShareItems.webURL(item.text) { NSWorkspace.shared.open(url) } else { copy(item.text) }
+        case .text:
+            copy(item.text)
+        }
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    func removeReceivedItem(_ item: ReceivedShareItem) {
+        receivedItemsStore.remove(id: item.id)
+        itemsChanged()
     }
 
     // MARK: Device-to-device sharing
