@@ -607,8 +607,10 @@ on by default, with no setup.
   overrides it for that device).
 - **Mute stops the sound at the source**: the Mac asks the device to stop capturing and sending it, which saves the
   device's battery and Wi-Fi. A recording with sound still gets it.
-- **iPhone and iPad stay silent while the Mac plays them.** When the Mac starts playing a device's sound, it notes
-  the device's volume and turns it to 0 with fast touch volume presses (the volume indicator shows on the device for a
+- **iPhone and iPad can stay silent while the Mac plays them (off by default).** Mirror Howl never changes the
+  device's volume on its own. Turn it on in the speaker button's menu (Keep iPad Silent While the Mac Plays) for one
+  device, or in Settings, Devices, Keep iPhone and iPad silent while the Mac plays, for all. Then, when the Mac
+  starts playing a device's sound, it notes the device's volume and turns it to 0 with fast touch volume presses (the volume indicator shows on the device for a
   moment). The Mac still hears everything: ReplayKit's app audio does not follow the device's volume (measured on an
   iPad Pro, iPadOS 27.2, with a 440 Hz tone in YouTube: the same level, peak 0.22, at device volume 15/16, about
   11/16, 3/16 and 0). The level comes back when sharing stops (from the Mac, the device, a menu or an agent; after
@@ -620,8 +622,6 @@ on by default, with no setup.
     step.
   - It needs fast touch (to press the buttons) and this version of the device app (which tells the Mac its volume).
     Without them the device keeps playing its own sound; turn it down by hand.
-  - Turn it off in the speaker button's menu (Keep iPad Silent While the Mac Plays) for one device, or in Settings,
-    Devices, Keep iPhone and iPad silent while the Mac plays, for all.
 - **Android keeps playing its own sound too**: Mirror Howl does not change the phone's volume. Turn it down to
   avoid an echo.
 - **iPhone and iPad** send the apps' sound from the screen broadcast (ReplayKit app audio, never the microphone).
