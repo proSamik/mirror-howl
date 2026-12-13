@@ -404,7 +404,9 @@ Build and install the Android app with `scripts/install-android.sh` (JDK 21 and 
 Android Studio): see [Android/README.md](Android/README.md). Then pair it like an iPhone (QR code, the Mac in the list
 with matching numbers, or a code). To control the phone from the Mac, turn on Mirror Howl in the phone's Settings,
 Accessibility, once: taps, swipes, long presses, typing, Home, Back and Recents then work from the Mac window and for
-agents, and Start Sharing from the Mac taps Android's consent for you.
+agents, and Start Sharing from the Mac taps Android's consent for you. Rotate (the strip button, ⌃⌘R) turns the phone's
+screen once you tap **Allow Rotation** in the app and switch on Modify system settings for Mirror Howl: the app turns
+auto-rotate off while the Mac holds the screen sideways and gives your setting back when it turns back to portrait.
 
 Updating the app by hand (opening a newer APK, or `adb install -r`) can turn Mirror Howl's accessibility service off on
 some phones. After an update, check that Settings, Accessibility, Mirror Howl is still on: the app's **Control from the
@@ -554,8 +556,11 @@ If you have it, add `ENABLE_MULTITASKING_CAMERA = YES` to your `Config/Signing.l
   selected rows off the list, or click **Clear** ("Remove 3 files from the list? The files stay in Finder.", with Move
   to Trash as the other choice).
 - **Screenshots:** ⌃⌘S, the strip button or the menu saves a PNG of the current picture into your Mac's screenshot
-  folder (the one ⌘⇧3 uses, else the Desktop), named like macOS does. Option-drag the picture out of the window to drop
-  a PNG anywhere.
+  folder (the one ⌘⇧3 uses, else the Desktop), named like macOS does. Each one Mirror Howl saves is also listed with the
+  received files (the device list, Received Files under Screenshots, Settings, Files); only those, never your other
+  screenshots. Click one to show it in Finder where it is. Remove from List, Delete and Clear only take it off the
+  list; Move to Trash (confirmed) trashes the file. Option-drag the picture out of the window to drop a PNG anywhere
+  (that copy is not listed).
 - **Device to device:** Send to lists the other devices; see [File sharing](#file-sharing) and
   [docs/file-sharing.md](docs/file-sharing.md).
 - The device app must be open to receive. Files up to 2 GB.
