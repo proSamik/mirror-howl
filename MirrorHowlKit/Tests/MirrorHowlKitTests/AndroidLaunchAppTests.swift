@@ -46,3 +46,24 @@ struct AndroidLaunchAppTests {
         await #expect(throws: HubError("The clipboard isn't available on this device.")) { _ = try await c.clipboardText() }
     }
 }
+
+@Suite("Android rotate")
+struct AndroidRotateTests {
+    @Test func rotateIsAGlobalAction() async throws {
+        let phone = FakeAndroidPhone(ready: true)
+        let c = DeviceControl(touch: phone, services: nil, geometry: { (CGSizeValue(width: 400, height: 800), .portrait) })
+        // The strip's Rotate flips portrait and landscape; the phone works out which way from how it is held.
+        #expect(try await c.rotate(to: nil) == .rotated(.landscapeRight))
+        #expect(try await c.rotate(to: .landscapeLeft) == .rotated(.landscapeLeft))
+        #expect(try await c.rotate(to: .portrait) == .unchanged(.portrait))
+        #expect(await phone.actions == ["rotate", "rotate:landscapeLeft"])
+        #expect(try await c.orientation() == .portrait)
+        #expect(AndroidInjector.rotateAction(.portraitUpsideDown) == "rotate:portraitUpsideDown")
+    }
+
+    @Test func controlOffSaysSo() async {
+        let c = DeviceControl(touch: FakeAndroidPhone(ready: false), services: nil, geometry: { (CGSizeValue(width: 400, height: 800), .portrait) },
+                              notReady: { "Control is off on realme." })
+        await #expect(throws: HubError("Control is off on realme.")) { _ = try await c.rotate(to: nil) }
+    }
+}
