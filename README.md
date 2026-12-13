@@ -321,10 +321,10 @@ with their SHA-256 checksums in `SHA256SUMS.txt`:
 | iPhone or iPad (iOS or iPadOS 26 or later) | `Mirror-Howl-<version>-sideload.ipa` | Sideload it with your own Apple ID (below). |
 | Android 10 or later | `Mirror-Howl-<version>.apk` | Open it on the phone and allow installing from your browser or file manager. |
 
-Latest: [Mac](https://github.com/proSamik/mirror-howl/releases/download/v0.5.0/Mirror-Howl-0.5.0.dmg),
-[iPhone and iPad](https://github.com/proSamik/mirror-howl/releases/download/v0.5.0/Mirror-Howl-0.5.0-sideload.ipa),
-[Android](https://github.com/proSamik/mirror-howl/releases/download/v0.5.0/Mirror-Howl-0.5.0.apk),
-[checksums](https://github.com/proSamik/mirror-howl/releases/download/v0.5.0/SHA256SUMS.txt).
+Latest: [Mac](https://github.com/proSamik/mirror-howl/releases/download/v0.5.1/Mirror-Howl-0.5.1.dmg),
+[iPhone and iPad](https://github.com/proSamik/mirror-howl/releases/download/v0.5.1/Mirror-Howl-0.5.1-sideload.ipa),
+[Android](https://github.com/proSamik/mirror-howl/releases/download/v0.5.1/Mirror-Howl-0.5.1.apk),
+[checksums](https://github.com/proSamik/mirror-howl/releases/download/v0.5.1/SHA256SUMS.txt).
 
 **Mac.** Keep the app in the Applications folder: the Mirror Howl Camera (the webcam) installs only from there. The
 first time you turn the camera on, approve it in System Settings, General, Login Items & Extensions, Camera Extensions.
