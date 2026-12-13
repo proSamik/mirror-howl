@@ -232,10 +232,12 @@ final class DeviceController: Identifiable {
             await MainActor.run {
                 guard let self else { return }
                 switch outcome {
-                case .rotated(let o): self.interfaceOrientation = o
+                // Android's frames are upright and its new deviceInfo says how it is held: nothing to set.
+                case .rotated(let o): if self.family != .android { self.interfaceOrientation = o }
                 case .unchanged: break
                 case .rotationLocked: self.showToast(outcome.message, seconds: 8, action: .openControlCenter)
                 case .appDoesNotRotate: self.showToast(outcome.message)
+                case .deviceDidNotTurn: self.showToast(outcome.message(device: self.family.name), seconds: 8)
                 }
             }
         }
@@ -808,14 +810,19 @@ final class DeviceController: Identifiable {
 
     /// Saves the current frame to ~/Downloads/Mirror Howl and returns the file.
     @discardableResult
+    /// Saves a screenshot in the Mac's screenshot folder and lists it with the received files.
     func saveScreenshot() async throws -> URL {
         let png = try await screenshotPNG(maxWidth: nil).png
         let folder = MacFolders.screenshots()
         let stamp = Self.stampFormatter.string(from: Date())
         let url = FileNames.uniqueURL(in: folder, name: "\(name) Screenshot \(stamp).png")
         try png.write(to: url)
+        onScreenshotSaved?(url)
         return url
     }
+
+    /// A screenshot was saved (MacModel lists it).
+    @ObservationIgnored var onScreenshotSaved: ((URL) -> Void)?
 
     static let stampFormatter: DateFormatter = {
         let f = DateFormatter()
