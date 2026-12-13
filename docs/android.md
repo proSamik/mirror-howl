@@ -227,6 +227,20 @@ A whole gesture at once, for agents and toolbar buttons:
 activity, so it works exactly when taps do. Errors: not a package name, no such app (or it has no launcher entry).
 An older app answers `Unknown action`.
 
+`rotate` turns the screen between portrait and landscape; `rotate:<side>` turns it to one side, with the Mac's
+(UIKit's) interface names: `rotate:portrait`, `rotate:landscapeRight` (the phone turned counter-clockwise, top on the
+left, `Surface.ROTATION_90`), `rotate:portraitUpsideDown` (`ROTATION_180`), `rotate:landscapeLeft` (`ROTATION_270`).
+The strip's Rotate button, Device, Rotate To and the MCP tool `set_orientation` send them. Android has no API for an
+app to turn another app's screen, and the accessibility service cannot do it, so the app sets
+`Settings.System.ACCELEROMETER_ROTATION` to `0` and `USER_ROTATION` to the side. That needs "Modify system settings"
+(`WRITE_SETTINGS`), which the person allows once: the Control from the Mac card shows **Allow Rotation** until it is
+allowed, and a `rotate` without it opens that settings page on the phone and answers with an error that says so. The
+answer comes about 0.9 s later, once the screen had time to turn; if it did not (the app in front keeps its own
+orientation, or the phone has no upside down), both settings are put back and the error says "This app doesn't
+rotate." Auto-rotate as the person had it is remembered at the first turn and given back when the Mac turns the phone
+back to portrait. Rotating does not need the accessibility service on the phone, but the Mac sends it only while
+control is on.
+
 ### inputText (0x63)
 
 Types into the focused text field (tap the field first). `text` is inserted at the cursor (replacing the selection);
