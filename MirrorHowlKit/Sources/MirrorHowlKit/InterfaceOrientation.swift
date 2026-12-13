@@ -83,13 +83,20 @@ public enum Rotation {
         case appDoesNotRotate
         /// The device turned but nothing on screen did: Rotation Lock is on.
         case rotationLocked
+        /// The device kept its own orientation: it ignored the turn. The iPhone (iOS 27.2) does this every time, even
+        /// for Xcode's `devicectl device orientation set`, while the iPad takes it.
+        case deviceDidNotTurn
 
-        public var message: String {
+        public var message: String { message(device: "device") }
+
+        /// What to tell the user; `device` is "iPhone", "iPad"...
+        public func message(device: String) -> String {
             switch self {
             case .rotated(let o): return "Rotated to \(o.title.lowercased())."
             case .unchanged(let o): return "Already in \(o.title.lowercased())."
             case .appDoesNotRotate: return "This app doesn't rotate."
             case .rotationLocked: return "Turn off Rotation Lock in Control Center."
+            case .deviceDidNotTurn: return "The \(device) ignored the turn from the Mac. Turn it by hand."
             }
         }
     }
@@ -123,7 +130,13 @@ public enum Rotation {
         if before == wanted { return .unchanged(wanted) }
         let device = try await services.deviceOrientation()
         let start = device.orientation ?? before
-        for step in steps(from: start, to: wanted) { _ = try await services.rotate(step) }
+        var turned = device
+        for step in steps(from: start, to: wanted) { turned = try await services.rotate(step) }
+        // Each answer says how the device is turned now. Still the same: it ignored the turn, so nothing on screen
+        // can follow, whatever the app or Rotation Lock (the iPhone does this). Nothing to turn back either.
+        if let now = turned.orientation, now == start, device.orientation != nil {
+            return (try? await services.interfaceOrientation()) == wanted ? .rotated(wanted) : .deviceDidNotTurn
+        }
         try? await Task.sleep(for: settle)
         if (try? await services.interfaceOrientation()) == wanted { return .rotated(wanted) }
         for step in steps(from: wanted, to: start) { _ = try? await services.rotate(step) }
