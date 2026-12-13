@@ -45,6 +45,7 @@ import io.github.prosamik.mirrorhowl.protocol.Frame
 import io.github.prosamik.mirrorhowl.protocol.Gesture
 import io.github.prosamik.mirrorhowl.protocol.GetUITree
 import io.github.prosamik.mirrorhowl.protocol.GlobalActionRequest
+import io.github.prosamik.mirrorhowl.protocol.RotateAction
 import io.github.prosamik.mirrorhowl.protocol.Hello
 import io.github.prosamik.mirrorhowl.protocol.InputText
 import io.github.prosamik.mirrorhowl.protocol.MessageType
@@ -489,7 +490,9 @@ object MirrorEngine {
                 }
             }
             MessageType.GLOBAL_ACTION -> runCatching { frame.decode<GlobalActionRequest>() }.getOrNull()?.let { a ->
-                post { reply(c, a.id, ControlService.instance?.globalAction(a.action) ?: if (ControlService.isOn) null else CONTROL_OFF) }
+                // Rotating needs "Modify system settings", not the accessibility service.
+                if (RotateAction.isRotate(a.action)) post { Rotator.rotate(app, a.action) { error -> reply(c, a.id, error) } }
+                else post { reply(c, a.id, ControlService.instance?.globalAction(a.action) ?: if (ControlService.isOn) null else CONTROL_OFF) }
             }
             MessageType.INPUT_TEXT -> runCatching { frame.decode<InputText>() }.getOrNull()?.let { t ->
                 post {
