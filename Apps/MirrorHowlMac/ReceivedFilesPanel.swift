@@ -57,6 +57,15 @@ struct ReceivedFilesPanel: View {
                         RecordingsHeader(recordings: model.recordings)
                     }
                 }
+                if !model.screenshots.isEmpty {
+                    Section {
+                        ForEach(model.screenshots) {
+                            ReceivedFileRow(file: $0, now: context.date, showsDevice: true, selectable: true).tag(ReceivedEntry.screenshot($0.path))
+                        }
+                    } header: {
+                        ScreenshotsHeader(screenshots: model.screenshots)
+                    }
+                }
             }
             .listStyle(.inset)
             .receivedListEditing(selection: $selection)
@@ -95,6 +104,14 @@ struct ReceivedFilesPanel: View {
                     ForEach(recordings) { ReceivedFileRow(file: $0, now: context.date, selectable: true).tag(ReceivedEntry.recording($0.path)) }
                 } header: {
                     RecordingsHeader(recordings: recordings)
+                }
+                let screenshots = model.screenshots.filter { $0.deviceId == device.id }
+                if !screenshots.isEmpty {
+                    Section {
+                        ForEach(screenshots) { ReceivedFileRow(file: $0, now: context.date, selectable: true).tag(ReceivedEntry.screenshot($0.path)) }
+                    } header: {
+                        ScreenshotsHeader(screenshots: screenshots)
+                    }
                 }
             }
             .listStyle(.inset)
@@ -139,6 +156,27 @@ struct RecordingsHeader: View {
             .lineLimit(1)
             .fixedSize()
             .help("Opens the folder: Movies, Mirror Howl")
+        }
+        .padding(.bottom, 2)
+    }
+}
+
+/// The Screenshots title with Clear (for the screenshots it lists) and Show in Finder for the Mac's screenshot folder.
+/// Only screenshots saved from Mirror Howl are listed; the folder's other screenshots are not.
+struct ScreenshotsHeader: View {
+    let screenshots: [ReceivedFileInfo]
+
+    var body: some View {
+        HStack {
+            Text("Screenshots")
+            Spacer()
+            ClearReceivedButton(files: [], items: [], screenshots: screenshots)
+            Button("Show in Finder") { NSWorkspace.shared.open(MacFolders.screenshots()) }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .lineLimit(1)
+                .fixedSize()
+                .help("Opens the Mac's screenshot folder: \(MacFolders.screenshots().lastPathComponent)")
         }
         .padding(.bottom, 2)
     }
@@ -221,6 +259,14 @@ struct ReceivedFileRow: View {
                 Text(Self.detail(file, now: now, showsDevice: showsDevice)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
+            // Every file has its own Show in Finder: the file selected in the folder where it is (a screenshot in the
+            // Mac's screenshot folder, a received file in Downloads, Mirror Howl, a recording in Movies, Mirror Howl).
+            Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
+                Image(systemName: "magnifyingglass.circle").font(.system(size: 15)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("Show in Finder: \(url.deletingLastPathComponent().lastPathComponent)")
+            .accessibilityLabel("Show \(file.name) in Finder")
         }
         .contentShape(Rectangle())
     }
@@ -255,7 +301,8 @@ struct OpenReceivedFilesButton: View {
     }
 }
 
-/// The device list's Received files: the latest few from every device, Show All for the rest, then the latest
+/// The device list's Received files: the latest few from every device with the screenshots saved from Mirror Howl
+/// among them (each shows in Finder where it is, the Mac's screenshot folder), Show All for the rest, then the latest
 /// recordings. Rows work like the Received Files window (click, double-click, right-click, Delete); Clear takes every
 /// received file, recording, link and text off the list.
 struct RecentReceivedFiles: View {
@@ -271,34 +318,42 @@ struct RecentReceivedFiles: View {
 
     var body: some View {
         let files = model.received.sorted { $0.receivedAt > $1.receivedAt }
+        // Received files and saved screenshots, newest first: a screenshot is tagged as one so the list's menu and
+        // Delete treat it as a screenshot.
+        let shotPaths = Set(model.screenshots.map(\.path))
+        let recent = (model.received + model.screenshots).sorted { $0.receivedAt > $1.receivedAt }
         let incoming = model.devices.flatMap(\.transfers).filter { $0.direction == .fromIPad && !$0.done }
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Received files").font(.headline)
                 Spacer()
-                if files.count > Self.shown {
+                if recent.count > Self.shown {
                     Button("Show All") { openWindow(id: ReceivedFilesPanel.windowID, value: ReceivedFilesPanel.allDevices) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .lineLimit(1)
                         .fixedSize()
                 }
-                ClearReceivedButton(files: files, items: model.receivedItems, recordings: model.recordings)
+                ClearReceivedButton(files: files, items: model.receivedItems, recordings: model.recordings, screenshots: model.screenshots)
                 ShowReceivedFolderButton()
             }
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(incoming) { IncomingRow(item: $0) }
-                    if files.isEmpty && incoming.isEmpty {
-                        Text("Files and photos you send to this Mac from a device show here.").font(.callout).foregroundStyle(.secondary)
+                    if recent.isEmpty && incoming.isEmpty {
+                        Text("Files and photos you send to this Mac from a device, and screenshots you save, show here.")
+                            .font(.callout).foregroundStyle(.secondary)
                     }
-                    let shown = Array(files.prefix(Self.shown))
+                    let shown = Array(recent.prefix(Self.shown))
                     let movies = Array(model.recordings.prefix(Self.shownRecordings))
                     if !shown.isEmpty || !movies.isEmpty {
                         // A list (not a stack) so rows can be selected and deleted with the Delete key; it is as tall
                         // as its rows and the window scrolls.
                         List(selection: $selection) {
-                            ForEach(shown) { ReceivedFileRow(file: $0, now: context.date, showsDevice: true, selectable: true).tag(ReceivedEntry.file($0.path)) }
+                            ForEach(shown) {
+                                ReceivedFileRow(file: $0, now: context.date, showsDevice: true, selectable: true)
+                                    .tag(shotPaths.contains($0.path) ? ReceivedEntry.screenshot($0.path) : ReceivedEntry.file($0.path))
+                            }
                             if !movies.isEmpty {
                                 Section {
                                     ForEach(movies) {
