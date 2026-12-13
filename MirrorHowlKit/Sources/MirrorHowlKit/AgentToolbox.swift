@@ -449,7 +449,7 @@ public struct AgentToolbox: MCPToolProvider {
                 let outcome = try await control.rotate(to: o)
                 switch outcome {
                 case .rotated, .unchanged: return await done(outcome.message, via: control)
-                default: return .error(outcome.message)
+                default: return .error(outcome.message(device: await hub.deviceFamily(deviceId: deviceId).name))
                 }
             case "press_shortcut":
                 guard let key = a["key"]?.stringValue, !key.isEmpty else { throw HubError("Missing key.") }
