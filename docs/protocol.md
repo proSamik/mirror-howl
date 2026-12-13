@@ -356,7 +356,7 @@ never the microphone). Android 10 and later capture it with `AudioPlaybackCaptur
 microphone permission for it. Uncompressed PCM is about 1.5 Mbit/s for 48 kHz stereo; the Mac encodes it to AAC
 when it writes the file. Older Macs never send `audioCommand`, so newer devices never send sound to them.
 
-Keeping the device silent (iPhone and iPad): the Mac saves the `volume` the app reported (it reads it while in
+Keeping the device silent (iPhone and iPad, off unless the person turns it on): the Mac saves the `volume` the app reported (it reads it while in
 front; the broadcast extension's own reading stays at its first value), brings the device to 0 with fast touch
 volume-down presses (its level in 1/16 steps, plus one), and presses volume up as many steps as its level when it
 stops playing the sound (sharing stops, sound off, disconnect, quit). A report above 0 while held silent is the
