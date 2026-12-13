@@ -52,6 +52,26 @@ struct ReceivedListTests {
         #expect(list.items.isEmpty)
     }
 
+    @Test func screenshotsAreTrackedNotScanned() {
+        var shots = TakenScreenshots()
+        let a = ReceivedFileInfo(name: "iPhone Screenshot 1.png", path: "/Desktop/iPhone Screenshot 1.png", size: 9, receivedAt: Date(), from: "iPhone", deviceId: "D1")
+        let b = ReceivedFileInfo(name: "iPhone Screenshot 2.png", path: "/Desktop/iPhone Screenshot 2.png", size: 9, receivedAt: Date(), from: "iPhone", deviceId: "D1")
+        shots.add(a)
+        shots.add(b)
+        shots.add(a) // saved again at the same path: first, once
+        #expect(shots.files.map(\.path) == [a.path, b.path])
+        // Saved with the settings and read back.
+        #expect(TakenScreenshots.decode(shots.encoded()) == shots)
+        #expect(TakenScreenshots.decode(nil).files.isEmpty)
+        // Moved or deleted in Finder: forgotten. Remove from List: forgotten, the file is not touched here.
+        shots.prune { $0 == a.path }
+        #expect(shots.files == [a])
+        shots.remove([a.path])
+        #expect(shots.files.isEmpty)
+        #expect(ReceivedEntry.screenshot(a.path).path == a.path)
+        #expect(ReceivedClearText.question(files: 1, screenshots: 2, links: 0, texts: 0) == "Remove 1 file and 2 screenshots from the list?")
+    }
+
     @Test func entriesTellFilesAndItemsApart() {
         let id = UUID()
         let set: Set<ReceivedEntry> = [.file("/r/a.png"), .item(id), .file("/r/a.png"), .recording("/m/a.mov")]
