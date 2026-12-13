@@ -98,4 +98,20 @@ class ControlTest {
         assertEquals(null, GlobalActions.openAppPackage("openApp:1com.bad"))
         assertFalse(GlobalActions.all.any { it.startsWith(GlobalActions.OPEN_APP_PREFIX) })
     }
+
+    @Test
+    fun rotateActions() {
+        assertTrue(RotateAction.isRotate("rotate") && RotateAction.isRotate("rotate:portrait"))
+        assertFalse(RotateAction.isRotate("home") || RotateAction.isRotate("rotated"))
+        // Toggle: portrait (0) or upside down (2) to landscape (1); either landscape back to portrait.
+        assertEquals(1, RotateAction.target("rotate", 0))
+        assertEquals(1, RotateAction.target("rotate", 2))
+        assertEquals(0, RotateAction.target("rotate", 3))
+        // The Mac's landscapeRight is the phone turned counter-clockwise: ROTATION_90.
+        assertEquals(1, RotateAction.target("rotate:landscapeRight", 0))
+        assertEquals(3, RotateAction.target("rotate:landscapeLeft", 0))
+        assertEquals(2, RotateAction.target("rotate:portraitUpsideDown", 0))
+        assertEquals(0, RotateAction.target("rotate:portrait", 1))
+        assertEquals(null, RotateAction.target("rotate:sideways", 0))
+    }
 }
