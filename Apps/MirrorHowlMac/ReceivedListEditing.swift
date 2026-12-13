@@ -3,7 +3,7 @@ import SwiftUI
 import MirrorHowlKit
 
 /// Removing from the Received lists, the same in the device list, the Received Files windows and Settings, Files, for
-/// received files, recordings, links and texts: right-click a row (or a selection) for Open, Show in Finder, Remove
+/// received files, recordings, saved screenshots, links and texts: right-click a row (or a selection) for Open, Show in Finder, Remove
 /// from List and Move to Trash, press Delete to take the selected rows off the list. A click on a file or recording
 /// shows it in Finder and a double-click opens it (ReceivedFileRow); a double-click on a link opens it again. The lists
 /// all read the model, so a change shows in every one at once.
@@ -34,10 +34,10 @@ struct ReceivedListEditing: ViewModifier {
             }
     }
 
-    /// The received files and recordings among the rows.
+    /// The received files, recordings and screenshots among the rows.
     private func files(_ entries: Set<ReceivedEntry>) -> [ReceivedFileInfo] {
         let paths = Set(entries.compactMap(\.path))
-        return (model.received + model.recordings).filter { paths.contains($0.path) }
+        return (model.received + model.recordings + model.screenshots).filter { paths.contains($0.path) }
     }
 
     private func items(_ entries: Set<ReceivedEntry>) -> [ReceivedShareItem] {
@@ -88,6 +88,7 @@ struct ClearReceivedButton: View {
     let files: [ReceivedFileInfo]
     let items: [ReceivedShareItem]
     var recordings: [ReceivedFileInfo] = []
+    var screenshots: [ReceivedFileInfo] = []
     @State private var asking = false
 
     var body: some View {
@@ -96,30 +97,32 @@ struct ClearReceivedButton: View {
             .controlSize(.small)
             .lineLimit(1)
             .fixedSize()
-            .disabled(files.isEmpty && items.isEmpty && recordings.isEmpty)
+            .disabled(files.isEmpty && items.isEmpty && recordings.isEmpty && screenshots.isEmpty)
             .help("Removes these from the list. The files stay in Finder unless you choose Move to Trash.")
             .confirmationDialog(question, isPresented: $asking, titleVisibility: .visible) {
                 Button("Remove from List") { clear(trash: false) }
-                if !files.isEmpty || !recordings.isEmpty {
+                if !files.isEmpty || !recordings.isEmpty || !screenshots.isEmpty {
                     Button("Move to Trash", role: .destructive) { clear(trash: true) }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                if let message = ReceivedClearText.message(files: files.count + recordings.count) { Text(message) }
+                if let message = ReceivedClearText.message(files: files.count + recordings.count + screenshots.count) { Text(message) }
             }
     }
 
     private var question: String {
-        ReceivedClearText.question(files: files.count, recordings: recordings.count, links: items.filter { $0.kind == .link }.count,
+        ReceivedClearText.question(files: files.count, recordings: recordings.count, screenshots: screenshots.count,
+                                   links: items.filter { $0.kind == .link }.count,
                                    texts: items.filter { $0.kind == .text }.count)
     }
 
     private func clear(trash: Bool) {
         if trash {
-            model.trash(files + recordings)
+            model.trash(files + recordings + screenshots)
         } else {
             model.removeFromRecent(files)
             model.removeRecordings(recordings)
+            model.removeScreenshots(screenshots)
         }
         model.removeReceivedItems(Set(items.map(\.id)))
     }
