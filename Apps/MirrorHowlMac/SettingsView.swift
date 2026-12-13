@@ -148,10 +148,10 @@ struct FilesSettings: View {
             } header: {
                 Text("Received from devices")
             } footer: {
-                Text("Files and photos sent from your iPhone or iPad, and screenshots you save, go here. To send files to a device, drop them on its mirrored screen.")
+                Text("Files and photos sent from your iPhone or iPad go here. Screenshots you save go to the Mac's screenshot folder and are listed below too. To send files to a device, drop them on its mirrored screen.")
             }
             Section {
-                if model.received.isEmpty && model.receivedItems.isEmpty && model.recordings.isEmpty {
+                if model.received.isEmpty && model.receivedItems.isEmpty && model.recordings.isEmpty && model.screenshots.isEmpty {
                     Text("Nothing yet").foregroundStyle(.secondary)
                 } else {
                     // The same list as Received Files: right-click a row, Delete takes the selection off the list,
@@ -169,6 +169,13 @@ struct FilesSettings: View {
                                     }
                                 }
                             }
+                            if !model.screenshots.isEmpty {
+                                Section("Screenshots") {
+                                    ForEach(model.screenshots) {
+                                        ReceivedFileRow(file: $0, now: context.date, showsDevice: true, selectable: true).tag(ReceivedEntry.screenshot($0.path))
+                                    }
+                                }
+                            }
                         }
                         .listStyle(.inset)
                         .frame(minHeight: 220, idealHeight: 300)
@@ -179,7 +186,7 @@ struct FilesSettings: View {
                 HStack {
                     Text("Recent")
                     Spacer()
-                    ClearReceivedButton(files: model.received, items: model.receivedItems, recordings: model.recordings)
+                    ClearReceivedButton(files: model.received, items: model.receivedItems, recordings: model.recordings, screenshots: model.screenshots)
                 }
             } footer: {
                 Text("Click a file to show it in Finder, double-click to open it. Right-click a row to remove it from the list or move it to the Trash; Delete removes the selected rows from the list.")
