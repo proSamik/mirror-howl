@@ -561,6 +561,7 @@ private fun ControlCard(state: EngineState, actions: AppActions) {
                 Spacer(Modifier.size(8.dp))
                 Hint("On. Your Mac can tap, swipe and type here, and start sharing by itself.")
             }
+            RotationFromTheMac()
         } else {
             Hint("Let the Mac tap, swipe and type on this phone, and start sharing without you touching it. Turn it on once:")
             Step(1, "Tap Turn On, then switch on {icon} Mirror Howl.")
