@@ -57,6 +57,9 @@ actor FakeServices: DeviceServices {
     var interface: InterfaceOrientation = .portrait
     var device = DeviceOrientationState(orientation: .portrait, rotationLocked: false)
     var appRotates = true
+    /// Like the iPhone: the device keeps its orientation whatever it is told.
+    var ignoresTurns = false
+    func set(ignoresTurns: Bool) { self.ignoresTurns = ignoresTurns }
     func set(interface: InterfaceOrientation, device: DeviceOrientationState) { self.interface = interface; self.device = device }
     func set(appRotates: Bool) { self.appRotates = appRotates }
     func set(locked: Bool) { self.locked = locked }
@@ -71,6 +74,7 @@ actor FakeServices: DeviceServices {
     func deviceOrientation() async throws -> DeviceOrientationState { device }
     func rotate(_ step: RotationStep) async throws -> DeviceOrientationState {
         log.append("rotate \(step.rawValue)")
+        if ignoresTurns { return device }
         let cycle = Rotation.leftCycle
         let i = cycle.firstIndex(of: device.orientation ?? .portrait) ?? 0
         device.orientation = cycle[(i + (step == .left ? 1 : 3)) % 4]
