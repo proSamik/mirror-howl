@@ -34,6 +34,9 @@ final class MacModel {
     var received: [ReceivedFileInfo] = []
     /// Recordings in ~/Movies/Mirror Howl, newest first, with the device recorded where known.
     var recordings: [ReceivedFileInfo] = []
+    /// Screenshots Mirror Howl saved in the Mac's screenshot folder, newest first (only these, never the folder's others).
+    var screenshots: [ReceivedFileInfo] = []
+    @ObservationIgnored private var takenScreenshots = TakenScreenshots.decode(UserDefaults.standard.data(forKey: MacModel.screenshotsKey))
     @ObservationIgnored private var recordingOrigins = ReceivedOrigins.decode(UserDefaults.standard.data(forKey: MacModel.recordingOriginsKey))
     /// Which device sent each received file, saved with the settings (the device panels list their own files).
     @ObservationIgnored private var receivedOrigins = ReceivedOrigins.decode(UserDefaults.standard.data(forKey: MacModel.receivedOriginsKey))
@@ -231,11 +234,13 @@ final class MacModel {
         mcp.start(hub: MacDeviceHub(model: self))
         loadReceived()
         loadRecordings()
+        loadScreenshots()
         // Files moved or deleted in Finder leave the lists when the app comes to the front again.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.loadReceived()
                 self?.loadRecordings()
+                self?.loadScreenshots()
             }
         }
         startBrowsingAvailable()
@@ -313,6 +318,35 @@ final class MacModel {
         saveHiddenRecordings()
     }
 
+    // MARK: Screenshots
+
+    private static let screenshotsKey = "takenScreenshots"
+
+    /// The saved screenshots whose files are still where they were saved.
+    private func loadScreenshots() {
+        takenScreenshots.prune { FileManager.default.fileExists(atPath: $0) }
+        saveScreenshots()
+    }
+
+    private func saveScreenshots() {
+        UserDefaults.standard.set(takenScreenshots.encoded(), forKey: Self.screenshotsKey)
+        screenshots = takenScreenshots.files
+    }
+
+    /// A screenshot was saved from a device's window: list it with the received files.
+    func screenshotSaved(_ url: URL, device: DeviceController) {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        takenScreenshots.add(ReceivedFileInfo(name: url.lastPathComponent, path: url.path, size: Int64(size), receivedAt: Date(),
+                                              from: device.name, deviceId: device.id))
+        saveScreenshots()
+    }
+
+    /// Takes screenshots off the lists only; the files stay in the screenshot folder.
+    func removeScreenshots(_ files: [ReceivedFileInfo]) {
+        takenScreenshots.remove(Set(files.map(\.path)))
+        saveScreenshots()
+    }
+
     private func saveReceivedOrigins() {
         UserDefaults.standard.set(receivedOrigins.encoded(), forKey: Self.receivedOriginsKey)
     }
@@ -341,6 +375,7 @@ final class MacModel {
                 try FileManager.default.trashItem(at: URL(fileURLWithPath: file.path), resultingItemURL: nil)
                 received.removeAll { $0.path == file.path }
                 recordings.removeAll { $0.path == file.path }
+                if takenScreenshots.files.contains(where: { $0.path == file.path }) { removeScreenshots([file]) }
             } catch {
                 failed = error
             }
@@ -348,18 +383,21 @@ final class MacModel {
         if let failed { toast = FriendlyError.text(for: failed, device: "Mac", context: "move to Trash") }
     }
 
-    /// Takes the selected rows of a list off it: files and recordings (they stay in their folders) and links or texts.
+    /// Takes the selected rows of a list off it: files, recordings and screenshots (they stay in their folders) and
+    /// links or texts.
     func removeFromList(_ entries: Set<ReceivedEntry>) {
-        var paths: Set<String> = [], movies: Set<String> = [], ids: Set<UUID> = []
+        var paths: Set<String> = [], movies: Set<String> = [], shots: Set<String> = [], ids: Set<UUID> = []
         for entry in entries {
             switch entry {
             case .file(let path): paths.insert(path)
             case .recording(let path): movies.insert(path)
+            case .screenshot(let path): shots.insert(path)
             case .item(let id): ids.insert(id)
             }
         }
         if !paths.isEmpty { removeFromRecent(received.filter { paths.contains($0.path) }) }
         if !movies.isEmpty { removeRecordings(recordings.filter { movies.contains($0.path) }) }
+        if !shots.isEmpty { removeScreenshots(screenshots.filter { shots.contains($0.path) }) }
         if !ids.isEmpty { removeReceivedItems(ids) }
     }
 
@@ -594,6 +632,7 @@ final class MacModel {
         controller.reofferUDP = { [weak self] peer in self?.reofferUDP(peer) }
         controller.onSharingStarted = { [weak self] in self?.sharingStarted(deviceId) }
         controller.recording.onSaved = { [weak self] result, device in self?.recordingSaved(result, device: device) }
+        controller.onScreenshotSaved = { [weak self, weak controller] url in if let controller { self?.screenshotSaved(url, device: controller) } }
         controller.onIdentityChange = { [weak self] in self?.refreshNames() }
         if role == .app { fileRelay.register(peer, deviceId: deviceId) }
         refreshNames()
