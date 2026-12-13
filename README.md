@@ -79,8 +79,9 @@ Or build everything from source with Xcode: see [Run it yourself](#run-it-yourse
   link directly once each has connected to the Mac after the other was paired; direct links are encrypted.
 - **Links and text.** Share a page from Safari or Chrome, or some text, with **Share, Mirror Howl**: it goes the same
   ways. The Mac opens web links in the browser and puts text on the clipboard; iPhone and iPad open links while the
-  app is in front; Android shows a notification while the app is in the background. Each keeps a Received list with
-  Open or Copy.
+  app is in front. Each keeps a Received list with Open or Copy.
+- **Notifications on Android.** While the app is in the background, Android shows a notification for every file, photo,
+  link or text it receives.
 - **When the iPhone or iPad app is closed.** A paired iPhone or iPad whose app is not open still shows in **Send to**,
   with "Open Mirror Howl on iPhone to receive". The Mac holds what you send it for up to 10 minutes (files stream from
   the sender once the app opens, so the sender waits; nothing is saved on the Mac) and delivers it as soon as Mirror
@@ -95,8 +96,8 @@ Or build everything from source with Xcode: see [Run it yourself](#run-it-yourse
     arrives when you open Mirror Howl.
   - **App in front:** no notification; the item shows in Files, Received.
 
-  Allow notifications when the app asks (or with Allow Notifications in Files); without them everything still
-  arrives.
+  The app asks to allow notifications the first time it opens (later, use Allow Notifications in Files); without
+  them everything still arrives.
 - **Where files land.** Mac: `~/Downloads/Mirror Howl` (the app's Received list shows them, with Show in Finder).
   iPhone and iPad: the Files app, On My iPhone/iPad, Mirror Howl, Received. Android: Downloads, Mirror Howl (the app's
   Received list).
@@ -320,10 +321,10 @@ with their SHA-256 checksums in `SHA256SUMS.txt`:
 | iPhone or iPad (iOS or iPadOS 26 or later) | `Mirror-Howl-<version>-sideload.ipa` | Sideload it with your own Apple ID (below). |
 | Android 10 or later | `Mirror-Howl-<version>.apk` | Open it on the phone and allow installing from your browser or file manager. |
 
-Latest: [Mac](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/Mirror-Howl-0.4.0.dmg),
-[iPhone and iPad](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/Mirror-Howl-0.4.0-sideload.ipa),
-[Android](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/Mirror-Howl-0.4.0.apk),
-[checksums](https://github.com/proSamik/mirror-howl/releases/download/v0.4.0/SHA256SUMS.txt).
+Latest: [Mac](https://github.com/proSamik/mirror-howl/releases/download/v0.5.0/Mirror-Howl-0.5.0.dmg),
+[iPhone and iPad](https://github.com/proSamik/mirror-howl/releases/download/v0.5.0/Mirror-Howl-0.5.0-sideload.ipa),
+[Android](https://github.com/proSamik/mirror-howl/releases/download/v0.5.0/Mirror-Howl-0.5.0.apk),
+[checksums](https://github.com/proSamik/mirror-howl/releases/download/v0.5.0/SHA256SUMS.txt).
 
 **Mac.** Keep the app in the Applications folder: the Mirror Howl Camera (the webcam) installs only from there. The
 first time you turn the camera on, approve it in System Settings, General, Login Items & Extensions, Camera Extensions.
@@ -682,6 +683,8 @@ Everything stays on your local network. There is no cloud service, no account an
 - Device sound is about 0.1 s behind the picture, more with Bluetooth output or after iPadOS adds its own delay (see
   [Sound](#sound)). An Android phone keeps playing its own sound, and Android apps that forbid capture are silent on
   the Mac.
+- Rotate from the Mac does not turn every iPhone: an iPhone 16 on iOS 27.2.1 ignores the turn (Apple's own
+  `devicectl` too). The Mac then says so; turn the iPhone by hand.
 - Scroll wheel and trackpad gestures in the mirror window are not mapped yet. Use drag to scroll.
 
 ## Debugging
@@ -707,8 +710,8 @@ node mcp/test/proxy.test.mjs
 Release files (the DMG, the sideload IPA, the APK and their checksums) are built and uploaded to the GitHub release
 with `scripts/release-assets.sh`. It needs the maintainer's signing identities and keys; see the comment at its top. With `--testflight` it also uploads the
 iPhone and iPad app to App Store Connect. Build numbers are simple counters in `project.yml`: `IOS_BUILD_NUMBER` (the
-last App Store Connect upload; the script raises it by one for each upload and commits it, so builds read 0.4.0 (1),
-0.4.0 (2) and so on) and `MAC_BUILD_NUMBER` (raise it by hand when the Mac app changes). Android keeps `versionCode`
+last App Store Connect upload; the script raises it by one for each upload and commits it, so builds read 0.5.0 (2),
+0.5.0 (3) and so on) and `MAC_BUILD_NUMBER` (raise it by hand when the Mac app changes). Android keeps `versionCode`
 in `Android/app/build.gradle.kts`, raised by one for each release.
 
 ## Related project
