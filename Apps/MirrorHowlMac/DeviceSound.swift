@@ -15,10 +15,11 @@ enum LiveSoundSettings {
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
     static func onKey(_ id: String) -> String { "deviceSound.on.\(id)" }
-    /// Keep iPhones and iPads silent while the Mac plays their sound (on by default, like iPhone Mirroring).
+    /// Keep iPhones and iPads silent while the Mac plays their sound. Off by default: the device's volume is changed
+    /// only when the person turns this on (here for all devices, or in a device's speaker menu for that one).
     static let silentKey = "keepDeviceSilentWhileMacPlays"
     static var keepDeviceSilent: Bool {
-        get { UserDefaults.standard.object(forKey: silentKey) as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: silentKey) as? Bool ?? false }
         set { UserDefaults.standard.set(newValue, forKey: silentKey) }
     }
     static func silentKey(_ id: String) -> String { "deviceSilent.on.\(id)" }
@@ -421,7 +422,7 @@ struct SoundHint: View {
 struct LiveSoundSettingsSection: View {
     @Environment(MacModel.self) private var model
     @AppStorage(LiveSoundSettings.key) private var playOnMac = true
-    @AppStorage(LiveSoundSettings.silentKey) private var keepSilent = true
+    @AppStorage(LiveSoundSettings.silentKey) private var keepSilent = false
 
     var body: some View {
         Section {
@@ -431,7 +432,7 @@ struct LiveSoundSettingsSection: View {
                 .onChange(of: keepSilent) { for d in model.devices { d.sound.followSilentSetting() } }
                 .disabled(!playOnMac)
         } footer: {
-            Text("While a device shares its screen, the sound of what plays on it (videos, music, games) plays on this Mac's current output, as with iPhone Mirroring, and an iPhone or iPad stays silent: the Mac turns its volume to 0 and puts the same level back when sharing stops, the Mac's sound is turned off for it, it disconnects or Mirror Howl quits. Each window's speaker button turns this on or off for that device and sets its volume. Android plays only apps that allow capture, after you tap Allow Sound in Mirror Howl on the phone.")
+            Text("While a device shares its screen, the sound of what plays on it (videos, music, games) plays on this Mac's current output, as with iPhone Mirroring. The device keeps playing too unless you turn on Keep silent, here for all iPhones and iPads or in a window's speaker menu for one: then the Mac turns its volume to 0 and puts the same level back when sharing stops, the Mac's sound is turned off for it, it disconnects or Mirror Howl quits. Each window's speaker button turns the sound on or off for that device and sets its volume. Android plays only apps that allow capture, after you tap Allow Sound in Mirror Howl on the phone.")
         }
     }
 }
