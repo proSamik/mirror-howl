@@ -200,9 +200,22 @@ public struct DeviceControl: Sendable {
     public func setClipboardText(_ text: String) async throws { try await service("The clipboard").setClipboardText(text) }
     public func screenshotPNG() async throws -> Data { try await service("A screenshot from the device").screenshotPNG() }
     public func isLocked() async throws -> Bool { try await service("The lock state").isLocked() }
-    public func orientation() async throws -> InterfaceOrientation { try await service("The orientation").interfaceOrientation() }
+    /// SpringBoard's interface orientation on iPhone and iPad; on Android the screen's shape (its frames are upright).
+    public func orientation() async throws -> InterfaceOrientation {
+        if services == nil, let touch, await touch.isReady() { return await geometry().orientation }
+        return try await service("The orientation").interfaceOrientation()
+    }
 
+    /// Turns the screen. iPhone and iPad: the device is turned through CoreDevice. Android: the phone turns its own
+    /// screen (a `rotate` global action, docs/android.md) and answers with an error when it can't.
     public func rotate(to target: InterfaceOrientation?) async throws -> Rotation.Outcome {
-        try await Rotation.rotate(to: target, services: service("Rotating"))
+        if services == nil, let touch {
+            guard await touch.isReady() else { throw HubError(await notReady()) }
+            let before = await geometry().orientation
+            let wanted = target ?? Rotation.toggled(before)
+            if wanted == before { return .unchanged(wanted) }
+            if try await touch.globalAction(AndroidInjector.rotateAction(target)) { return .rotated(wanted) }
+        }
+        return try await Rotation.rotate(to: target, services: service("Rotating"))
     }
 }
