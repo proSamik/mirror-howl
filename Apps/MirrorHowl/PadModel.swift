@@ -915,6 +915,11 @@ final class PadModel {
         await refreshNotificationStatus()
     }
 
+    /// First time the app opens: ask right away, so items that arrive in the background can notify from the start.
+    func askForNotificationsIfNeverAsked() async {
+        if await ItemNotifications.notAskedYet() { await askForNotifications() } else { await refreshNotificationStatus() }
+    }
+
     func refreshNotificationStatus() async {
         notificationsNotAsked = await ItemNotifications.notAskedYet()
     }
