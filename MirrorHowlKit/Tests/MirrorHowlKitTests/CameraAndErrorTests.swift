@@ -175,6 +175,18 @@ struct RotationTests {
         #expect(Rotation.Outcome.appDoesNotRotate.message == "This app doesn't rotate.")
     }
 
+    @Test func deviceIgnoresTheTurn() async throws {
+        // The iPhone answers every turn with the orientation it already had: say so, and do not turn it back.
+        let s = FakeServices()
+        await s.set(ignoresTurns: true)
+        #expect(try await Rotation.rotate(to: .landscapeRight, services: s, settle: .zero) == .deviceDidNotTurn)
+        #expect(await s.log == ["rotate left"])
+        #expect(Rotation.Outcome.deviceDidNotTurn.message(device: "iPhone") == "The iPhone ignored the turn from the Mac. Turn it by hand.")
+        // Rotation Lock on too: still the turn being ignored, not the lock, is why.
+        await s.set(interface: .portrait, device: DeviceOrientationState(orientation: .portrait, rotationLocked: true))
+        #expect(try await Rotation.rotate(to: .landscapeLeft, services: s, settle: .zero) == .deviceDidNotTurn)
+    }
+
     @Test func tools() async {
         let hub = OneDeviceHub()
         let box = AgentToolbox(hub: hub, settleDelay: .zero)
