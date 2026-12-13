@@ -109,7 +109,7 @@ to the service's port (from the RSD answer) and closes it after the answer. The 
 | Lock state | `com.apple.mobile.notification_proxy.remote` | `GetNotificationState` of `com.apple.springboard.lockstate` (iOS 27.2) | 50 ms |
 | Interface orientation | `com.apple.springboardservices.shim.remote` | lockdown plists: `RSDCheckin`, then `getInterfaceOrientation` | 15 to 100 ms |
 | Device orientation | `com.apple.coredevice.deviceinfo` | `getdisplayinfo` | 90 to 190 ms |
-| Rotate | `com.apple.coredevice.devicecontrol` | `OrientationRequest` rotate left or right (turns even with Rotation Lock on) | 180 ms |
+| Rotate | `com.apple.coredevice.devicecontrol` | `OrientationRequest` rotate left or right (turns even with Rotation Lock on; an iPhone 16 on iOS 27.2.1 ignores it and answers with its unchanged orientation) | 180 ms |
 
 CoreDevice's own `getlockstate` answers "not implemented" on iOS 27.2, hence the notification state. While a device is
 connected the Mac asks for the lock state and the interface orientation every 5 s (10 s while the user is clicking),
