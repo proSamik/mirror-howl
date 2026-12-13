@@ -239,6 +239,12 @@ public final class AndroidInjector: TouchInjector, @unchecked Sendable {
     /// The global action that opens an app by package name (launch_app), see docs/android.md.
     public static func openAppAction(_ package: String) -> String { "openApp:" + package }
 
+    /// The global action that turns the phone's screen: `rotate` flips portrait and landscape, `rotate:<side>` turns
+    /// to one side (interface names: portrait, portraitUpsideDown, landscapeLeft, landscapeRight), see docs/android.md.
+    public static func rotateAction(_ target: InterfaceOrientation?) -> String {
+        target.map { "rotate:" + $0.rawValue } ?? "rotate"
+    }
+
     public func globalAction(_ action: String) async throws -> Bool {
         let id = makeId()
         try await request(id, .json(.globalAction, AndroidGlobalAction(action: action, id: id)), timeout: 5)
