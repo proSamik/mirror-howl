@@ -23,6 +23,7 @@ struct MirrorHowlApp: App {
                 .task {
                     model.start()
                     NotificationRouter.shared.onShow = { [model] target, open in model.showReceived(target, open: open) }
+                    await model.askForNotificationsIfNeverAsked()
                 }
                 // mirrorhowl://pair links: the Mac's QR code scanned with the Camera app.
                 .onOpenURL { url in if let link = PairLink(url: url) { model.openLink(link) } }
@@ -353,7 +354,7 @@ struct ContentView: View {
         model.focusedReceived == id ? Color.accentColor.opacity(0.15) : nil
     }
 
-    /// Asked here, with why, before anything arrives in the background (iOS asks only once; nothing needs it).
+    /// Shown if the question on first open was dismissed before iOS recorded an answer (iOS asks only once).
     private var notificationsRow: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Get a notification when a file, photo, link or text arrives while Mirror Howl is in the background.",
