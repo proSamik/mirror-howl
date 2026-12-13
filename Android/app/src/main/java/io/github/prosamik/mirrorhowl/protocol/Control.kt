@@ -64,6 +64,28 @@ object GlobalActions {
 }
 
 /**
+ * The `rotate` global actions: `rotate` flips portrait and landscape, `rotate:<side>` turns to one side. Sides use the
+ * Mac's (UIKit's) interface names; landscapeRight is the phone turned counter-clockwise, its top on the left
+ * (Surface.ROTATION_90). Rotations are Surface.ROTATION_* (0 to 3) from the natural (portrait) orientation.
+ */
+object RotateAction {
+    const val TOGGLE = "rotate"
+    const val PREFIX = "rotate:"
+
+    fun isRotate(action: String) = action == TOGGLE || action.startsWith(PREFIX)
+
+    /** The rotation to turn to from [current], or null for an unknown side. */
+    fun target(action: String, current: Int): Int? = when (action) {
+        TOGGLE -> if (current % 2 == 0) 1 else 0
+        PREFIX + "portrait" -> 0
+        PREFIX + "landscapeRight" -> 1
+        PREFIX + "portraitUpsideDown" -> 2
+        PREFIX + "landscapeLeft" -> 3
+        else -> null
+    }
+}
+
+/**
  * `inputText` (0x63): types into the focused text field. `replace` swaps the whole content instead of inserting at
  * the cursor; `submit` then presses the keyboard's action key (Enter, Search, Send).
  */
