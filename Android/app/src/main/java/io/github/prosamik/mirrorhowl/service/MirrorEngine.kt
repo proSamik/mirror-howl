@@ -699,6 +699,12 @@ object MirrorEngine {
             is Files.Receiver.Event.Finished -> {
                 _state.update { it.copy(transfer = "Received ${e.item.name}" + (e.from?.let { f -> " from $f" } ?: "")) }
                 refreshReceived()
+                // Like links and text: a notification when the app is not in front.
+                if (!inFront) {
+                    val mime = e.item.mimeType.orEmpty()
+                    val what = when { mime.startsWith("image/") -> "Photo"; mime.startsWith("video/") -> "Video"; else -> "File" }
+                    Notifications.received(app, "$what from ${e.from ?: settings.macName ?: "Mac"}", e.item.name)
+                }
             }
             is Files.Receiver.Event.Failed -> _state.update { it.copy(transfer = "Could not receive ${e.name}: ${e.error}") }
         }
