@@ -73,8 +73,8 @@ Everything goes through iOS 27's CoreDevice developer services over the tunnel m
 | `type_text` | `text` (`\n` is Return) | Text; US keyboard characters only | fast touch keyboard (HID keys) |
 | `press_button` | `button`: `home`, `volumeUp` or `volumeDown` | Text | fast touch |
 | `system_action` | `action`: `home`, `app_switcher`, `control_center`, `notification_center`, `spotlight`, `lock` | Text | fast touch |
-| `get_orientation` | none | `portrait`, `landscape_left`, `landscape_right` or `portrait_upside_down` | SpringBoard |
-| `set_orientation` | `orientation` (one of the above) | Text; says if the app doesn't rotate or Rotation Lock is on | devicecontrol, then SpringBoard to check |
+| `get_orientation` | none | `portrait`, `landscape_left`, `landscape_right` or `portrait_upside_down` | SpringBoard (Android: the screen's shape) |
+| `set_orientation` | `orientation` (one of the above) | Text; says if the device ignored the turn, the app doesn't rotate or Rotation Lock is on | devicecontrol, then SpringBoard to check (Android: the app's `rotate` action) |
 | `get_camera_capabilities` | none | JSON: lenses, zoom, Cinematic and blur, Center Stage, focus, exposure, light, resolutions, frame rates, HDR, stabilization, Pro fields, current values. Only when the user asked | the device app |
 | `set_camera` | any of: `lens`, `zoom`, `cinematic`, `aperture`, `center_stage`, `focus_x`/`focus_y`, `exposure_bias`, `lock_focus_exposure`, `lock_white_balance`, `torch`, `resolution`, `frame_rate`, `hdr`, `stabilization`, `show_video_effects`, `exposure_mode`, `iso`, `shutter`, `focus_mode`, `lens_position`, `white_balance`, `temperature`, `tint`, `color_space` | The new state; unsupported parts are skipped and named. Only when the user asked | the device app |
 | `press_shortcut` | `key`, `modifiers` (`command`, `shift`, `option`, `control`) | A hardware-keyboard shortcut, e.g. v with command to paste | fast touch keyboard |
@@ -124,10 +124,16 @@ Notes:
   `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`.
 - `set_orientation` turns the device itself through CoreDevice's devicecontrol service (like Xcode's Rotate buttons),
   in the fewest 90 degree steps, then asks SpringBoard whether the screen followed. If it did not, the device is turned
-  back and the reply says "This app doesn't rotate" or, with Rotation Lock on, "Turn off Rotation Lock".
+  back and the reply says "This app doesn't rotate" or, with Rotation Lock on, "Turn off Rotation Lock". Each turn's
+  answer says how the device is turned now; when it is still the same, the device ignored the turn and the reply says
+  "The iPhone ignored the turn from the Mac. Turn it by hand." An iPhone 16 on iOS 27.2.1 does this every time, in
+  every app and with Rotation Lock off (Xcode's own `devicectl device orientation set` answers "portrait" on it too),
+  while an iPad Pro on the same iPadOS turns.
+- On Android, `set_orientation` and `get_orientation` work too: the phone turns its own screen (docs/android.md,
+  `rotate`) once Mirror Howl may modify system settings there; without it the reply says how to allow it.
 - On Android, `launch_app` takes the package name (`com.android.settings`, `com.android.chrome`) and the phone opens the
   app through its accessibility service, the same path as taps; with that service off it says control is off. Tools
-  that need a CoreDevice service Android does not have (`list_apps`, the clipboard, orientation) say that they are not
+  that need a CoreDevice service Android does not have (`list_apps`, the clipboard) say that they are not
   available on the device.
 - `list_apps` lists the installed apps that are not hidden, by name, each with `running` when one of its processes
   runs now.
