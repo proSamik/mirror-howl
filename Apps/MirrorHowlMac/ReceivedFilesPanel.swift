@@ -120,7 +120,7 @@ struct ReceivedFilesPanel: View {
     }
 }
 
-/// A section title with Clear (for the files and links or texts it lists) and Show in Finder for the received folder.
+/// A section title with Clear (for the files and links or texts it lists). Each row has its own Show in Finder.
 struct ReceivedHeader: View {
     let title: String
     let files: [ReceivedFileInfo]
@@ -131,13 +131,12 @@ struct ReceivedHeader: View {
             Text(title)
             Spacer()
             ClearReceivedButton(files: files, items: items)
-            ShowReceivedFolderButton()
         }
         .padding(.bottom, 2)
     }
 }
 
-/// The Recordings title with Clear (for the recordings it lists) and Show in Finder for Movies, Mirror Howl.
+/// The Recordings title with Clear (for the recordings it lists).
 struct RecordingsHeader: View {
     let recordings: [ReceivedFileInfo]
 
@@ -146,22 +145,12 @@ struct RecordingsHeader: View {
             Text("Recordings")
             Spacer()
             ClearReceivedButton(files: [], items: [], recordings: recordings)
-            Button("Show in Finder") {
-                let folder = RecordingNames.folder()
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                NSWorkspace.shared.open(folder)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .lineLimit(1)
-            .fixedSize()
-            .help("Opens the folder: Movies, Mirror Howl")
         }
         .padding(.bottom, 2)
     }
 }
 
-/// The Screenshots title with Clear (for the screenshots it lists) and Show in Finder for the Mac's screenshot folder.
+/// The Screenshots title with Clear (for the screenshots it lists).
 /// Only screenshots saved from Mirror Howl are listed; the folder's other screenshots are not.
 struct ScreenshotsHeader: View {
     let screenshots: [ReceivedFileInfo]
@@ -171,28 +160,11 @@ struct ScreenshotsHeader: View {
             Text("Screenshots")
             Spacer()
             ClearReceivedButton(files: [], items: [], screenshots: screenshots)
-            Button("Show in Finder") { NSWorkspace.shared.open(MacFolders.screenshots()) }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .lineLimit(1)
-                .fixedSize()
-                .help("Opens the Mac's screenshot folder: \(MacFolders.screenshots().lastPathComponent)")
         }
         .padding(.bottom, 2)
     }
 }
 
-/// Opens Downloads, Mirror Howl in Finder.
-struct ShowReceivedFolderButton: View {
-    var body: some View {
-        Button("Show in Finder") { if let folder = try? MacFolders.received() { NSWorkspace.shared.open(folder) } }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .lineLimit(1)
-            .fixedSize()
-            .help("Opens the folder: Downloads, Mirror Howl")
-    }
-}
 
 /// One file coming in now: its name and a progress bar.
 struct IncomingRow: View {
@@ -262,7 +234,7 @@ struct ReceivedFileRow: View {
             // Every file has its own Show in Finder: the file selected in the folder where it is (a screenshot in the
             // Mac's screenshot folder, a received file in Downloads, Mirror Howl, a recording in Movies, Mirror Howl).
             Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: {
-                Image(systemName: "magnifyingglass.circle").font(.system(size: 15)).foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass.circle").font(.system(size: 15)).foregroundStyle(Color.white)
             }
             .buttonStyle(.borderless)
             .help("Show in Finder: \(url.deletingLastPathComponent().lastPathComponent)")
@@ -335,7 +307,6 @@ struct RecentReceivedFiles: View {
                         .fixedSize()
                 }
                 ClearReceivedButton(files: files, items: model.receivedItems, recordings: model.recordings, screenshots: model.screenshots)
-                ShowReceivedFolderButton()
             }
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 VStack(alignment: .leading, spacing: 4) {
