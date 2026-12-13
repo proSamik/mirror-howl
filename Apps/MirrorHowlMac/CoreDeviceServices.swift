@@ -89,6 +89,7 @@ final class CoreDeviceServices: DeviceServices, Sendable {
 
     func deviceOrientation() async throws -> DeviceOrientationState {
         let output = try await invoke(CoreDeviceProtocol.deviceInfoService, CoreDeviceProtocol.displayInfoFeature, .dictionary([]))
+        if let o = output["orientation"] { inputLog.info("rotation: device \(String(describing: o), privacy: .public)") }
         guard let state = CoreDeviceProtocol.deviceOrientation(output) else { throw HubError("The device did not say how it is turned.") }
         return state
     }
@@ -96,7 +97,10 @@ final class CoreDeviceServices: DeviceServices, Sendable {
     @discardableResult
     func rotate(_ step: RotationStep) async throws -> DeviceOrientationState {
         try await xpc(CoreDeviceProtocol.deviceControlService) { c in
-            guard let state = CoreDeviceProtocol.deviceOrientation(try await c.request(CoreDeviceProtocol.rotateRequest(step), timeout: 5)) else {
+            let reply = try await c.request(CoreDeviceProtocol.rotateRequest(step), timeout: 5)
+            // The answer is the device's orientation after the turn: unchanged means the device ignored it (iPhone).
+            inputLog.info("rotation: rotate \(step.rawValue, privacy: .public) -> \(String(describing: reply), privacy: .public)")
+            guard let state = CoreDeviceProtocol.deviceOrientation(reply) else {
                 throw HubError("The device did not turn.")
             }
             return state
