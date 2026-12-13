@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- The Mac on the local network: NSD lookup, TCP and UDP. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -17,6 +18,9 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- Sound of other apps for Mac recordings (audio playback capture needs it); asked only when the person taps Allow. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Rotate from the Mac: turns off auto-rotate and sets the screen's rotation. The person allows it once in
+         Settings (Modify system settings); Android never grants it on its own. -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
 
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
