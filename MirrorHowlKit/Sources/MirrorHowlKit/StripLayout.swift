@@ -16,13 +16,14 @@ public enum StripLayout {
         public var width: Double { width() }
     }
 
-    /// Priority order: the first ones stay longest.
-    public static let priority: [Item] = [.home, .appSwitcher, .spotlight, .screenCamera, .screenshot, .record, .sound, .rotate]
+    /// Priority order: the first ones stay longest. Rotate comes before Record and Sound so an iPhone window at real
+    /// size (about 400 pt) still shows it; Sound then moves into "…" (its items are there too).
+    public static let priority: [Item] = [.home, .appSwitcher, .spotlight, .screenCamera, .screenshot, .rotate, .record, .sound]
     /// Order on screen when they fit.
     public static let displayOrder: [Item] = [.home, .appSwitcher, .spotlight, .rotate, .screenshot, .record, .sound, .screenCamera]
-    /// Android: Back instead of Spotlight, no Rotate (the phone turns itself).
-    public static let androidPriority: [Item] = [.home, .back, .appSwitcher, .screenCamera, .screenshot, .record, .sound]
-    public static let androidOrder: [Item] = [.back, .home, .appSwitcher, .screenshot, .record, .sound, .screenCamera]
+    /// Android: Back instead of Spotlight.
+    public static let androidPriority: [Item] = [.home, .back, .appSwitcher, .screenCamera, .screenshot, .rotate, .record, .sound]
+    public static let androidOrder: [Item] = [.back, .home, .appSwitcher, .rotate, .screenshot, .record, .sound, .screenCamera]
 
     public static let spacing = 6.0
     /// Window buttons on the left (about 70 pt) plus a little margin.
