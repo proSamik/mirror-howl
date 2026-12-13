@@ -67,15 +67,20 @@ struct FastTouchTests {
 @Suite("Strip layout")
 struct StripLayoutTests {
     @Test func overflowByWidth() {
-        // An iPhone window at real size (about 400 pt) fits everything but Rotate with 6 pt spacing; 440 fits all.
-        #expect(StripLayout.visible(windowWidth: 400).overflow == [.rotate])
+        // An iPhone window at real size (about 400 pt) fits everything but Sound with 6 pt spacing; 440 fits all.
+        let phone = StripLayout.visible(windowWidth: 400)
+        #expect(phone.overflow == [.sound])
+        #expect(phone.shown == [.home, .appSwitcher, .spotlight, .rotate, .screenshot, .record, .screenCamera])
+        // The iPhone 16 window opens 359 pt wide: Rotate still shows; Record and Sound are in "…" (Record keeps ⇧⌘R).
+        let iPhone16 = StripLayout.visible(windowWidth: 359)
+        #expect(iPhone16.shown.contains(.rotate) && iPhone16.overflow == [.record, .sound])
         #expect(StripLayout.visible(windowWidth: 440).overflow.isEmpty)
         #expect(StripLayout.visible(windowWidth: 600).shown == StripLayout.displayOrder)
         #expect(StripLayout.visible(windowWidth: 1400).overflow.isEmpty)
         // Zoomed out iPhone (about 300 pt): Home, App Switcher, Spotlight and the Screen/Camera switch stay.
         let narrow = StripLayout.visible(windowWidth: 300)
         #expect(narrow.shown == [.home, .appSwitcher, .spotlight, .screenCamera])
-        #expect(narrow.overflow == [.screenshot, .record, .sound, .rotate])
+        #expect(narrow.overflow == [.screenshot, .rotate, .record, .sound])
         // Very narrow: only the top priorities, and "…" holds the rest.
         let tiny = StripLayout.visible(windowWidth: 200)
         #expect(tiny.shown == [.home, .appSwitcher])
@@ -90,6 +95,14 @@ struct StripLayoutTests {
         let wide = StripLayout.visible(windowWidth: 600, recording: true)
         #expect(wide.shown == StripLayout.displayOrder)
         #expect(StripLayout.visible(windowWidth: 500, android: true).shown == StripLayout.androidOrder)
+    }
+
+    @Test func androidHasRotate() {
+        // An Android phone window at about 400 pt keeps Rotate; Sound goes into "…".
+        let phone = StripLayout.visible(windowWidth: 400, android: true)
+        #expect(phone.shown.contains(.rotate))
+        #expect(phone.overflow == [.sound])
+        #expect(StripLayout.androidOrder.contains(.rotate) && StripLayout.androidPriority.contains(.rotate))
     }
 }
 
