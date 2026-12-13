@@ -15,12 +15,12 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.4.0"
-    # Build numbers: simple counters, one per platform (0.4.0 (1), 0.4.0 (2), ...). scripts/release-assets.sh
+    MARKETING_VERSION: "0.5.0"
+    # Build numbers: simple counters, one per platform (0.5.0 (1), 0.5.0 (2), ...). scripts/release-assets.sh
     # --testflight raises IOS_BUILD_NUMBER by one for each App Store Connect upload and commits it. MAC_BUILD_NUMBER is
     # raised by hand when the Mac app changes (the Mac app replaces its camera extension when the numbers differ).
     IOS_BUILD_NUMBER: "1"
-    MAC_BUILD_NUMBER: "9"
+    MAC_BUILD_NUMBER: "10"
     "CURRENT_PROJECT_VERSION[sdk=iphoneos*]": $(IOS_BUILD_NUMBER)
     "CURRENT_PROJECT_VERSION[sdk=iphonesimulator*]": $(IOS_BUILD_NUMBER)
     "CURRENT_PROJECT_VERSION[sdk=macosx*]": $(MAC_BUILD_NUMBER)
