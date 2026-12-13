@@ -5,12 +5,14 @@ import Foundation
 public enum ReceivedEntry: Hashable, Sendable {
     case file(String)
     case recording(String)
+    /// A screenshot Mirror Howl saved in the Mac's screenshot folder.
+    case screenshot(String)
     case item(UUID)
 
     /// The file's path, for files and recordings.
     public var path: String? {
         switch self {
-        case .file(let p), .recording(let p): p
+        case .file(let p), .recording(let p), .screenshot(let p): p
         case .item: nil
         }
     }
@@ -38,12 +40,43 @@ public struct HiddenReceivedFiles: Sendable, Equatable {
     public func visible(_ files: [ReceivedFileInfo]) -> [ReceivedFileInfo] { files.filter { !paths.contains($0.path) } }
 }
 
+/// Screenshots Mirror Howl saved, newest first, saved with the settings. They go to the Mac's own screenshot folder
+/// (Desktop unless changed), where the person's other screenshots are too, so only these are listed, never the whole
+/// folder. Remove from List forgets one here; its file stays.
+public struct TakenScreenshots: Codable, Sendable, Equatable {
+    public private(set) var files: [ReceivedFileInfo]
+    /// The most kept; the oldest are forgotten first.
+    public static let limit = 500
+
+    public init(files: [ReceivedFileInfo] = []) { self.files = files }
+
+    /// A screenshot was saved: first in the list.
+    public mutating func add(_ file: ReceivedFileInfo) {
+        files.removeAll { $0.path == file.path }
+        files.insert(file, at: 0)
+        if files.count > Self.limit { files.removeLast(files.count - Self.limit) }
+    }
+
+    /// Takes these off the list (the files stay).
+    public mutating func remove(_ paths: Set<String>) { files.removeAll { paths.contains($0.path) } }
+
+    /// Forgets screenshots whose files were moved or deleted in Finder.
+    public mutating func prune(exists: (String) -> Bool) { files.removeAll { !exists($0.path) } }
+
+    public func encoded() -> Data? { try? JSONEncoder().encode(files) }
+
+    public static func decode(_ data: Data?) -> TakenScreenshots {
+        TakenScreenshots(files: data.flatMap { try? JSONDecoder().decode([ReceivedFileInfo].self, from: $0) } ?? [])
+    }
+}
+
 /// The words of Clear's confirmation: "Remove 3 files from the list?" with "The files stay in Finder.".
 public enum ReceivedClearText {
-    public static func question(files: Int, recordings: Int = 0, links: Int, texts: Int) -> String {
+    public static func question(files: Int, recordings: Int = 0, screenshots: Int = 0, links: Int, texts: Int) -> String {
         var parts: [String] = []
         if files > 0 { parts.append(count(files, "file")) }
         if recordings > 0 { parts.append(count(recordings, "recording")) }
+        if screenshots > 0 { parts.append(count(screenshots, "screenshot")) }
         if links > 0 { parts.append(count(links, "link")) }
         if texts > 0 { parts.append(count(texts, "text")) }
         let what: String
