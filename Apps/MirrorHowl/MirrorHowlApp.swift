@@ -63,6 +63,18 @@ struct ContentView: View {
                     cameraSection
                     filesSection
                 }
+                Section {
+                    Link(destination: URL(string: "https://github.com/proSamik/mirror-howl/releases/latest")!) {
+                        Label("Get Mirror Howl for Mac", systemImage: "laptopcomputer.and.arrow.down").oneLine()
+                    }
+                    Link(destination: URL(string: "https://github.com/proSamik/mirror-howl")!) {
+                        Label("Source Code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right").oneLine()
+                    }
+                } header: {
+                    Text("Mac App")
+                } footer: {
+                    Text("Mirror Howl works together with Mirror Howl for Mac. Download it on your Mac from the latest release.")
+                }
                 Section {} footer: {
                     Text("Everything stays on your local network.")
                         .font(.caption2)
