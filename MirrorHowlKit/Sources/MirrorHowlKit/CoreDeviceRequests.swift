@@ -215,6 +215,9 @@ extension CoreDeviceProtocol {
 
     // MARK: Lock state (notification proxy)
 
+    // Mac only: the Mac asks the device over the developer tunnel. Kept out of the iOS build because App Store review
+    // rejects any iOS binary that names the lock-state notification (ITMS-90699), even though the app never listens to it.
+    #if os(macOS)
     static let lockStateName = "com.apple.springboard.lockstate"
 
     /// SpringBoard publishes its lock state as a notification state; reading it needs iOS 27.2.
@@ -229,6 +232,7 @@ extension CoreDeviceProtocol {
         if let status = reply["Status"]?.intValue, status != 0 { throw HubError("The device could not say whether it is locked (status \(status)). It needs iOS 27.2 or later.") }
         return (reply["State"]?.intValue ?? 0) != 0
     }
+    #endif
 
     // MARK: SpringBoard (a lockdown service: XML plists with a 4-byte big-endian length, over the tunnel)
 
