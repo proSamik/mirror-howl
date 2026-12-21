@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/icon.png" width="128" height="128" alt="Mirror Howl app icon: a howling wolf"></p>
+<p align="center"><img src="docs/images/banner.jpg" alt="Mirror Howl: a brushed-silver howling wolf on a MacBook mirroring an iPhone, linked peer-to-peer to an iPhone and an iPad. Mirror and control your iPhone or iPad from your Mac."></p>
 
 <p align="center">
   <a href="https://github.com/proSamik/mirror-howl/stargazers"><img src="https://img.shields.io/github/stars/proSamik/mirror-howl?style=social&label=Star%20this%20repo" alt="Star this repo on GitHub"></a>
